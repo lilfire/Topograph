@@ -1,0 +1,77 @@
+# Data model
+
+![Data model](images/data-model-tree.svg)
+
+Everything resolves to a single **topology tree** of nodes. The root is the WAN/Internet; children nest by physical/logical connection.
+
+## Node fields
+
+| Field | Source | Description |
+|-------|--------|-------------|
+| `id` | auto (stable) | Stable identifier (derived from MAC, falls back to IP/name hash). |
+| `name` | DHCP hostname / override | Display name. |
+| `ip` | DHCP / ARP | IPv4 (or list). |
+| `mac` | bridge/FDB | Canonical MAC. |
+| `vendor` | OUI | Manufacturer from MAC prefix. |
+| `model` | driver / override | Hardware model where known. |
+| `parent` | builder | Parent node `id`. |
+| `port` | bridge/FDB | Port on the parent this node uses (e.g. `ether7`, `24`). |
+| `peer_port` | LLDP | Far-end port for switch↔switch links. |
+| `speed` | driver | Negotiated link speed (`1G`, `100M`…). |
+| `link_type` | builder | `eth` \| `fiber` \| `wifi` \| `virt`. |
+| `poe` | driver | PoE delivered on this port (bool / watts). |
+| `status` | driver | `up` \| `down` \| `warn`. |
+| `discovery` | builder | `resolved` \| `inferred` \| `manual` \| `stale`. |
+| `rack_unit` | **override** | Top U-row the device occupies (physical, manual). |
+| `size_u` | **override** | Chassis height in U (1 for a switch, 4 for a server). |
+| `image` | override / bundled | Logo/faceplate key or URL. |
+| `children` | builder | Nested nodes. |
+
+> Grey fields in the diagram are auto-discovered and may be overridden. `rack_unit`, `size_u`, and `image` are physical facts with no wire signal — you set them.
+
+## Link types and how they're decided
+
+- **`eth`** — copper Ethernet; the default for a port with a negotiated copper link.
+- **`fiber`** — SFP/SFP+ ports, or declared via override (e.g. a switch uplink).
+- **`wifi`** — node came from a wireless registration table; carries `band`.
+- **`virt`** — a VM/container child of a host (declared, or discovered from a hypervisor driver).
+
+## Example lab network
+
+This fictional tree shows wired, wireless and virtual connections.
+
+```json
+{
+  "id": "wan", "name": "Internet",
+  "children": [{
+    "id": "router", "name": "Router", "ip": "192.0.2.1",
+    "children": [{
+      "id": "core", "name": "Core switch", "ip": "192.0.2.10",
+      "port": "ether4", "rack_unit": 2, "size_u": 1,
+      "children": [
+        { "id": "ap", "name": "Lab AP", "ip": "192.0.2.20",
+          "port": "ether6", "poe": true, "link_type": "eth",
+          "children": [
+            { "id": "client", "name": "Laptop", "ip": "198.51.100.31",
+              "link_type": "wifi", "band": "5" }
+          ]},
+        { "id": "edge", "name": "Edge switch", "ip": "192.0.2.12",
+          "port": "sfp1", "peer_port": "24", "link_type": "fiber",
+          "children": [
+            { "id": "server", "name": "Example server", "ip": "192.0.2.30",
+              "port": "8", "rack_unit": 6, "size_u": 2,
+              "children": [
+                { "id": "vm", "name": "Lab VM", "ip": "192.0.2.40", "link_type": "virt" }
+              ]}
+          ]}
+      ]}
+    ]}
+  ]
+}
+```
+
+## Stability contract
+
+- IDs persist across polls so the card animates changes instead of redrawing from scratch.
+- A node missing for one cycle becomes `stale` (greyed) for `grace_period` before removal, to ride out transient scrape failures.
+- Overrides match on `mac` (preferred), then `ip`, then `name`.

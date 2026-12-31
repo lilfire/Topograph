@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="460" viewBox="0 0 900 460" font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a2" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L8,3 L0,6 Z" fill="#6b7a8d"/>
+    </marker>
+    <style>
+      .step { fill:#ffffff; stroke:#c7d0da; stroke-width:1.5; rx:10; }
+      .n    { fill:#4ea1ff; }
+      .tb   { fill:#0d1a26; font-size:14px; font-weight:700; }
+      .t    { fill:#3b4856; font-size:11.5px; }
+      .num  { fill:#ffffff; font-size:13px; font-weight:700; }
+      .link { stroke:#6b7a8d; stroke-width:2; fill:none; marker-end:url(#a2); }
+    </style>
+  </defs>
+  <rect width="900" height="460" fill="#f6f8fa"/>
+  <text x="30" y="38" class="tb" font-size="18">Oppdagelses-pipeline (per poll)</text>
+
+  <!-- Row 1 -->
+  <g>
+    <rect class="step" x="30"  y="70" width="190" height="90"/>
+    <circle class="n" cx="54" cy="94" r="12"/><text class="num" x="50" y="99">1</text>
+    <text class="tb" x="74" y="98">Spør kildene</text>
+    <text class="t" x="44" y="124">RouterOS-API, SNMP,</text>
+    <text class="t" x="44" y="140">plugin-drivere parallelt</text>
+
+    <rect class="step" x="250" y="70" width="190" height="90"/>
+    <circle class="n" cx="274" cy="94" r="12"/><text class="num" x="270" y="99">2</text>
+    <text class="tb" x="294" y="98">Samle tabeller</text>
+    <text class="t" x="264" y="124">bridge-host (MAC→port),</text>
+    <text class="t" x="264" y="140">DHCP-lease, wifi-reg, LLDP</text>
+
+    <rect class="step" x="470" y="70" width="190" height="90"/>
+    <circle class="n" cx="494" cy="94" r="12"/><text class="num" x="490" y="99">3</text>
+    <text class="tb" x="514" y="98">Normalisér</text>
+    <text class="t" x="484" y="124">MAC-format, slå sammen</text>
+    <text class="t" x="484" y="140">IP + navn + vendor (OUI)</text>
+
+    <rect class="step" x="690" y="70" width="190" height="90"/>
+    <circle class="n" cx="714" cy="94" r="12"/><text class="num" x="710" y="99">4</text>
+    <text class="tb" x="734" y="98">Bygg kant-liste</text>
+    <text class="t" x="704" y="124">enhet ↔ switch-port,</text>
+    <text class="t" x="704" y="140">AP ↔ wifi-klient</text>
+  </g>
+
+  <!-- Row 2 -->
+  <g>
+    <rect class="step" x="690" y="200" width="190" height="90"/>
+    <circle class="n" cx="714" cy="224" r="12"/><text class="num" x="710" y="229">5</text>
+    <text class="tb" x="734" y="228">Løs opp-link</text>
+    <text class="t" x="704" y="254">finn trunk/uplink mellom</text>
+    <text class="t" x="704" y="270">switcher via LLDP</text>
+
+    <rect class="step" x="470" y="200" width="190" height="90"/>
+    <circle class="n" cx="494" cy="224" r="12"/><text class="num" x="490" y="229">6</text>
+    <text class="tb" x="514" y="228">Bygg treet</text>
+    <text class="t" x="484" y="254">WAN → ruter → switch →</text>
+    <text class="t" x="484" y="270">enhet → wifi/virt-barn</text>
+
+    <rect class="step" x="250" y="200" width="190" height="90"/>
+    <circle class="n" cx="274" cy="224" r="12"/><text class="num" x="270" y="229">7</text>
+    <text class="tb" x="294" y="228">Flett overrides</text>
+    <text class="t" x="264" y="254">manuell YAML: navn, U-rad,</text>
+    <text class="t" x="264" y="270">bilde, gruppering</text>
+
+    <rect class="step" x="30"  y="200" width="190" height="90"/>
+    <circle class="n" cx="54" cy="224" r="12"/><text class="num" x="50" y="229">8</text>
+    <text class="tb" x="74" y="228">Diff mot forrige</text>
+    <text class="t" x="44" y="254">ny/borte/endret enhet,</text>
+    <text class="t" x="44" y="270">stabile id-er</text>
+  </g>
+
+  <!-- Row 3 -->
+  <g>
+    <rect class="step" x="30"  y="330" width="190" height="90"/>
+    <circle class="n" cx="54" cy="354" r="12"/><text class="num" x="50" y="359">9</text>
+    <text class="tb" x="74" y="358">Publisér</text>
+    <text class="t" x="44" y="384">sensor-attributt +</text>
+    <text class="t" x="44" y="400">WS push til kortet</text>
+
+    <rect class="step" x="250" y="330" width="420" height="90"/>
+    <circle class="n" cx="274" cy="354" r="12"/><text class="num" x="268" y="359">10</text>
+    <text class="tb" x="294" y="358">Kortet re-tegner automatisk</text>
+    <text class="t" x="264" y="384">Ny enhet dukker opp i rack/topologi uten at du rører config.</text>
+    <text class="t" x="264" y="400">Ukjente enheter havner i «uplassert»-sonen til du gir dem en U-rad.</text>
+  </g>
+
+  <!-- arrows -->
+  <path class="link" d="M220 115 L 248 115"/>
+  <path class="link" d="M440 115 L 468 115"/>
+  <path class="link" d="M660 115 L 688 115"/>
+  <path class="link" d="M785 160 L 785 198"/>
+  <path class="link" d="M688 245 L 662 245"/>
+  <path class="link" d="M468 245 L 442 245"/>
+  <path class="link" d="M248 245 L 222 245"/>
+  <path class="link" d="M125 290 L 125 328"/>
+  <path class="link" d="M220 375 L 248 375"/>
+</svg>

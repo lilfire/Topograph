@@ -1,0 +1,59 @@
+# Discovery & scanning
+
+![Discovery pipeline](images/discovery-flow.svg)
+
+Topograph builds topology by **joining tables that each hold one piece of the puzzle** — it does not rely on ping/ARP sweeps, which are unreliable (especially on Wi-Fi, where clients roam and replies are proxied).
+
+## The pipeline (per poll)
+
+1. **Query the sources** — every configured driver fetches in parallel (RouterOS API, SNMP, SSH, controller APIs).
+2. **Collect tables** — bridge host / forwarding DB (MAC→port), DHCP leases (MAC→IP+hostname), Wi-Fi/CAPsMAN registration (client→AP), LLDP/CDP neighbours (switch→switch).
+3. **Normalise** — canonical MAC format, merge IP + hostname + vendor (OUI lookup) per MAC.
+4. **Build edge list** — device↔switch-port and AP↔Wi-Fi-client relationships.
+5. **Resolve uplinks** — identify trunk/uplink ports between switches from LLDP so the tree nests correctly.
+6. **Build the tree** — `WAN → router → switch → device → wifi/virtual children`.
+7. **Merge overrides** — apply manual YAML (name, rack unit, image, grouping, manual links).
+8. **Diff against previous** — new / removed / changed; keep stable IDs.
+9. **Publish** — update sensor attribute + push over WebSocket.
+10. **Card re-renders** automatically.
+
+## What each data source gives you
+
+| Table | Source example | Provides |
+|-------|----------------|----------|
+| Bridge host / FDB | RouterOS `/interface/bridge/host`, SNMP `dot1qTpFdbPort` | MAC → switch port |
+| DHCP leases | RouterOS `/ip/dhcp-server/lease` | MAC → IP, hostname |
+| Wireless registration | RouterOS `/interface/wifi/registration-table`, CAPsMAN | Wi-Fi client → AP, band |
+| Neighbours | LLDP-MIB, RouterOS `/ip/neighbor` | switch ↔ switch uplinks |
+| ARP (fallback only) | SNMP `ipNetToMedia`, RouterOS `/ip/arp` | MAC → IP when no DHCP |
+| OUI | bundled `oui.csv` | MAC → vendor |
+
+## Discovery confidence
+
+Each node carries a `discovery` quality flag so the card can show how sure Topograph is:
+
+- **`resolved`** — found on a real switch port with MAC+IP (drawn normally).
+- **`inferred`** — placed via ARP/neighbour heuristics only (subtle marker).
+- **`manual`** — came from YAML overrides.
+- **`stale`** — seen before, missing this cycle (greyed, kept for `grace_period`).
+
+## What discovery can NOT know
+
+Physical facts have no wire-level signal and must be supplied as [overrides](configuration.md):
+
+- which **rack unit (U-row)** a device occupies,
+- **chassis height** (1U switch vs 4U server),
+- a preferred **image/logo**,
+- purely cosmetic grouping.
+
+Everything *logical* (ports, links, who hangs off whom, up/down/PoE/speed) is fully automatic.
+
+## Handling things scanning misses
+
+Not every device is reachable or announces itself. Topograph lets you fill gaps without losing automation elsewhere:
+
+- **Manual nodes** — declare a device and its parent/port in YAML; it merges into the auto-tree.
+- **Manual links** — force an edge when LLDP is absent (dumb switches, media converters).
+- **Hints** — e.g. "group the devices on ether7 under a shared hub".
+
+See [configuration.md](configuration.md) for the override schema.

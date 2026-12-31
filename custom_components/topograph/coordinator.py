@@ -1,0 +1,172 @@
+"""DataUpdateCoordinator: poll sources, build the tree, diff, keep stable ids.
+
+Every cycle the coordinator fetches all drivers in parallel, builds a fresh
+topology, then overlays *stale* nodes — devices seen recently but missing this
+cycle — so a transient scrape failure greys a device for ``grace_period``
+instead of making it vanish and reappear (the stability contract in
+``docs/data-model.md``).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from dataclasses import replace
+from datetime import timedelta
+from typing import Any, TypedDict
+
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+
+from .builder import build_topology
+from .const import DOMAIN, EVENT_TOPOLOGY_CHANGED, WAN_ID
+from .discovery.base import TopographDriver
+from .models import DriverResult, Node
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class TopographData(TypedDict):
+    """Payload published each cycle (consumed by the sensor, entities, WS)."""
+
+    root: Node
+    tree: dict[str, Any]
+    summary: dict[str, Any]
+    changes: dict[str, list[str]]
+    index: dict[str, Node]  # id -> node, for entity lookups
+
+
+class TopographCoordinator(DataUpdateCoordinator[TopographData]):
+    """Polls discovery drivers and publishes the topology tree."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        drivers: list[TopographDriver],
+        *,
+        poll_interval: int,
+        grace_period: int,
+        overrides: list[dict] | None = None,
+        manual_nodes: list[dict] | None = None,
+        placements: dict[str, dict] | None = None,
+    ) -> None:
+        super().__init__(
+            hass,
+            _LOGGER,
+            name=DOMAIN,
+            update_interval=timedelta(seconds=poll_interval),
+        )
+        self._drivers = drivers
+        self._grace_period = grace_period
+        self.overrides = overrides or []
+        self.manual_nodes = manual_nodes or []
+        self.placements = placements or {}
+        # id -> last monotonic time the node was present in the tree.
+        self._last_seen: dict[str, float] = {}
+        # id -> detached copy (no children) of the last node seen, for revival.
+        self._cache: dict[str, Node] = {}
+
+    async def _async_update_data(self) -> TopographData:
+        """Fetch every source, build the tree, and overlay stale nodes."""
+        fetched = await asyncio.gather(
+            *(self._safe_fetch(driver) for driver in self._drivers)
+        )
+        results = [r for group in fetched for r in group]
+
+        root = build_topology(
+            results,
+            overrides=self.overrides,
+            manual_nodes=self.manual_nodes,
+            placements=self.placements,
+        )
+        changes = self._apply_stale(root)
+        if any(changes.values()):
+            self.hass.bus.async_fire(EVENT_TOPOLOGY_CHANGED, changes)
+        return TopographData(
+            root=root,
+            tree=root.to_dict(),
+            summary=self._summarise(root, results),
+            changes=changes,
+            index={node.id: node for node in root.walk()},
+        )
+
+    async def _safe_fetch(self, driver: TopographDriver) -> list[DriverResult]:
+        """Run one driver, normalising to a list and never raising.
+
+        A driver may return one :class:`DriverResult` or several (a controller
+        managing many switches/APs). A crash degrades to one empty result.
+        """
+        try:
+            result = await driver.async_fetch()
+        except Exception:  # noqa: BLE001 - a bad driver must not kill the poll
+            _LOGGER.exception("Driver %s crashed during fetch", driver.platform)
+            return [DriverResult(device_id=f"{driver.platform}_error", reachable=False)]
+        return result if isinstance(result, list) else [result]
+
+    def _apply_stale(self, root: Node) -> dict[str, list[str]]:
+        """Revive recently-missing nodes as stale; expire old ones.
+
+        Returns the per-cycle diff (added / removed / stale node ids).
+        """
+        now = time.monotonic()
+        present = {node.id: node for node in root.walk()}
+
+        previously = set(self._last_seen)
+        added = sorted(present.keys() - previously - {WAN_ID})
+        missing = previously - present.keys()
+
+        # Candidates to revive: missing but still inside the grace window.
+        revived: list[str] = []
+        expired: list[str] = []
+        pending: list[Node] = []
+        for node_id in missing:
+            if now - self._last_seen[node_id] <= self._grace_period:
+                if cached := self._cache.get(node_id):
+                    pending.append(cached)
+            else:
+                expired.append(node_id)
+
+        # Re-attach pending stale nodes to a parent that exists in the tree.
+        # Loop to a fixed point so a revived switch can carry its revived leaves.
+        index = dict(present)
+        progress = True
+        while pending and progress:
+            progress = False
+            for node in list(pending):
+                parent = index.get(node.parent) if node.parent else None
+                if parent is None:
+                    continue
+                stale = replace(node, children=[], discovery="stale", status="warn")
+                parent.children.append(stale)
+                index[stale.id] = stale
+                revived.append(stale.id)
+                pending.remove(node)
+                progress = True
+
+        # Anything still pending couldn't be placed (parent gone) -> expire it.
+        expired.extend(node.id for node in pending)
+
+        # Update bookkeeping for the next cycle.
+        for node_id in expired:
+            self._last_seen.pop(node_id, None)
+            self._cache.pop(node_id, None)
+        for node in index.values():
+            if node.id == WAN_ID or node.discovery == "stale":
+                continue
+            self._last_seen[node.id] = now
+            self._cache[node.id] = replace(node, children=[])
+
+        return {"added": added, "removed": sorted(expired), "stale": sorted(revived)}
+
+    @staticmethod
+    def _summarise(root: Node, results: list[DriverResult]) -> dict[str, Any]:
+        """Compact summary used as the sensor state and for quick glances."""
+        nodes = [node for node in root.walk() if node.id != WAN_ID]
+        return {
+            "device_count": len(nodes),
+            "online": sum(1 for n in nodes if n.status == "up"),
+            "stale": sum(1 for n in nodes if n.discovery == "stale"),
+            "sources": len(results),
+            "sources_reachable": sum(1 for r in results if r.reachable),
+        }

@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="520" viewBox="0 0 900 520" font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L8,3 L0,6 Z" fill="#6b7a8d"/>
+    </marker>
+    <style>
+      .box    { fill:#ffffff; stroke:#c7d0da; stroke-width:1.5; rx:10; }
+      .b-net  { fill:#eef6ff; stroke:#4ea1ff; }
+      .b-back { fill:#eefaf0; stroke:#2ea043; }
+      .b-front{ fill:#fff3e6; stroke:#f0883e; }
+      .t      { fill:#1b2733; font-size:13px; }
+      .tb     { fill:#0d1a26; font-size:14px; font-weight:700; }
+      .ts     { fill:#5b6b7b; font-size:11px; }
+      .zone   { fill:none; stroke:#c7d0da; stroke-width:1.5; stroke-dasharray:6 4; rx:14; }
+      .zl     { fill:#8795a5; font-size:12px; font-weight:700; letter-spacing:1px; }
+      .link   { stroke:#6b7a8d; stroke-width:2; fill:none; marker-end:url(#arrow); }
+    </style>
+  </defs>
+  <rect width="900" height="520" fill="#f6f8fa"/>
+  <text x="30" y="36" class="tb" font-size="18">Topograph — arkitektur</text>
+
+  <!-- Zone: network devices -->
+  <rect class="zone" x="24" y="60" width="250" height="420"/>
+  <text x="40" y="82" class="zl">NETTVERKSUTSTYR</text>
+  <rect class="box b-net" x="44" y="100" width="210" height="60" rx="10"/>
+  <text class="tb" x="60" y="126">MikroTik RouterOS</text>
+  <text class="ts" x="60" y="144">API · bridge-host · DHCP · wifi-reg</text>
+  <rect class="box b-net" x="44" y="176" width="210" height="60" rx="10"/>
+  <text class="tb" x="60" y="202">HP / managed switch</text>
+  <text class="ts" x="60" y="220">SNMP · BRIDGE-MIB · LLDP-MIB</text>
+  <rect class="box b-net" x="44" y="252" width="210" height="60" rx="10"/>
+  <text class="tb" x="60" y="278">Andre merker (plugins)</text>
+  <text class="ts" x="60" y="296">UniFi · Aruba · Cisco · OpenWrt</text>
+  <rect class="box b-net" x="44" y="328" width="210" height="60" rx="10"/>
+  <text class="tb" x="60" y="354">Manuell YAML</text>
+  <text class="ts" x="60" y="372">det scanning ikke ser</text>
+
+  <!-- Zone: backend integration -->
+  <rect class="zone" x="300" y="60" width="300" height="420"/>
+  <text x="316" y="82" class="zl">INTEGRASJON (BACKEND / PYTHON)</text>
+  <rect class="box b-back" x="320" y="100" width="260" height="56" rx="10"/>
+  <text class="tb" x="336" y="124">Discovery-drivere</text>
+  <text class="ts" x="336" y="142">én per merke · felles grensesnitt</text>
+  <rect class="box b-back" x="320" y="172" width="260" height="56" rx="10"/>
+  <text class="tb" x="336" y="196">Topology builder</text>
+  <text class="ts" x="336" y="214">MAC→port→enhet → tre</text>
+  <rect class="box b-back" x="320" y="244" width="260" height="56" rx="10"/>
+  <text class="tb" x="336" y="268">DataUpdateCoordinator</text>
+  <text class="ts" x="336" y="286">poll-intervall · diffing · cache</text>
+  <rect class="box b-back" x="320" y="316" width="260" height="56" rx="10"/>
+  <text class="tb" x="336" y="340">Eksponering</text>
+  <text class="ts" x="336" y="358">sensor-attributt + WS-kommando</text>
+  <rect class="box b-back" x="320" y="388" width="260" height="46" rx="10"/>
+  <text class="tb" x="336" y="416">Enhets- &amp; entitetsregister</text>
+
+  <!-- Zone: frontend card -->
+  <rect class="zone" x="626" y="60" width="250" height="420"/>
+  <text x="642" y="82" class="zl">KORT (FRONTEND)</text>
+  <rect class="box b-front" x="646" y="100" width="210" height="60" rx="10"/>
+  <text class="tb" x="662" y="126">topograph-card</text>
+  <text class="ts" x="662" y="144">abonnerer på WS / state</text>
+  <rect class="box b-front" x="646" y="176" width="210" height="80" rx="10"/>
+  <text class="tb" x="662" y="202">Renderer</text>
+  <text class="ts" x="662" y="220">layout: rack | topology</text>
+  <text class="ts" x="662" y="236">lesbar tekst · vekslende kabler</text>
+  <rect class="box b-front" x="646" y="272" width="210" height="60" rx="10"/>
+  <text class="tb" x="662" y="298">Live-status</text>
+  <text class="ts" x="662" y="316">opp/ned · PoE · hastighet</text>
+  <rect class="box b-front" x="646" y="348" width="210" height="86" rx="10"/>
+  <text class="tb" x="662" y="374">Visuell editor</text>
+  <text class="ts" x="662" y="392">rack-plassering (U-rad)</text>
+  <text class="ts" x="662" y="408">overrides · ikoner · bilder</text>
+
+  <!-- Links between zones -->
+  <path class="link" d="M254 130 C 290 130, 290 128, 318 128"/>
+  <path class="link" d="M254 206 C 290 206, 300 200, 318 200"/>
+  <path class="link" d="M254 282 C 290 282, 300 272, 318 272"/>
+  <path class="link" d="M254 358 C 290 358, 300 300, 318 300"/>
+  <path class="link" d="M580 344 C 612 344, 612 130, 644 130"/>
+  <text x="596" y="128" class="ts" transform="rotate(0)">WebSocket</text>
+</svg>

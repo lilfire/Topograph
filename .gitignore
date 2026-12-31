@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# Node / card build
+node_modules/
+dist/
+*.tsbuildinfo
+
+# HA / local
+.storage/
+*.log
+secrets.yaml
+/docs/images/rack-card-example.jpg
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

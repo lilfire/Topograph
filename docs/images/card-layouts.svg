@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="420" viewBox="0 0 900 420" font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif">
+  <defs>
+    <style>
+      .panel { fill:#0d1117; stroke:#2b333d; stroke-width:1.5; rx:12; }
+      .tb    { fill:#e6edf3; font-size:14px; font-weight:700; }
+      .ts    { fill:#8b96a5; font-size:11px; }
+      .u     { fill:#1f2630; stroke:#3a4452; stroke-width:1.2; rx:4; }
+      .nd    { fill:#1f2630; stroke:#3a4452; stroke-width:1.2; }
+      .c1    { stroke:#38d6ff; stroke-width:2; fill:none; }
+      .c2    { stroke:#ff6ab0; stroke-width:2; fill:none; }
+    </style>
+  </defs>
+  <rect width="900" height="420" fill="#f6f8fa"/>
+  <text x="30" y="34" fill="#0d1a26" font-size="18" font-weight="700">To layout-moduser — samme data</text>
+
+  <!-- rack layout -->
+  <rect class="panel" x="30" y="56" width="400" height="330"/>
+  <text class="tb" x="50" y="84">layout: rack</text>
+  <text class="ts" x="50" y="102">19"-elevasjon · U-rader · lesbar tekst</text>
+  <rect x="140" y="120" width="180" height="240" rx="8" fill="#10151c" stroke="#2b333d"/>
+  <rect class="u" x="150" y="132" width="160" height="22"/><text class="ts" x="158" y="147">Lab router (1U)</text>
+  <rect class="u" x="150" y="160" width="160" height="22"/><text class="ts" x="158" y="175">Core switch (1U)</text>
+  <rect class="u" x="150" y="188" width="160" height="22"/><text class="ts" x="158" y="203">Edge switch (1U)</text>
+  <rect class="u" x="150" y="216" width="160" height="60"/><text class="ts" x="158" y="250">Storage (4U)</text>
+  <rect class="u" x="150" y="282" width="160" height="60"/><text class="ts" x="158" y="316">Compute (4U)</text>
+  <path class="c1" d="M90 180 C 130 180, 130 143, 150 143"/>
+  <path class="c2" d="M90 210 C 130 210, 130 171, 150 171"/>
+  <path class="c1" d="M90 240 C 130 240, 130 246, 150 246"/>
+  <rect class="nd" x="50" y="172" width="40" height="16" rx="3"/>
+  <rect class="nd" x="50" y="202" width="40" height="16" rx="3"/>
+  <rect class="nd" x="50" y="232" width="40" height="16" rx="3"/>
+
+  <!-- topology layout -->
+  <rect class="panel" x="470" y="56" width="400" height="330"/>
+  <text class="tb" x="490" y="84">layout: topology</text>
+  <text class="ts" x="490" y="102">fri graf · ruter i midten · auto-utlegg</text>
+  <!-- edges -->
+  <path class="c1" d="M670 200 L 560 140"/>
+  <path class="c1" d="M670 200 L 560 260"/>
+  <path class="c2" d="M670 200 L 790 140"/>
+  <path class="c2" d="M670 200 L 790 260"/>
+  <path class="c1" d="M560 140 L 500 110"/>
+  <path class="c2" d="M560 260 L 500 300"/>
+  <path class="c1" d="M790 140 L 840 110"/>
+  <!-- nodes -->
+  <circle cx="670" cy="200" r="26" fill="#1f2630" stroke="#4ea1ff" stroke-width="2"/>
+  <text class="ts" x="652" y="204" fill="#e6edf3">Router</text>
+  <circle cx="560" cy="140" r="20" fill="#1f2630" stroke="#2ea043" stroke-width="1.6"/>
+  <text class="ts" x="546" y="144" fill="#e6edf3">SW1</text>
+  <circle cx="560" cy="260" r="20" fill="#1f2630" stroke="#2ea043" stroke-width="1.6"/>
+  <text class="ts" x="548" y="264" fill="#e6edf3">SW2</text>
+  <circle cx="500" cy="110" r="14" fill="#1f2630" stroke="#3a4452"/>
+  <circle cx="500" cy="300" r="14" fill="#1f2630" stroke="#3a4452"/>
+  <circle cx="790" cy="140" r="14" fill="#1f2630" stroke="#3a4452"/>
+  <circle cx="790" cy="260" r="14" fill="#1f2630" stroke="#3a4452"/>
+  <circle cx="840" cy="110" r="10" fill="#1f2630" stroke="#3a4452"/>
+</svg>

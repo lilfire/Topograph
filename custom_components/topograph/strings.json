@@ -1,0 +1,138 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add a Topograph source",
+        "description": "Pick the kind of device or controller to discover from.",
+        "menu_options": {
+          "mikrotik": "MikroTik RouterOS",
+          "snmp": "Generic SNMP switch (BRIDGE-MIB)",
+          "unifi": "UniFi controller",
+          "omada": "TP-Link Omada controller",
+          "cisco": "Cisco IOS / NX-OS (SSH)",
+          "openwrt": "OpenWrt (SSH)",
+          "arubaoscx": "Aruba / HPE ArubaOS-CX (SSH)",
+          "edgeos": "Ubiquiti EdgeOS (EdgeRouter/EdgeSwitch, SSH)",
+          "hypervisor": "Proxmox hypervisor (virtual machines)"
+        }
+      },
+      "mikrotik": {
+        "title": "MikroTik RouterOS",
+        "description": "Polls the bridge-host, DHCP, wireless and neighbour tables over the RouterOS API.",
+        "data": {
+          "host": "Host",
+          "username": "Username",
+          "password": "Password",
+          "use_tls": "Use TLS (API-SSL)"
+        }
+      },
+      "snmp": {
+        "title": "Generic SNMP switch",
+        "description": "Walks BRIDGE-MIB, ifName, ARP and LLDP over SNMP v2c.",
+        "data": {
+          "host": "Host",
+          "community": "SNMP community (v2c)",
+          "version": "SNMP version",
+          "v3_user": "v3 username",
+          "v3_auth_key": "v3 auth key (SHA)",
+          "v3_priv_key": "v3 privacy key (AES)"
+        }
+      },
+      "unifi": {
+        "title": "UniFi controller",
+        "description": "Reads devices and clients from the UniFi controller API.",
+        "data": {
+          "host": "Controller host/URL",
+          "username": "Username",
+          "password": "Password",
+          "site": "Site",
+          "verify_ssl": "Verify SSL certificate"
+        }
+      },
+      "omada": {
+        "title": "TP-Link Omada controller",
+        "description": "Reads devices and clients from the Omada controller API.",
+        "data": {
+          "host": "Controller host/URL",
+          "username": "Username",
+          "password": "Password",
+          "site": "Site",
+          "verify_ssl": "Verify SSL certificate"
+        }
+      },
+      "cisco": {
+        "title": "Cisco IOS / NX-OS",
+        "description": "Runs 'show mac address-table' and 'show lldp neighbors' over SSH.",
+        "data": {
+          "host": "Host",
+          "username": "Username",
+          "password": "Password"
+        }
+      },
+      "openwrt": {
+        "title": "OpenWrt",
+        "description": "Reads 'bridge fdb show' and DHCP leases over SSH.",
+        "data": {
+          "host": "Host",
+          "username": "Username",
+          "password": "Password"
+        }
+      },
+      "arubaoscx": {
+        "title": "Aruba / HPE ArubaOS-CX",
+        "description": "Runs 'show mac-address-table' and 'show lldp neighbor-info' over SSH.",
+        "data": {
+          "host": "Host",
+          "username": "Username",
+          "password": "Password"
+        }
+      },
+      "edgeos": {
+        "title": "Ubiquiti EdgeOS",
+        "description": "Reads 'bridge fdb show', dnsmasq leases and LLDP over SSH.",
+        "data": {
+          "host": "Host",
+          "username": "Username",
+          "password": "Password"
+        }
+      },
+      "hypervisor": {
+        "title": "Proxmox hypervisor",
+        "description": "Lists VMs/containers and attaches them under an existing host node.",
+        "data": {
+          "host": "Host",
+          "username": "Username (e.g. root@pam)",
+          "password": "Password",
+          "node": "Proxmox node name",
+          "host_node": "Attach under node (id or name)",
+          "verify_ssl": "Verify SSL certificate"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Failed to connect to the device.",
+      "invalid_auth": "Invalid username or password."
+    },
+    "abort": {
+      "already_configured": "This source is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Topograph options",
+        "data": {
+          "poll_interval": "Poll interval (seconds)",
+          "grace_period": "Stale grace period (seconds)",
+          "register_entities": "Create per-device entities (connectivity)"
+        }
+      }
+    }
+  },
+  "services": {
+    "refresh": {
+      "name": "Refresh",
+      "description": "Trigger an immediate discovery poll on all Topograph sources."
+    }
+  }
+}

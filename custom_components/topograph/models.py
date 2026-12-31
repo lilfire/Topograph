@@ -1,0 +1,169 @@
+"""Core data structures for Topograph.
+
+This module holds two groups of types:
+
+* the **driver contract** (`HostEntry`, `LeaseEntry`, `WifiEntry`,
+  `NeighborEntry`, `DriverResult`) exactly as documented in
+  ``docs/supported-devices.md`` — the normalised tables every driver returns;
+* the **topology node** (`Node`) the builder produces, matching the field list
+  in ``docs/data-model.md``.
+
+Keeping both here means drivers and the builder share one import and never
+drift from the documented shapes.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+LinkType = Literal["eth", "fiber", "wifi", "virt"]
+Status = Literal["up", "down", "warn"]
+Discovery = Literal["resolved", "inferred", "manual", "stale"]
+
+
+# --------------------------------------------------------------------------- #
+# Driver contract (normalised tables)                                         #
+# --------------------------------------------------------------------------- #
+@dataclass(slots=True)
+class HostEntry:
+    """One MAC seen on one switch port (bridge host / FDB)."""
+
+    mac: str
+    port: str
+    speed: str | None = None
+    poe: bool | None = None
+
+
+@dataclass(slots=True)
+class LeaseEntry:
+    """A DHCP lease: MAC -> IP + hostname."""
+
+    mac: str
+    ip: str
+    hostname: str | None = None
+
+
+@dataclass(slots=True)
+class WifiEntry:
+    """A wireless client registered to an AP."""
+
+    mac: str
+    ap_id: str
+    band: str | None = None
+    signal: int | None = None
+
+
+@dataclass(slots=True)
+class NeighborEntry:
+    """An LLDP/CDP neighbour (used to resolve switch<->switch uplinks)."""
+
+    local_port: str
+    remote_id: str
+    remote_port: str | None = None
+
+
+@dataclass(slots=True)
+class VirtEntry:
+    """A virtual machine / container hosted by a physical device."""
+
+    name: str
+    host_id: str  # stable id (or name) of the hosting node
+    mac: str | None = None
+    ip: str | None = None
+
+
+@dataclass(slots=True)
+class DriverResult:
+    """Everything one source returns for a single poll.
+
+    ``device_*`` describe the polled device itself so the builder can place it
+    in the tree without a second round-trip. They extend the minimal contract
+    in the docs; drivers may leave them ``None``.
+    """
+
+    device_id: str
+    device_name: str | None = None
+    device_model: str | None = None
+    device_ip: str | None = None
+    device_mac: str | None = None
+    hosts: list[HostEntry] = field(default_factory=list)
+    leases: list[LeaseEntry] = field(default_factory=list)
+    wifi: list[WifiEntry] = field(default_factory=list)
+    neighbors: list[NeighborEntry] = field(default_factory=list)
+    virtual: list[VirtEntry] = field(default_factory=list)
+    reachable: bool = True
+    # False for a source that only contributes virtual children (a hypervisor):
+    # the builder then skips creating a device node for it.
+    provides_topology: bool = True
+
+
+# --------------------------------------------------------------------------- #
+# Topology tree                                                               #
+# --------------------------------------------------------------------------- #
+@dataclass(slots=True)
+class Node:
+    """A single node in the topology tree (see docs/data-model.md)."""
+
+    id: str
+    name: str | None = None
+    ip: str | None = None
+    mac: str | None = None
+    vendor: str | None = None
+    model: str | None = None
+    parent: str | None = None
+    port: str | None = None
+    peer_port: str | None = None
+    speed: str | None = None
+    link_type: LinkType | None = None
+    band: str | None = None
+    poe: bool | None = None
+    status: Status | None = None
+    discovery: Discovery | None = None
+    # Physical placement — no wire signal, supplied by overrides (M4). Carried
+    # on every node so the rack layout can read them once populated.
+    rack_unit: int | None = None
+    size_u: int | None = None
+    image: str | None = None
+    icon: str | None = None
+    children: list["Node"] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialise to the JSON shape the sensor attribute and card expect.
+
+        ``None`` fields and empty children are dropped to keep the attribute
+        payload compact (it is stored in recorder history).
+        """
+        data: dict[str, Any] = {"id": self.id}
+        for key in (
+            "name",
+            "ip",
+            "mac",
+            "vendor",
+            "model",
+            "parent",
+            "port",
+            "peer_port",
+            "speed",
+            "link_type",
+            "band",
+            "poe",
+            "status",
+            "discovery",
+            "rack_unit",
+            "size_u",
+            "image",
+            "icon",
+        ):
+            value = getattr(self, key)
+            if value is not None:
+                data[key] = value
+        if self.children:
+            data["children"] = [child.to_dict() for child in self.children]
+        return data
+
+    def walk(self):
+        """Yield this node and every descendant, depth-first."""
+        yield self
+        for child in self.children:
+            yield from child.walk()

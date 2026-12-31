@@ -1,0 +1,98 @@
+# Curated OUI prefixes (prefix,vendor). Not the full IEEE registry — drop the
+# official oui.csv here to replace it. prefix = first 3 MAC octets (6 hex).
+4C5E0C,MikroTik
+48A98A,MikroTik
+64D154,MikroTik
+2CC81B,MikroTik
+6C3B6B,MikroTik
+DC2C6E,MikroTik
+E48D8C,MikroTik
+744D28,MikroTik
+CC2DE0,MikroTik
+18FD74,MikroTik
+B869F4,MikroTik
+08557C,MikroTik
+D4CA6D,MikroTik
+24A43C,Ubiquiti
+44D9E7,Ubiquiti
+687251,Ubiquiti
+788A20,Ubiquiti
+DC9FDB,Ubiquiti
+FCECDA,Ubiquiti
+0418D6,Ubiquiti
+E063DA,Ubiquiti
+7483C2,Ubiquiti
+9C05D6,Ubiquiti
+245A4C,Ubiquiti
+F09FC2,Ubiquiti
+50C7BF,TP-Link
+14CC20,TP-Link
+A42BB0,TP-Link
+002719,TP-Link
+EC086B,TP-Link
+98DAC4,TP-Link
+B0487A,TP-Link
+1CFA68,TP-Link
+001AA1,Cisco
+001BD4,Cisco
+002304,Cisco
+68BDAB,Cisco
+F866F2,Cisco
+00000C,Cisco
+0CD996,Cisco
+000B86,Aruba
+94B40F,Aruba
+204C03,Aruba
+001A1E,Aruba
+B8D4E7,Aruba
+001F29,Hewlett-Packard
+3CD92B,Hewlett-Packard
+984BE1,Hewlett-Packard
+70106F,Hewlett-Packard
+001B21,Intel
+3CFDFE,Intel
+94C691,Intel
+A088B4,Intel
+7C5CF8,Intel
+B827EB,Raspberry Pi
+DCA632,Raspberry Pi
+E45F01,Raspberry Pi
+28CDC1,Raspberry Pi
+D83ADD,Raspberry Pi
+2CCF67,Raspberry Pi
+A483E7,Apple
+F01898,Apple
+3C15C2,Apple
+000393,Apple
+ACBC32,Apple
+88665A,Apple
+DCA904,Apple
+0012FB,Samsung
+5C0A5B,Samsung
+342387,Samsung
+8C7712,Samsung
+F4F5D8,Google
+546009,Google
+1CF29A,Google
+DAA119,Google
+240AC4,Espressif
+30AEA4,Espressif
+84CCA8,Espressif
+3C71BF,Espressif
+A4CF12,Espressif
+7C9EBD,Espressif
+246F28,Espressif
+ECFABC,Espressif
+5CCF7F,Espressif
+000C29,VMware
+005056,VMware
+001C14,VMware
+000569,VMware
+525400,QEMU/KVM
+00155D,Microsoft Hyper-V
+001132,Synology
+9009D0,Synology
+00146C,Netgear
+204E7F,Netgear
+A040A0,Netgear
+9C3DCF,Netgear
