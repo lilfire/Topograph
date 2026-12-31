@@ -13,7 +13,7 @@ Topograph is configured primarily through the **UI config flow** (sources + cred
 
 ## Sources
 
-Add each source in **Settings → Devices & services → Add integration → Topograph**. Choose a driver and enter the connection details for that source. Each entry has its own topology.
+Add each source in **Settings → Devices & services → Add integration → Topograph**. Choose **Discover local network automatically (no login)** for the combined map. This entry refreshes every 30 seconds and defaults to a single topology sensor. Enable per-device entities in its options if desired. For additional port data, add a driver entry. A card without an explicit `entry_id` prefers the combined map.
 
 The examples below use fictional device names and addresses. Substitute values from your own discovery results when using an override.
 

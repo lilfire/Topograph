@@ -78,6 +78,7 @@ def tg() -> SimpleNamespace:
     oui = _load("oui", "oui.py")
     builder = _load("builder", "builder.py")
     _load("discovery.base", "discovery/base.py")
+    local = _load("discovery.local", "discovery/local.py")
     _load("discovery._ssh", "discovery/_ssh.py")
     snmp = _load("discovery.snmp", "discovery/snmp.py")
     unifi = _load("discovery.unifi", "discovery/unifi.py")
@@ -94,6 +95,7 @@ def tg() -> SimpleNamespace:
         models=models,
         oui=oui,
         builder=builder,
+        local=local,
         snmp=snmp,
         unifi=unifi,
         omada=omada,

@@ -4,7 +4,13 @@
 
 Topograph builds topology by **joining tables that each hold one piece of the puzzle** — it does not rely on ping/ARP sweeps, which are unreliable (especially on Wi-Fi, where clients roam and replies are proxied).
 
-## The pipeline (per poll)
+## Local discovery
+
+The automatic map listens for MikroTik MNDP advertisements on UDP 5678, browses common DNS-SD services with mDNS, and receives SSDP announcements. On Linux it also reads complete IPv4 neighbors and the default gateway from the kernel. It does not use Home Assistant's device registry as its inventory. Device roles are hints from advertisements and routing information. The map never tries credentials.
+
+The topology view groups devices with unknown physical links separately. A managed source can later place a device by MAC or IP. The local map reuses the source's latest results. Cached neighbors can remain visible after a device disconnects. Silent devices, IPv6-only hosts and other broadcast domains may be absent.
+
+## Managed sources (per poll)
 
 1. **Query the sources** — every configured driver fetches in parallel (RouterOS API, SNMP, SSH, controller APIs).
 2. **Collect tables** — bridge host / forwarding DB (MAC→port), DHCP leases (MAC→IP+hostname), Wi-Fi/CAPsMAN registration (client→AP), LLDP/CDP neighbours (switch→switch).
@@ -46,7 +52,7 @@ Physical facts have no wire-level signal and must be supplied as [overrides](con
 - a preferred **image/logo**,
 - purely cosmetic grouping.
 
-Everything *logical* (ports, links, who hangs off whom, up/down/PoE/speed) is fully automatic.
+Port details, link speed and PoE status depend on the tables the source provides.
 
 ## Handling things scanning misses
 

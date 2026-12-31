@@ -17,6 +17,7 @@ CONF_POLL_INTERVAL: Final = "poll_interval"
 CONF_GRACE_PERIOD: Final = "grace_period"
 
 # Supported driver platforms (M1 ships the MikroTik reference driver).
+PLATFORM_LOCAL: Final = "local"
 PLATFORM_MIKROTIK: Final = "mikrotik"
 
 # Defaults (see docs/configuration.md).

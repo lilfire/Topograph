@@ -16,7 +16,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.6.0";
+const CARD_VERSION = "0.7.0";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -226,6 +226,17 @@ function legendMarkup(bbox) {
 }
 
 function renderTopology(tree, opts) {
+  const pending = (tree.children || []).filter((node) =>
+    node.link_type === "unknown" && !node.children?.length);
+  if (pending.length) {
+    const keep = new Set(pending);
+    const connected = (tree.children || []).filter((node) => !keep.has(node));
+    const graph = connected.length ? renderTopology({ ...tree, children: connected }, opts) : "";
+    return graph + renderNeighbors(pending);
+  }
+  if (tree.id === "wan" && !tree.children?.length) {
+    return '<div class="tg-empty">Listening for local network announcements…</div>';
+  }
   const layout = computeLayout(tree, opts);
   const { bbox } = layout;
   const w = bbox.maxX - bbox.minX;
@@ -240,6 +251,27 @@ function renderTopology(tree, opts) {
       <g class="tg-nodes">${nodes}</g>
       ${legend}
     </svg>`;
+}
+
+// Draw only known connections. Show LAN sightings without inventing a cable.
+function renderNeighbors(devices) {
+  const order = ["Router", "Switch", "Access point"];
+  const rank = (n) => order.includes(n.role) ? order.indexOf(n.role) : order.length;
+  const cards = devices.sort((a, b) => rank(a) - rank(b) ||
+    String(a.name).localeCompare(String(b.name))).map((node) => {
+    const details = [...new Set([node.vendor, node.model].filter(v => v && v !== node.name))];
+    const sources = (node.observed_via || []).join(" · ");
+    const state = node.discovery === "stale" ? "Stale" : node.status === "up" ? "Seen" : "Cached";
+    return `<div data-id="${esc(node.id)}" class="tg-node tg-neighbor">
+      <div class="tg-meta"><span>${esc(node.role || "Device")}</span><span>${state}</span></div>
+      <strong>${esc(node.name || node.ip)}</strong>
+      <div>${esc(node.ip)}</div><div>${esc(node.mac)}</div>
+      <div>${esc(details.join(" · "))}</div>
+      <small>${esc(sources)}</small>
+    </div>`;
+  });
+  return `<section class="tg-neighbors"><h3>Local network · ${devices.length} with unknown port</h3>
+    <div class="tg-grid">${cards.join("")}</div></section>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -502,6 +534,15 @@ const STYLES = `
   :host { display: block; }
   ha-card { padding: 8px 8px 4px; overflow: hidden; }
   .tg-wrap { width: 100%; }
+  .tg-neighbors { padding: 6px; }
+  .tg-neighbors h3 { font-size: 15px; font-weight: 500; margin: 4px 0 12px; }
+  .tg-grid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit,minmax(min(175px,100%),1fr)); }
+  .tg-neighbor { border: 1px solid var(--divider-color,#80808055); border-radius: 10px;
+    padding: 10px 12px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+  .tg-neighbor strong { display: block; margin: 5px 0; font-size: 15px; }
+  .tg-meta { display: flex; justify-content: space-between; color: var(--primary-color,#2699cf); }
+  .tg-meta, .tg-neighbor small { font-size: 12px; }
+  .tg-neighbor small { color: var(--secondary-text-color,#9aa0a6); }
   .tg-svg { width: 100%; height: auto; display: block; }
   .tg-name { fill: var(--primary-text-color,#e8eaed); font-size: 13px; font-weight: 600; }
   .tg-sub { fill: var(--secondary-text-color,#9aa0a6); font-size: 11px; }

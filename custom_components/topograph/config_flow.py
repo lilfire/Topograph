@@ -18,6 +18,7 @@ from homeassistant.config_entries import (
     OptionsFlow,
 )
 from homeassistant.core import callback
+from homeassistant.helpers import selector
 
 from .const import (
     CONF_GRACE_PERIOD,
@@ -32,6 +33,7 @@ from .const import (
     DEFAULT_POLL_INTERVAL,
     DEFAULT_REGISTER_ENTITIES,
     DOMAIN,
+    PLATFORM_LOCAL,
 )
 from .discovery import DriverAuthError, DriverError, create_driver
 from .discovery.hypervisor import CONF_HOST_NODE, CONF_NODE
@@ -107,7 +109,19 @@ class TopographConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Choose which kind of source to add."""
-        return self.async_show_menu(step_id="user", menu_options=list(SOURCES))
+        options = list(SOURCES)
+        if not any(e.data.get(CONF_PLATFORM) == PLATFORM_LOCAL for e in self._async_current_entries()):
+            options.insert(0, PLATFORM_LOCAL)
+        return self.async_show_menu(step_id="user", menu_options=options)
+
+    async def async_step_local(self, user_input=None) -> ConfigFlowResult:
+        """Start the local map without management credentials."""
+        await self.async_set_unique_id(PLATFORM_LOCAL)
+        self._abort_if_unique_id_configured()
+        return self.async_create_entry(
+            title="Topograph", data={CONF_PLATFORM: PLATFORM_LOCAL},
+            options={CONF_REGISTER_ENTITIES: False, CONF_POLL_INTERVAL: 30},
+        )
 
     # One thin step per platform so the menu can route to it.
     async def async_step_mikrotik(self, user_input=None):  # noqa: ANN001, D102
@@ -160,6 +174,21 @@ class TopographConfigFlow(ConfigFlow, domain=DOMAIN):
                     title=f"{label} ({user_input[CONF_HOST]})", data=config
                 )
 
+        # Advertisements are hints, never authentication targets until selected.
+        choices = {}
+        for coordinator in self.hass.data.get(DOMAIN, {}).values():
+            if not coordinator.local or not coordinator.data:
+                continue
+            for node in coordinator.data["index"].values():
+                if node.ip and node.observed_via and node.discovery != "stale":
+                    choices[node.ip] = f"{node.ip} · {node.name or node.role or 'Device'}"
+        if choices:
+            host = selector.SelectSelector(selector.SelectSelectorConfig(
+                options=[{"value": ip, "label": label} for ip, label in sorted(choices.items())],
+                custom_value=True,
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            ))
+            schema = schema.extend({_HOST: host})
         return self.async_show_form(step_id=platform, data_schema=schema, errors=errors)
 
     @staticmethod

@@ -22,6 +22,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from .builder import build_topology
 from .const import DOMAIN, EVENT_TOPOLOGY_CHANGED, WAN_ID
 from .discovery.base import TopographDriver
+from .discovery.local import LocalDiscovery
 from .models import DriverResult, Node
 
 _LOGGER = logging.getLogger(__name__)
@@ -58,6 +59,8 @@ class TopographCoordinator(DataUpdateCoordinator[TopographData]):
             update_interval=timedelta(seconds=poll_interval),
         )
         self._drivers = drivers
+        self.local: LocalDiscovery | None = None
+        self.results: list[DriverResult] = []
         self._grace_period = grace_period
         self.overrides = overrides or []
         self.manual_nodes = manual_nodes or []
@@ -74,8 +77,20 @@ class TopographCoordinator(DataUpdateCoordinator[TopographData]):
         )
         results = [r for group in fetched for r in group]
 
+        self.results = results
+        observations = None
+        if self.local:
+            observations = await self.local.async_collect()
+            # Share the latest managed results without polling the same device twice.
+            results = [
+                result
+                for other in self.hass.data.get(DOMAIN, {}).values()
+                if not other.local
+                for result in other.results
+            ]
         root = build_topology(
             results,
+            observations=observations,
             overrides=self.overrides,
             manual_nodes=self.manual_nodes,
             placements=self.placements,
@@ -115,12 +130,19 @@ class TopographCoordinator(DataUpdateCoordinator[TopographData]):
         previously = set(self._last_seen)
         added = sorted(present.keys() - previously - {WAN_ID})
         missing = previously - present.keys()
+        ips = {n.ip for n in present.values() if n.ip}
+        macs = {n.mac for n in present.values() if n.mac}
 
         # Candidates to revive: missing but still inside the grace window.
         revived: list[str] = []
         expired: list[str] = []
         pending: list[Node] = []
         for node_id in missing:
+            # A hardware address can supersede an IP-only discovery ID.
+            cached = self._cache.get(node_id)
+            if cached and (cached.ip in ips or cached.mac in macs):
+                expired.append(node_id)
+                continue
             if now - self._last_seen[node_id] <= self._grace_period:
                 if cached := self._cache.get(node_id):
                     pending.append(cached)
@@ -165,6 +187,7 @@ class TopographCoordinator(DataUpdateCoordinator[TopographData]):
         nodes = [node for node in root.walk() if node.id != WAN_ID]
         return {
             "device_count": len(nodes),
+            "inferred": sum(1 for n in nodes if n.discovery == "inferred"),
             "online": sum(1 for n in nodes if n.status == "up"),
             "stale": sum(1 for n in nodes if n.discovery == "stale"),
             "sources": len(results),

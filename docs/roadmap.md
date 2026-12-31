@@ -1,8 +1,6 @@
 # Roadmap
 
-> **Status:** M1–M6 are code-complete and unit-tested, but not yet verified
-> against live Home Assistant or real hardware. See the 🧪 note in
-> [supported-devices.md](supported-devices.md).
+> **Status** — Version 0.7.0 adds local discovery and a combined topology. Setup and SNMP were tested in an isolated Home Assistant. Physical device verification and default catalog submission remain open.
 
 Milestones below are ordered, not dated.
 

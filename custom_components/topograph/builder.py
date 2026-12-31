@@ -15,7 +15,7 @@ from __future__ import annotations
 import hashlib
 
 from .const import WAN_ID
-from .models import DriverResult, Node
+from .models import DriverResult, Node, Observation
 from .oui import lookup_vendor, mac_to_id
 
 
@@ -24,6 +24,7 @@ def build_topology(
     overrides: list[dict] | None = None,
     manual_nodes: list[dict] | None = None,
     placements: dict[str, dict] | None = None,
+    observations: list[Observation] | None = None,
 ) -> Node:
     """Build the full topology tree from every source's tables.
 
@@ -32,6 +33,8 @@ def build_topology(
     name -> port), then id-keyed ``placements`` written by the card editor.
     """
     root = Node(id=WAN_ID, name="Internett", discovery="resolved")
+    if observations is not None:
+        root.name = "Local network"
 
     # Merge DHCP leases across all sources: MAC -> (ip, hostname).
     leases: dict[str, tuple[str, str | None]] = {}
@@ -67,7 +70,11 @@ def build_topology(
 
     # Track every MAC already placed so a host seen through several switches is
     # attached once (first source wins — good enough for M1).
-    placed: set[str] = set()
+    placed = {node.mac for node in sources.values() if node.mac}
+    source_ips = {node.ip for node in sources.values() if node.ip}
+    placed.update(item.mac for item in observations or () if item.ip in source_ips)
+    placed.update(mac for mac, (ip, _) in leases.items() if ip in source_ips)
+    wireless = {entry.mac for result in results for entry in result.wifi}
 
     # Attach end devices from each source's bridge-host table.
     for result in results:
@@ -76,7 +83,7 @@ def build_topology(
             continue
         ports_to_skip = uplink_ports.get(result.device_id, set())
         for host in result.hosts:
-            if host.port in ports_to_skip or host.mac in placed or host.mac in sources:
+            if host.port in ports_to_skip or host.mac in placed or host.mac in wireless:
                 continue
             if host.mac in by_name:  # the far end is itself a source switch
                 continue
@@ -136,8 +143,51 @@ def build_topology(
                 )
             )
 
+    if observations is not None:
+        lease_hints = [
+            Observation(ip, "Lease", mac=mac, name=name)
+            for mac, (ip, name) in leases.items()
+            if ip
+        ]
+        _add_sightings(root, [*observations, *lease_hints])
     apply_overrides(root, overrides, manual_nodes, placements)
     return root
+
+
+def _add_sightings(root: Node, observations: list[Observation]) -> None:
+    """Prefer authenticated port data and coalesce announcements by MAC or IP."""
+    by_mac = {n.mac: n for n in root.walk() if n.mac}
+    by_ip = {n.ip: n for n in root.walk() if n.ip}
+    # Resolve hardware IDs before processing less specific IP-only adverts.
+    for item in sorted(observations, key=lambda o: o.mac is None):
+        node = by_mac.get(item.mac) or by_ip.get(item.ip)
+        if node is None:
+            node = Node(
+                id=_node_id(item.mac, item.ip), ip=item.ip, parent=root.id,
+                discovery="inferred", link_type="unknown",
+            )
+            root.children.append(node)
+        if item.mac and node.mac and item.mac != node.mac:
+            continue
+        node.ip = node.ip or item.ip
+        node.mac = node.mac or item.mac
+        if node.mac:
+            by_mac[node.mac] = node
+        by_ip[item.ip] = node
+        if item.name and node.name in (None, node.mac, node.ip, node.vendor):
+            node.name = item.name
+        node.model = node.model or item.model
+        node.vendor = node.vendor or item.vendor or lookup_vendor(node.mac)
+        if not node.role or item.role == "Router":
+            node.role = item.role
+        if item.via not in node.observed_via:
+            node.observed_via.append(item.via)
+        # Cached neighbors and a configured route do not prove availability.
+        if node.discovery == "inferred" and item.via not in ("ARP", "Route", "Lease"):
+            node.status = "up"
+    for node in root.children:
+        if node.discovery == "inferred":
+            node.name = node.name or node.model or node.vendor or node.role or node.ip
 
 
 def _find_by_name(root: Node, name: str) -> Node | None:
@@ -347,6 +397,9 @@ def _nest_sources(
             if target in parent_of or _would_cycle(parent_of, result.device_id, target):
                 continue
             parent_of[target] = result.device_id
+            sources[target].parent = result.device_id
+            sources[target].port = neighbor.local_port
+            sources[target].peer_port = neighbor.remote_port
             uplink_ports[result.device_id].add(neighbor.local_port)
 
     for sid, node in sources.items():

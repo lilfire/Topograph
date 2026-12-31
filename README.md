@@ -6,7 +6,7 @@
 ![type](https://img.shields.io/badge/type-integration%20%2B%20card-2ea043.svg)
 ![status](https://img.shields.io/badge/status-experimental-f0883e.svg)
 
-Topograph scans your network, figures out **which device is connected to which switch port** (and which Wi-Fi client is on which AP), builds a topology tree, and draws it. When a device appears, moves port, or goes down, the card re-renders on its own — no hand-maintained diagram.
+Topograph discovers local devices through network announcements and neighbor information. A connected router, switch or controller can supply port mappings and wireless associations.
 
 ---
 
@@ -39,7 +39,9 @@ Every poll cycle the integration asks each configured source for its tables, nor
 
 ![Discovery pipeline](docs/images/discovery-flow.svg)
 
-The core trick is joining tables that each hold one piece of the puzzle:
+Automatic discovery browses common mDNS services, listens for SSDP and MikroTik neighbor announcements, and reads the local IPv4 neighbor and routing tables on Linux. Cached addresses do not prove that a device is online. Devices on other VLANs and silent devices may be missed.
+
+Optional managed sources supply additional information.
 
 - **MAC → port** from the switch bridge host / forwarding table
 - **MAC → IP + hostname** from DHCP leases
@@ -78,14 +80,22 @@ Drivers are available for MikroTik RouterOS, SNMP switches, UniFi, EdgeOS, Omada
 
 ---
 
+| Source | Status | Verification |
+|---|---|---|
+| Local discovery | Implemented | Isolated Home Assistant test |
+| MikroTik RouterOS API | Implemented | Simulated entry, physical device test pending |
+| Generic SNMP v2c/v3 | Implemented | Simulated switch, including encrypted v3 |
+| HP/Aruba 1810/1820 | Generic SNMP driver | Physical device test pending |
+
 ## Installation
 
-Topograph is experimental. Each configured source has its own topology. The SNMP driver has been tested against a simulated switch using v2c and v3. Physical device compatibility is still being tested.
+Topograph 0.7.0 is experimental. Automatic discovery works without device logins. Add a managed source for switch ports and Wi-Fi associations.
 
 1. In Home Assistant 2026.11 or later, open **Settings → Marketplace → Add from link** and enter `lilfire/Topograph`. Connect GitHub if prompted. On older installations with HACS, use **Custom repositories** and select **Integration**.
 2. Install **Topograph**. Restart Home Assistant if prompted.
-3. Open **Settings → Devices & services → Add integration → Topograph**. Choose a source and enter its connection details.
-4. Add a manual dashboard card using the example below. The integration registers the card automatically.
+3. Open **Settings → Devices & services → Add integration → Topograph**. Choose **Discover local network automatically (no login)** once.
+4. Add the dashboard card below. Devices with unknown ports appear separately in the topology view.
+5. Optionally add Topograph again, choose a management driver and verify the suggested IP address before entering credentials. The automatic map includes the results.
 
 More: **[docs/installation.md](docs/installation.md)** · **[docs/configuration.md](docs/configuration.md)**
 
@@ -108,7 +118,7 @@ topograph:
 ```yaml
 # Lovelace card
 type: custom:topograph-card
-layout: rack            # or: topology
+layout: topology        # or: rack
 cable_style: alternating
 ```
 

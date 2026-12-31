@@ -84,7 +84,9 @@ def _resolve_coordinator(
     }
     if entry_id:
         return coordinators.get(entry_id)
-    return next(iter(coordinators.values()), None)
+    return next((c for c in coordinators.values() if c.local), None) or next(
+        iter(coordinators.values()), None
+    )
 
 
 @websocket_api.websocket_command(
@@ -137,5 +139,12 @@ def _resolve_entry(hass: HomeAssistant, entry_id: str | None) -> ConfigEntry | N
     if entry_id:
         entry = hass.config_entries.async_get_entry(entry_id)
         return entry if entry and entry.domain == DOMAIN else None
-    entries = hass.config_entries.async_entries(DOMAIN)
-    return entries[0] if entries else None
+    selected = _resolve_coordinator(hass, None)
+    return next(
+        (
+            entry
+            for entry in hass.config_entries.async_entries(DOMAIN)
+            if selected and hass.data[DOMAIN].get(entry.entry_id) is selected
+        ),
+        None,
+    )

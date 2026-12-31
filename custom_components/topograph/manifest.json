@@ -4,11 +4,11 @@
   "categories": ["computers_network.monitoring"],
   "codeowners": ["@lilfire"],
   "config_flow": true,
-  "dependencies": ["frontend", "http", "websocket_api"],
+  "dependencies": ["frontend", "http", "ssdp", "websocket_api", "zeroconf"],
   "documentation": "https://github.com/lilfire/Topograph",
   "integration_type": "hub",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/lilfire/Topograph/issues",
   "requirements": ["asyncssh>=2.14.0", "librouteros>=3.2.0", "pysnmp>=7.1.27,<8"],
-  "version": "0.6.0"
+  "version": "0.7.0"
 }

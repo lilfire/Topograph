@@ -4,11 +4,11 @@ Topograph is **vendor-neutral**. Each source is a small driver behind one interf
 
 ## Capability matrix
 
-| Vendor / OS | Transport | Port map | Wi-Fi clients | Uplinks (LLDP) | PoE ctrl | Status |
+| Vendor / OS | Transport | Port map | Wi-Fi clients | Uplinks (LLDP) | PoE status | Status |
 |-------------|-----------|:--------:|:-------------:|:--------------:|:--------:|--------|
-| MikroTik RouterOS | API / REST (8728/443) | ✅ | ✅ | ✅ | ✅ | Reference driver |
-| HP/Aruba 1810/1820 | SNMP v2c/v3 | ✅ | — | ✅ | ⚠️ | Implemented 🧪 |
-| Generic SNMP (BRIDGE-MIB) | SNMP v2c/v3 | ✅ | — | ✅ | ⚠️ | Implemented 🧪 |
+| MikroTik RouterOS | API (8728/8729) | ✅ | ✅ | ✅ | — | Implemented 🧪 |
+| HP/Aruba 1810/1820 | SNMP v2c/v3 | ✅ | — | ✅ | — | Implemented 🧪 |
+| Generic SNMP (BRIDGE-MIB) | SNMP v2c/v3 | ✅ | — | ✅ | — | Implemented 🧪 |
 | UniFi (UDM/controller) | Controller API | ✅ | ✅ | ✅ | — | Implemented 🧪 |
 | Ubiquiti EdgeOS (ER/ES) | SSH | ✅ | — | ✅ | — | Implemented 🧪 |
 | TP-Link Omada | Controller API | ✅ | ✅ | ✅ | — | Implemented 🧪 |
@@ -18,9 +18,9 @@ Topograph is **vendor-neutral**. Each source is a small driver behind one interf
 | Hypervisor (Proxmox) | API | virt | — | — | — | Implemented 🧪 |
 | **Manual YAML** | — | ✅ | ✅ | ✅ | — | Always available |
 
-✅ supported · ⚠️ model-dependent · — not applicable · 🧪 code-complete, not yet hardware-tested
+✅ supported · — not applicable · 🧪 code-complete, not yet hardware-tested
 
-> All capabilities above are implemented and their parsers are unit-tested, but none of the 🧪 drivers have been run against real hardware. SNMP v3 uses SHA auth + AES privacy.
+> The 🧪 drivers still need physical device verification. SNMP v2c and v3 passed loopback tests with a simulated switch. Encrypted SNMP v3 uses SHA authentication and AES privacy.
 
 > Can't scan a device fully? You never have to. Mix auto-discovered sources with [manual overrides](configuration.md) so partial data still produces a complete diagram.
 

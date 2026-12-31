@@ -157,4 +157,14 @@ check("dispatcher picks layout", () => {
   assert.ok(!T.renderGraph(topoTree, { ...OPTS, layout: "topology" }).includes("tg-rail"));
 });
 
+check("unlocated discoveries are readable and never drawn as wired links", () => {
+  const child = {id:"p", name:"Lab <printer>", role:"Printer", ip:"192.0.2.8",
+    link_type:"unknown", discovery:"inferred", observed_via:["mDNS", "ARP"]};
+  const list = T.renderGraph({id:"wan", children:[child]}, OPTS);
+  assert.ok(list.includes("Lab &lt;printer&gt;") && list.includes("mDNS · ARP"));
+  assert.ok(!list.includes("<line") && !list.includes("<printer>"));
+  const mixed = T.renderGraph({...topoTree, children:[...topoTree.children, child]}, OPTS);
+  assert.ok(mixed.includes("tg-edges") && mixed.includes("tg-neighbors"));
+});
+
 console.log(`card.test.mjs: ${tests} checks passed`);

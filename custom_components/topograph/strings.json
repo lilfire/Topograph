@@ -2,9 +2,10 @@
   "config": {
     "step": {
       "user": {
-        "title": "Add a Topograph source",
-        "description": "Pick the kind of device or controller to discover from.",
+        "title": "Set up Topograph",
+        "description": "Start with local network discovery. For additional port and Wi-Fi details, add another entry for a managed device.",
         "menu_options": {
+          "local": "Discover local network automatically (no login)",
           "mikrotik": "MikroTik RouterOS",
           "snmp": "Generic SNMP switch (BRIDGE-MIB)",
           "unifi": "UniFi controller",

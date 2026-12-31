@@ -14,7 +14,6 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, callback
-from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
@@ -27,11 +26,14 @@ from .const import (
     DEFAULT_GRACE_PERIOD,
     DEFAULT_POLL_INTERVAL,
     DOMAIN,
+    PLATFORM_LOCAL,
     SERVICE_REFRESH,
 )
 from .coordinator import TopographCoordinator
 from .discovery import create_driver
+from .discovery.local import LocalDiscovery
 from .frontend import async_register_card
+from .oui import _oui_table
 from .websocket_api import async_register_websocket
 
 _LOGGER = logging.getLogger(__name__)
@@ -70,10 +72,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Topograph from a config entry."""
     options = entry.options
     yaml_layer = hass.data.get(_YAML_KEY, {})
-    driver = create_driver(hass, entry.data[CONF_PLATFORM], dict(entry.data))
+    platform = entry.data[CONF_PLATFORM]
+    drivers = (
+        []
+        if platform == PLATFORM_LOCAL
+        else [create_driver(hass, platform, dict(entry.data))]
+    )
+    await hass.async_add_executor_job(_oui_table)
     coordinator = TopographCoordinator(
         hass,
-        [driver],
+        drivers,
         poll_interval=options.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL),
         grace_period=options.get(CONF_GRACE_PERIOD, DEFAULT_GRACE_PERIOD),
         overrides=[
@@ -86,10 +94,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ],
         placements=options.get(CONF_PLACEMENTS, {}),
     )
+    if platform == PLATFORM_LOCAL:
+        local = LocalDiscovery(hass, coordinator.async_request_refresh)
+        coordinator.local = local
+        entry.async_on_unload(local.close)
+        await local.async_start()
     await coordinator.async_config_entry_first_refresh()
 
     domain_data = hass.data.setdefault(DOMAIN, {})
     domain_data[entry.entry_id] = coordinator
+    if not coordinator.local:
+        for other in domain_data.values():
+            if other.local:
+                hass.async_create_task(other.async_request_refresh())
 
     _async_register_services_once(hass)
     async_register_websocket(hass)
@@ -105,6 +122,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
         hass.data[DOMAIN].pop(entry.entry_id, None)
+        for coordinator in list(hass.data[DOMAIN].values()):
+            if coordinator.local:
+                await coordinator.async_refresh()
     return unloaded
 
 
@@ -121,7 +141,9 @@ def _async_register_services_once(hass: HomeAssistant) -> None:
 
     async def _handle_refresh(_call: ServiceCall) -> None:
         """Trigger an immediate poll on every loaded coordinator."""
-        for coordinator in list(hass.data.get(DOMAIN, {}).values()):
+        for coordinator in sorted(
+            hass.data.get(DOMAIN, {}).values(), key=lambda c: bool(c.local)
+        ):
             await coordinator.async_request_refresh()
 
     hass.services.async_register(DOMAIN, SERVICE_REFRESH, _handle_refresh)
