@@ -28,7 +28,7 @@
       },
       "snmp": {
         "title": "Generic SNMP switch",
-        "description": "Walks BRIDGE-MIB, ifName, ARP and LLDP over SNMP v2c.",
+        "description": "Walks BRIDGE-MIB, ifName, ARP and LLDP over SNMP v2c or v3.",
         "data": {
           "host": "Host",
           "community": "SNMP community (v2c)",

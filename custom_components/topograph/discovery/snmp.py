@@ -10,12 +10,8 @@ driver contract:
 * lldpRemSysName                                 -> :class:`NeighborEntry`
   (switch -> switch uplinks)
 
-SNMP has no DHCP/Wi-Fi tables, so those stay empty. M5 implements SNMP v2c
-(community); v3 is accepted structurally but not yet wired.
-
-The MIB-join logic lives in :func:`parse_tables` (pure, unit-tested). The
-``pysnmp`` transport is isolated in :meth:`_walk`, lazily imported and fully
-fail-soft, because it cannot be exercised without a real device.
+Use SNMP v2c or v3. Read scalar objects with GET and walk table columns
+with GETNEXT. The MIB joins in :func:`parse_tables` are transport-independent.
 """
 
 from __future__ import annotations
@@ -24,6 +20,11 @@ import logging
 from typing import Any
 
 from homeassistant.core import HomeAssistant
+from pyasn1.error import PyAsn1Error
+from pysnmp.error import PySnmpError
+from pysnmp.hlapi.v3arch import asyncio as snmp
+from pysnmp.proto import errind
+from pysnmp.smi.view import MibViewController
 
 from ..const import CONF_HOST, CONF_PORT
 from ..models import (
@@ -33,7 +34,7 @@ from ..models import (
     NeighborEntry,
 )
 from ..oui import normalize_mac
-from .base import DriverConnectionError, TopographDriver
+from .base import DriverAuthError, DriverConnectionError, DriverError, TopographDriver
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -142,6 +143,40 @@ def resolve_lldp(
     return out
 
 
+def _new_engine() -> snmp.SnmpEngine:
+    """Load PySNMP's MIB files off Home Assistant's event loop."""
+    engine = snmp.SnmpEngine()
+    builder = engine.get_mib_builder()
+    builder.load_modules()
+    engine.cache["mibViewController"] = MibViewController(builder)
+    return engine
+
+
+_CommandArgs = tuple[
+    snmp.SnmpEngine,
+    snmp.CommunityData | snmp.UsmUserData,
+    snmp.UdpTransportTarget,
+    snmp.ContextData,
+]
+
+
+async def _walk(args: _CommandArgs, oid: str) -> dict[str, Any]:
+    """Keep partial rows if a switch denies or stops serving a column."""
+    rows = {}
+    async for error, status, _, bindings in snmp.walk_cmd(
+        *args,
+        snmp.ObjectType(snmp.ObjectIdentity(oid)),
+        lexicographicMode=False,
+        lookupMib=False,
+    ):
+        if error or status:
+            _LOGGER.debug("SNMP walk stopped for column %s", oid)
+            break
+        for name, value in bindings:
+            rows[str(name)] = value
+    return rows
+
+
 class SnmpDriver(TopographDriver):
     """Discovery driver for generic SNMP (BRIDGE-MIB) switches."""
 
@@ -162,104 +197,124 @@ class SnmpDriver(TopographDriver):
         return "snmp_" + self._host.strip().lower().replace(".", "_").replace(":", "_")
 
     async def async_validate(self) -> bool:
-        """Confirm the agent answers for sysName."""
-        result = await self.hass.async_add_executor_job(self._fetch_blocking)
-        if not result.reachable:
-            raise DriverConnectionError(f"No SNMP response from {self._host}")
+        """Test the system scalars without walking the switch tables."""
+        await self._read(validate_only=True)
         return True
 
     async def async_fetch(self) -> DriverResult:
-        """Walk the MIBs for one poll, failing soft."""
+        """Read the switch and tolerate a temporarily unavailable source."""
         try:
-            return await self.hass.async_add_executor_job(self._fetch_blocking)
-        except Exception as err:  # noqa: BLE001 - never raise from a poll
-            _LOGGER.warning("SNMP %s unreachable: %s", self._host, err)
+            return self._parse(await self._read())
+        except (DriverError, TypeError, ValueError) as err:
+            reason = str(err) if isinstance(err, DriverError) else "Invalid table data"
+            _LOGGER.warning("SNMP %s: %s", self._host, reason)
             return DriverResult(
                 device_id=self._device_id, device_ip=self._host, reachable=False
             )
 
-    def _fetch_blocking(self) -> DriverResult:
-        scalars = self._walk(OID_SYS_NAME) | self._walk(OID_SYS_DESCR)
-        sys_name = _scalar(scalars, OID_SYS_NAME)
-        sys_descr = _scalar(scalars, OID_SYS_DESCR)
-        if sys_name is None and not scalars:
-            # Nothing answered: treat as unreachable (validation relies on this).
-            return DriverResult(
-                device_id=self._device_id, device_ip=self._host, reachable=False
-            )
-
+    def _parse(self, data: dict[str, Any]) -> DriverResult:
+        """Convert numeric OIDs from this poll into the normalized tables."""
         return parse_tables(
-            sys_name=sys_name,
-            sys_descr=sys_descr,
+            sys_name=_scalar(data, OID_SYS_NAME),
+            sys_descr=_scalar(data, OID_SYS_DESCR),
             device_id=self._device_id,
             device_ip=self._host,
-            fdb=_suffix_ints(self._walk(OID_FDB_PORT), OID_FDB_PORT),
-            baseport_ifindex=_suffix_last_int(
-                self._walk(OID_BASEPORT_IFINDEX), OID_BASEPORT_IFINDEX
-            ),
-            ifname=_ifname_table(self._walk(OID_IFNAME), OID_IFNAME)
-            or _ifname_table(self._walk(OID_IFDESCR), OID_IFDESCR),
-            arp=_arp_table(self._walk(OID_ARP_PHYS)),
-            lldp=resolve_lldp(
-                _lldp_rem_by_port(self._walk(OID_LLDP_REM_SYSNAME)),
-                _lldp_loc_by_port(self._walk(OID_LLDP_LOC_PORTID)),
-            ),
+            fdb=_suffix_ints(data, OID_FDB_PORT),
+            baseport_ifindex=_suffix_last_int(data, OID_BASEPORT_IFINDEX),
+            ifname=_ifname_table(data, OID_IFNAME) or _ifname_table(data, OID_IFDESCR),
+            arp=_arp_table(data),
+            lldp=resolve_lldp(_lldp_rem_by_port(data), _lldp_loc_by_port(data)),
         )
 
-    # -- transport (lazy, fail-soft) --------------------------------------- #
-    def _walk(self, oid: str) -> dict[str, Any]:
-        """Walk an OID subtree, returning ``{oid_string: value}`` or ``{}``.
-
-        Isolated and defensive on purpose: any pysnmp/transport error degrades
-        to an empty table so a partial scrape still yields a partial tree.
-        """
+    async def _read(self, *, validate_only: bool = False) -> dict[str, Any]:
+        """Use one engine and transport per poll, including SNMPv3 discovery."""
+        engine = None
         try:
-            from pysnmp.hlapi import (  # noqa: PLC0415
-                ContextData,
-                ObjectIdentity,
-                ObjectType,
-                SnmpEngine,
-                UdpTransportTarget,
-                nextCmd,
+            auth = self._auth_data()
+            target = await snmp.UdpTransportTarget.create(
+                (self._host, self._port), timeout=2, retries=1
             )
-        except ImportError as err:  # pragma: no cover - requirement missing
-            raise DriverConnectionError(f"pysnmp not available: {err}") from err
+            engine = await self.hass.async_add_executor_job(_new_engine)
+            args = (engine, auth, target, snmp.ContextData())
+            data = await _get_system(args)
+            if validate_only:
+                return data
 
-        out: dict[str, Any] = {}
-        iterator = nextCmd(
-            SnmpEngine(),
-            self._auth_data(),
-            UdpTransportTarget((self._host, self._port), timeout=2, retries=1),
-            ContextData(),
-            ObjectType(ObjectIdentity(oid)),
-            lexicographicMode=False,
+            for oid in (
+                OID_FDB_PORT,
+                OID_BASEPORT_IFINDEX,
+                OID_ARP_PHYS,
+                OID_LLDP_REM_SYSNAME,
+                OID_LLDP_LOC_PORTID,
+            ):
+                data.update(await _walk(args, oid))
+            interfaces = await _walk(args, OID_IFNAME)
+            data.update(interfaces or await _walk(args, OID_IFDESCR))
+            return data
+        except (OSError, PySnmpError, PyAsn1Error, ValueError) as err:
+            # Never propagate the library message, which can contain credentials.
+            raise DriverConnectionError(
+                f"SNMP request failed ({type(err).__name__})"
+            ) from None
+        finally:
+            if engine is not None:
+                engine.close_dispatcher()
+
+    def _auth_data(self) -> snmp.CommunityData | snmp.UsmUserData:
+        """Validate v3 credentials before starting a network request."""
+        if self._version == "2c":
+            return snmp.CommunityData(self._community, mpModel=1)
+        if self._version != "3" or not self._v3_user:
+            raise DriverAuthError("Invalid SNMP version or missing v3 username")
+        if self._v3_priv_key and not self._v3_auth_key:
+            raise DriverAuthError("SNMPv3 privacy requires authentication")
+        for key in (self._v3_auth_key, self._v3_priv_key):
+            if key and len(key.encode()) < 8:
+                raise DriverAuthError("SNMPv3 passphrases require at least 8 bytes")
+        return snmp.UsmUserData(
+            self._v3_user,
+            authKey=self._v3_auth_key or None,
+            privKey=self._v3_priv_key or None,
+            authProtocol=snmp.USM_AUTH_HMAC96_SHA,
+            privProtocol=snmp.USM_PRIV_CFB128_AES,
         )
-        for error_indication, error_status, _idx, var_binds in iterator:
-            if error_indication or error_status:
-                break
-            for name, value in var_binds:
-                out[str(name)] = value
-        return out
 
-    def _auth_data(self) -> Any:
-        """Build the pysnmp auth object for v2c (community) or v3 (USM)."""
-        if self._version == "3":
-            from pysnmp.hlapi import (  # noqa: PLC0415
-                USM_AUTH_HMAC96_SHA,
-                USM_PRIV_CFB128_AES,
-                UsmUserData,
-            )
 
-            return UsmUserData(
-                self._v3_user,
-                authKey=self._v3_auth_key or None,
-                privKey=self._v3_priv_key or None,
-                authProtocol=USM_AUTH_HMAC96_SHA if self._v3_auth_key else None,
-                privProtocol=USM_PRIV_CFB128_AES if self._v3_priv_key else None,
-            )
-        from pysnmp.hlapi import CommunityData  # noqa: PLC0415
-
-        return CommunityData(self._community, mpModel=1)  # mpModel=1 => v2c
+async def _get_system(args: _CommandArgs) -> dict[str, Any]:
+    """GET exact .0 instances. A walk would skip both scalar values."""
+    error, status, _, bindings = await snmp.get_cmd(
+        *args,
+        snmp.ObjectType(snmp.ObjectIdentity(OID_SYS_NAME)),
+        snmp.ObjectType(snmp.ObjectIdentity(OID_SYS_DESCR)),
+        lookupMib=False,
+    )
+    if (
+        isinstance(
+            error,
+            (
+                errind.UnknownUserName,
+                errind.UnknownSecurityName,
+                errind.WrongDigest,
+                errind.AuthenticationFailure,
+                errind.DecryptionError,
+                errind.UnsupportedSecurityLevel,
+            ),
+        )
+        or status == 16
+    ):  # authorizationError
+        raise DriverAuthError("SNMP authentication failed")
+    if error or status:
+        raise DriverConnectionError("Could not read SNMP system information")
+    data = {
+        str(name): value
+        for name, value in bindings
+        if not isinstance(
+            value, (snmp.NoSuchObject, snmp.NoSuchInstance, snmp.EndOfMibView)
+        )
+    }
+    if not data:
+        raise DriverConnectionError("Neither sysName nor sysDescr is available")
+    return data
 
 
 def _lldp_rem_by_port(table: dict[str, Any]) -> dict[int, str]:
@@ -345,7 +400,7 @@ def _phys_to_mac(value: Any) -> str | None:
 
 def _suffix(oid: str, prefix: str) -> tuple[int, ...] | None:
     """Integer tuple of the part of ``oid`` after ``prefix`` (``None`` if no match)."""
-    if not oid.startswith(prefix):
+    if oid != prefix and not oid.startswith(prefix + "."):
         return None
     rest = oid[len(prefix) :].strip(".")
     if not rest:
