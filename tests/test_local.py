@@ -97,6 +97,29 @@ def test_management_hints_require_evidence(tg):
     assert suggested_driver(node) is None
 
 
+def test_management_offer_survives_missing_mndp(tg, monkeypatch):
+    from topograph import access
+
+    m = tg.models
+    mac = "00:00:5e:00:53:04"
+    ip = "192.0.2.4"
+    monkeypatch.setattr(access, "lookup_vendor", lambda addr: "MikroTik" if addr == mac else None)
+    source = m.DriverResult(device_id="router", leases=[m.LeaseEntry(mac, ip)])
+    tree = tg.builder.build_topology([source], observations=[m.Observation(ip, "ARP", mac=mac)])
+    found = next(node for node in tree.walk() if node.ip == ip)
+    assert access.suggested_driver(found) == "mikrotik"
+    assert found.role is None and found.port is None and found.status is None
+    found.observed_via = ["Lease"]
+    assert access.suggested_driver(found) is None
+    found.observed_via = ["ARP", "Lease"]
+    found.mac = "00:00:5e:00:53:05"
+    found.vendor = "MikroTik"
+    assert access.suggested_driver(found) is None
+    found.mac = mac
+    found.discovery = "stale"
+    assert access.suggested_driver(found) is None
+
+
 def test_manual_cable_reset_and_cycle_protection(tg):
     m = tg.models
     r = m.DriverResult(device_id="lab", hosts=[m.HostEntry("00:00:5e:00:53:01", "ether1")])

@@ -1,6 +1,7 @@
 """Identify management options from unsolicited announcements, without login."""
 
 from .models import Node
+from .oui import lookup_vendor
 
 
 def suggested_driver(node: Node) -> str | None:
@@ -14,6 +15,16 @@ def suggested_driver(node: Node) -> str | None:
     if "mDNS-SNMP" in node.observed_via or model.startswith("css"):
         return "snmp"
     if "Neighbor" in node.observed_via and "mikrotik" in vendor:
+        return "mikrotik"
+    # MNDP can disappear after a reboot. Offer an optional connection when
+    # the same hardware is present in the HA neighbor cache and router data.
+    # This does not identify a switch or establish a physical link.
+    if (
+        not node.role
+        and node.mac
+        and {"ARP", "Lease"}.issubset(node.observed_via)
+        and lookup_vendor(node.mac) == "MikroTik"
+    ):
         return "mikrotik"
     if node.role not in ("Router", "Switch", "Access point"):
         return None
