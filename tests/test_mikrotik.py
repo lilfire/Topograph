@@ -8,6 +8,18 @@ from unittest.mock import AsyncMock
 import pytest
 
 
+def test_controller_radio_ownership_and_band(tg):
+    mt = tg.mikrotik
+    owners = mt._radio_owners(
+        [{"remote-cap-name": "remote", "interface": "wifi1"}],
+        [{"name": "remote", "identity": "Lab AP"}],
+    )
+    assert owners == {"wifi1": "Lab AP"}
+    assert mt._wifi_band({"tx-rate-set": "5Mbps", "interface": "lab 2,4"}) == "2.4"
+    assert mt._wifi_band({"tx-rate-set": "54Mbps", "interface": "wifi5"}) is None
+    assert mt._wifi_band({"band": "5ghz-ac"}) == "5"
+
+
 def _reply(*words):
     # The fixture only needs short (<128 byte) words.
     return b"".join(bytes([len(w)]) + w for w in words) + b"\x00"

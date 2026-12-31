@@ -13,10 +13,11 @@ nodes/links arrive in a later milestone.
 from __future__ import annotations
 
 import hashlib
-from collections import Counter
+import re
+from collections import Counter, defaultdict, deque
 
 from .const import WAN_ID
-from .models import DriverResult, Node, Observation
+from .models import DriverResult, Node, Observation, WifiEntry
 from .oui import lookup_vendor, mac_to_id
 
 
@@ -69,15 +70,34 @@ def build_topology(
                 if by_name.setdefault(key, result.device_id) != result.device_id:
                     by_name[key] = ""
 
-    # Resolve source<->source uplinks from LLDP neighbours so switches nest
-    # under the device that sees them. Records the uplink port on each side so
-    # host entries on that port aren't mistaken for end devices.
+    # Resolve management MACs before matching the switch forwarding tables.
+    hints = [hint for result in results for hint in result.neighbor_hints]
+    for item in [*(observations or []), *hints, *(lease for r in results for lease in r.leases)]:
+        sid = by_name.get(item.ip)
+        if not sid:
+            continue
+        source = sources[sid]
+        if item.mac:
+            key = item.mac.lower()
+            if by_name.setdefault(key, sid) != sid:
+                by_name[key] = ""
+        if isinstance(item, Observation):
+            source.model = source.model or item.model
+            if not source.role or item.role == "Router":
+                source.role = item.role
+    for source in sources.values():
+        model = (source.model or "").lower().removeprefix("routerboard ").removeprefix("rb")
+        if not source.role and model.startswith(("cap", "wap", "map", "audience")):
+            source.role = "Access point"
+        if not source.role and model.startswith(("crs", "css")):
+            source.role = "Switch"
+
     uplink_ports = _nest_sources(results, sources, by_name, root)
 
     # Filter out traffic learned via inter-switch links at either end.
     placed = {node.mac for node in sources.values() if node.mac}
     source_ips = {node.ip for node in sources.values() if node.ip}
-    placed.update(item.mac for item in observations or () if item.ip in source_ips)
+    placed.update(item.mac for item in [*(observations or []), *hints] if item.ip in source_ips)
     placed.update(mac for mac, (ip, _) in leases.items() if ip in source_ips)
     wireless = {entry.mac for result in results for entry in result.wifi}
 
@@ -107,7 +127,7 @@ def build_topology(
                 continue
             if best[host.mac][2:] != (result.device_id, host.port):
                 continue
-            if host.mac in by_name:  # the far end is itself a source switch
+            if by_name.get(host.mac.lower()):  # the far end is itself a source switch
                 continue
             placed.add(host.mac)
             source_node.children.append(
@@ -132,17 +152,22 @@ def build_topology(
             if entry.mac in placed or entry.mac in sources:
                 continue
             placed.add(entry.mac)
-            ap_node = _find_ap(source_node, entry.ap_id) or source_node
-            ap_node.children.append(
-                _device_node(
-                    mac=entry.mac,
-                    leases=leases,
-                    parent=ap_node.id,
-                    port=entry.ap_id,
-                    link_type="wifi",
-                    band=entry.band,
-                )
+            ap_node = _find_ap(source_node, entry, sources, by_name)
+            if not ap_node:
+                ap_node = root if entry.managed else source_node
+            client = _device_node(
+                mac=entry.mac,
+                leases=leases,
+                parent=ap_node.id,
+                port=entry.ap_id,
+                link_type="wifi",
+                band=entry.band,
             )
+            if entry.managed and not by_name.get((entry.ap_identity or "").strip().lower()):
+                client.discovery = "inferred"
+            if ap_node is root:
+                client.link_type = "unknown"
+            ap_node.children.append(client)
 
     # Attach virtual machines / containers under their host node (from a
     # hypervisor driver). The host is matched by node id, then by name.
@@ -171,8 +196,7 @@ def build_topology(
             for mac, (ip, name) in leases.items()
             if ip
         ]
-        neighbors = [hint for result in results for hint in result.neighbor_hints]
-        _add_sightings(root, [*observations, *neighbors, *lease_hints])
+        _add_sightings(root, [*observations, *hints, *lease_hints])
     apply_overrides(root, overrides, manual_nodes, placements)
     return root
 
@@ -419,58 +443,103 @@ def _nest_sources(
     Returns ``source_id -> {uplink ports}`` so host attachment can skip the
     ports that carry a switch-to-switch link.
     """
-    parent_of: dict[str, str] = {}
-    uplink_ports: dict[str, set[str]] = {sid: set() for sid in sources}
-
+    # MNDP and FDB both see through bridges. An AP seeing all peers on
+    # one interface cannot establish a direct link to each of those peers.
+    learned = defaultdict(set)
+    advertised = defaultdict(set)
+    direct = set()
     for result in results:
-        if result.device_id not in sources:
+        sid = result.device_id
+        if sid not in sources:
             continue
+        for host in result.hosts:
+            peer = by_name.get(host.mac.lower())
+            if peer and peer != sid:
+                learned[sid, peer].add(host.port)
         for neighbor in result.neighbors:
-            target = by_name.get(str(neighbor.remote_id).lower())
-            if not target or target == result.device_id:
+            peer = by_name.get(str(neighbor.remote_id).strip().lower())
+            if not peer or peer == sid:
                 continue
-            uplink_ports[result.device_id].add(neighbor.local_port)
-            if parent_of.get(result.device_id) == target:
-                sources[result.device_id].peer_port = neighbor.local_port
-                continue
-            # Keep the first parent we see and never form a cycle.
-            if target in parent_of or _would_cycle(parent_of, result.device_id, target):
-                continue
-            parent_of[target] = result.device_id
-            sources[target].parent = result.device_id
-            sources[target].port = neighbor.local_port
-            sources[target].peer_port = neighbor.remote_port
-            sources[target].link_type = "eth"
+            advertised[sid, peer].add(neighbor.local_port)
             if neighbor.remote_port:
-                uplink_ports[target].add(neighbor.remote_port)
+                advertised[peer, sid].add(neighbor.remote_port)
+            if not neighbor.shared_segment:
+                direct.add(frozenset((sid, peer)))
 
-    for sid, node in sources.items():
-        parent_id = parent_of.get(sid)
-        if parent_id and parent_id in sources:
-            sources[parent_id].children.append(node)
-        else:
-            node.parent = root.id
-            root.children.append(node)
+    ports = {}
+    for pair in learned.keys() | advertised.keys():
+        choices = learned.get(pair) or advertised[pair]
+        if len(choices) == 1:
+            ports[pair] = next(iter(choices))
+    load = Counter((sid, port) for (sid, _), port in ports.items())
+    edges = defaultdict(dict)
+    for (sid, peer), port in ports.items():
+        if load[sid, port] > 1 and frozenset((sid, peer)) not in direct:
+            continue
+        reverse = ports.get((peer, sid))
+        # A single forwarding table alone cannot identify the peer's
+        # socket. Leave that end unset when it has not been observed.
+        edges[sid][peer] = port
+        edges[peer][sid] = reverse
 
-    return uplink_ports
+    uplinks = {sid: set() for sid in sources}
+    seen = set()
+    # Orient each connected component from the gateway, independent of
+    # the order in which HA finished loading the access points.
+    def priority(sid):
+        node = sources[sid]
+        return (node.role != "Router", node.role == "Access point", -(node.port_count or 0))
+
+    for start in sorted(sources, key=priority):
+        if start in seen:
+            continue
+        sources[start].parent = root.id
+        root.children.append(sources[start])
+        seen.add(start)
+        queue = deque([start])
+        while queue:
+            sid = queue.popleft()
+            for peer in sorted(edges[sid], key=lambda key: (priority(key), key)):
+                if peer in seen:
+                    continue
+                node = sources[peer]
+                node.parent = sid
+                node.port = edges[sid][peer]
+                node.peer_port = edges[peer][sid]
+                node.link_type = "eth"
+                sources[sid].children.append(node)
+                if node.port and node.role != "Access point":
+                    uplinks[sid].add(node.port)
+                if node.peer_port:
+                    uplinks[peer].add(node.peer_port)
+                seen.add(peer)
+                queue.append(peer)
+    return uplinks
 
 
-def _would_cycle(parent_of: dict[str, str], new_parent: str, child: str) -> bool:
-    """True if making ``child`` the parent of ``new_parent`` closes a loop."""
-    cursor: str | None = new_parent
-    while cursor is not None:
-        if cursor == child:
-            return True
-        cursor = parent_of.get(cursor)
-    return False
-
-
-def _find_ap(source_node: Node, ap_id: str) -> Node | None:
-    """Find a child of ``source_node`` connected on interface ``ap_id``."""
-    for child in source_node.children:
-        if child.port == ap_id:
-            return child
-    return None
+def _find_ap(
+    source: Node, entry: WifiEntry, sources: dict[str, Node], aliases: dict[str, str]
+) -> Node | None:
+    """Use a managed radio's owner or a unique AP name, never a Wi-Fi client."""
+    if entry.managed:
+        identity = (entry.ap_identity or "").strip().lower()
+        if owner := aliases.get(identity):
+            return sources[owner]
+        # Some controllers only expose a user-assigned radio label. Strip
+        # the band and require an unambiguous name or whole-word prefix.
+        label = re.sub(r"(?i)[\s_-]+(?:2[.,]4|[56])\s*(?:g(?:hz)?)?$", "", entry.ap_id)
+        tokens = re.findall(r"[^\W_]+", label.lower())
+        matches = [
+            node for node in sources.values()
+            if node.role == "Access point" and tokens
+            and re.findall(r"[^\W_]+", (node.name or "").lower())[:len(tokens)] == tokens
+        ]
+        return matches[0] if len(matches) == 1 else None
+    wired = [
+        child for child in source.children
+        if child.port == entry.ap_id and child.link_type == "eth"
+    ]
+    return wired[0] if len(wired) == 1 else None
 
 
 def _device_node(

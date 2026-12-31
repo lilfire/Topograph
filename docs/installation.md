@@ -1,6 +1,6 @@
 # Installation
 
-Topograph 0.8.4 is experimental. Automatic discovery works without device logins. Add a managed source for switch ports and Wi-Fi associations.
+Topograph 0.8.5 is experimental. Automatic discovery works without device logins. Add a managed source for switch ports and Wi-Fi associations.
 
 1. In Home Assistant 2026.11 or later, open **Settings → Marketplace → Add from link** and enter `lilfire/Topograph`. Connect GitHub if prompted. On older installations with HACS, use **Custom repositories** and select **Integration**.
 2. Install **Topograph**. Restart Home Assistant if prompted.
@@ -29,6 +29,8 @@ Create a **dedicated, least-privilege account** per device.
 ### RouterOS
 
 Setup checks authentication without reading system information. On a failed attempt the form retains the host, username and TLS choice, and clears the password. Setup shows progress while waiting for RouterOS. The connection has an 8-second deadline and login has a separate 120-second deadline. The first poll runs in the background so Home Assistant can finish starting while a switch is responding. Each poll reads the bridge host table first. Reads have separate timeouts and failed sessions are discarded. The driver checks optional system identity and model information last, at most once every 30 minutes. Devices with restricted read permissions may return partial data.
+
+RouterOS neighbors can be visible across an entire bridge. Topograph compares management addresses and forwarding tables before placing managed devices. CAPsMAN clients are matched to their access point by radio ownership where available. A unique access point name inferred from the radio label is a fallback. Ambiguous matches stay unassigned.
 
 ## First run
 

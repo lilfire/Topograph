@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.1";
+const CARD_VERSION = "0.8.5";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -312,39 +312,53 @@ function portGrid(box, entries) {
     .filter((e) => e.parent === n && e.node.port && !["wifi", "virt", "unknown"].includes(e.node.link_type))
     .map(({ node }) => ({ node, label: node.port }));
   if (n.peer_port) connections.push({ node: n, label: n.peer_port });
-  const numbered = connections.filter((c) => !/sfp|qsfp/i.test(c.label));
-  const model = (n.model || "").match(/(?:CRS\d+-|CSS\d+-|[- ])(8|16|24|48)(?:[GP-]|$)/i);
-  const highest = Math.max(0, ...numbered.map((c) => portIndex(c.label)));
-  const count = Math.min(96, Math.max(highest, n.port_count || (model ? +model[1] : 0)));
-  const slots = Array.from({ length: count }, (_, i) => ({ label: String(i + 1), links: [] }));
+  const copper = connections.filter((c) => !/sfp/i.test(c.label));
+  const model = n.model || "";
+  const spec = model.match(/(?:CRS\d+-|CSS\d+-|[- ])(8|16|24|48)(?:[GP-]|$)/i);
+  const count = Math.min(96, Math.max(n.port_count || (spec ? +spec[1] : 0),
+    ...copper.map((c) => portIndex(c.label))));
+  // Some chassis expose a separate management jack after the paired banks.
+  const management = spec && count === +spec[1] + 1;
+  const bank = count - (management ? 1 : 0);
+  const slots = Array.from({ length: bank }, (_, i) => ({ label: String(i + 1), links: [] }));
+  const optics = new Map();
+  const addOptic = (key, label) => {
+    if (!optics.has(key)) optics.set(key, { key, label, links: [] });
+    return optics.get(key);
+  };
+  const sfp = Number(model.match(/[-+](\d+)S\+/i)?.[1] || 0);
+  const qsfp = Number(model.match(/(\d+)Q\+/i)?.[1] || 0);
+  for (let i = 1; i <= Math.min(sfp, 32); i++) addOptic("+" + i, "SFP+" + i);
+  for (let i = 1; i <= Math.min(qsfp, 16); i++) addOptic("Q" + i, "QSFP+" + i);
+  if (/^RB3011/i.test(model)) addOptic("+1", "SFP");
+  if (management) addOptic("M", "ether" + count);
   for (const c of connections) {
-    const number = numbered.includes(c) && portIndex(c.label);
-    let slot = number && slots[number - 1];
-    if (!slot || (slot.links.length && slot.label !== c.label)) {
-      slot = slots.find((s) => s.label === c.label);
-      if (!slot) {
-        slot = { label: c.label, links: [] };
-        slots.push(slot);
-      }
-    }
+    const optic = String(c.label).match(/(q?sfp)(?:-sfp)?(?:plus|\+)?[- ]?(\d+)/i);
+    const number = portIndex(c.label);
+    let slot;
+    if (optic) slot = addOptic((/^q/i.test(optic[1]) ? "Q" : "+") + Number(optic[2]), c.label);
+    else if (management && number === count) slot = optics.get("M");
+    else slot = slots[number - 1] || addOptic(c.label, c.label);
     slot.links.push(c.node);
     slot.label = c.label;
   }
-  const rows = slots.length > 16 ? 2 : 1;
-  const pitch = Math.min(26, 684 / Math.ceil(slots.length / rows));
-  box.cells = slots.map((slot, i) => {
-    const bottom = rows === 2 && i % 2;
-    const x = box.x + 192 + Math.floor(i / rows) * pitch;
+  const rows = bank > 16 ? 2 : 1;
+  const extra = [...optics.values()].sort((a, b) =>
+    Number(a.key === "M") - Number(b.key === "M") || a.key.localeCompare(b.key, "en", {numeric:true}));
+  const columns = Math.ceil(bank / rows);
+  const pitch = Math.min(26, 680 / Math.max(1, columns + Math.ceil(extra.length / rows)));
+  box.cells = [...slots, ...extra].map((slot, i) => {
+    const special = i >= bank;
+    const col = special ? columns + Math.floor((i - bank) / rows) : Math.floor(i / rows);
+    const bottom = rows === 2 && (special ? i - bank : i) % 2 === 1;
+    const x = box.x + 178 + col * pitch + (special ? 16 : 0);
     const y = box.cy + (rows === 1 ? 1 : bottom ? 11 : -11);
     const cell = {
-      ...slot,
-      x,
-      y,
-      bottom,
+      ...slot, x, y, bottom, single: rows === 1,
+      side: special || col >= columns / 2 ? 1 : 0,
       width: Math.min(18, pitch - 2),
-      short: /sfp/i.test(slot.label)
-        ? "+" + portIndex(slot.label)
-        : portIndex(slot.label) || slot.label.slice(-3),
+      short: slot.key === "+1" && /^RB3011/i.test(model) ? "SFP" :
+        slot.key?.slice(-4) || i + 1,
     };
     for (const child of slot.links) box.ports[child.id] = cell;
     return cell;
@@ -391,7 +405,7 @@ function computeRack(tree, opts) {
   // A suggested row is only a preview. Never persist a guessed physical position.
   if (opts.auto_rack) {
     const rank = (n) =>
-      n.role === "Switch" || n.port_count > 12
+      n.role === "Access point" ? 3 : n.role === "Switch" || n.port_count > 12
         ? 0
         : n.role === "Router" || n.port_count || n.children?.some((c) => c.port && c.link_type === "eth")
           ? 1
@@ -427,48 +441,92 @@ function computeRack(tree, opts) {
       rackBoxes.push(box);
     }
   }
-  // Keep families together. Clients of an AP sit outside the AP, not across the rack.
+  // Reserve one track per occupied socket, independently in each quadrant.
+  // Sockets near the edge turn first. Inner runs clear the outer runs.
+  let maxTracks = 0;
+  for (const box of rackBoxes) {
+    const counters = [0, 0, 0, 0];
+    for (const cell of box.cells.filter((c) => c.links.length)
+      .sort((a,b) => a.side - b.side || (a.side ? b.x - a.x : a.x - b.x))) {
+      const section = cell.side + (cell.bottom ? 2 : 0);
+      cell.track = counters[section]++;
+      maxTracks = Math.max(maxTracks, counters[section]);
+    }
+  }
+  const pitch = rack.pitch = Math.max(98, 76 + maxTracks * 10);
+  for (const b of rackBoxes) {
+    const oldCy = b.cy;
+    b.y = b.y / U_H * pitch;
+    b.h = b.h / U_H * pitch;
+    b.cy = b.y + b.h / 2;
+    b.inset = (pitch - 62) / 2;
+    for (const c of b.cells) {
+      c.y += b.cy - oldCy;
+      c.exitY = (c.bottom ? b.y + b.h - b.inset : b.y + b.inset)
+        + (c.bottom ? 1 : -1) * (6 + (c.track || 0) * 5);
+    }
+  }
   const roots = entries.filter((e) => !pos.has(e.node.id) && (e.parent === tree || pos.has(e.parent.id)));
-  roots.sort(
-    (a, b) =>
-      (a.parent.rack_unit || 99) - (b.parent.rack_unit || 99) ||
-      portIndex(a.node.port) - portIndex(b.node.port) ||
-      a.node.id.localeCompare(b.node.id),
-  );
-  const sides = [[], []],
-    heights = [0, 0];
-  function family(node) {
+  const sides = [[], []], heights = [0, 0];
+  const socketGroups = new Map();
+  const bundles = [];
+  const other = [];
+  function family(node, depth = 0) {
     const kids = childrenOf(node, opts.show_virtual)
       .filter((n) => !pos.has(n.id))
-      .map(family);
-    return {
-      node,
-      kids,
-      height: Math.max(
-        FLANK_H + 5,
-        kids.reduce((sum, k) => sum + k.height, 0),
-      ),
-    };
+      .sort((a,b) => a.id.localeCompare(b.id))
+      .map((n) => family(n, depth + 1));
+    const h = depth && !kids.length ? 38 : FLANK_H;
+    return { node, kids, h, height: Math.max(h + 5, kids.reduce((sum,k) => sum + k.height, 0)) };
   }
-  for (const e of roots) {
+  for (const e of roots.sort((a,b) => a.node.id.localeCompare(b.node.id))) {
+    const box = pos.get(e.parent.id);
+    const cell = box?.ports[e.node.id];
     const group = family(e.node);
-    const side = heights[0] <= heights[1] ? 0 : 1;
+    if (!cell) {
+      other.push(group);
+      continue;
+    }
+    if (!socketGroups.has(cell)) socketGroups.set(cell, []);
+    socketGroups.get(cell).push(group);
+  }
+  function append(group, side) {
     sides[side].push(group);
     heights[side] += group.height;
   }
-  rack.totalU = Math.min(
-    60,
-    Math.max(rack.totalU, opts.rack_units || 0, Math.ceil((Math.max(...heights) * 0.72) / U_H)),
-  );
-  rack.h = rack.totalU * U_H;
-  const gap = Math.max(125, Math.min(320, roots.length * 4 + 58));
+  for (const [cell, groups] of [...socketGroups].sort(([a],[b]) => a.exitY - b.exitY || a.x - b.x)) {
+    if (groups.length >= 5 && groups.every(g => !g.kids.length && !g.node.manual_link)) {
+      const key = groups[0].node.parent + "/" + cell.label;
+      const expanded = opts.expanded?.has(key);
+      const summary = { key, expanded, cell, groups, height: 59 };
+      bundles.push(summary);
+      append(summary, cell.side);
+      if (!expanded) continue;
+    }
+    for (const group of groups) {
+      if (groups.length > 1 && !group.kids.length) {
+        group.h = 40;
+        group.height = 45;
+      }
+      append(group, cell.side);
+    }
+  }
+  for (const group of other) append(group, heights[0] <= heights[1] ? 0 : 1);
+  rack.totalU = Math.min(60, Math.max(rack.totalU, opts.rack_units || 0,
+    Math.ceil(Math.max(...heights) * 0.72 / pitch)));
+  rack.h = rack.totalU * pitch;
+  const gap = Math.max(125, RAIL + 55 + 7 * (socketGroups.size + rackBoxes.length + other.length));
   function put(group, side, top, depth) {
-    const { node, kids, height } = group;
-    const cy = top + height / 2,
-      w = depth ? 174 : FLANK_W;
+    const { node, kids, height, h } = group;
+    const cy = top + height / 2, w = depth ? 174 : FLANK_W;
     const offset = gap + (depth ? FLANK_W + 34 + (depth - 1) * 208 : 0);
     const x = side ? rack.w + offset : -offset - w;
-    const box = { node, x, y: cy - FLANK_H / 2, w, h: FLANK_H, cy, side, conflict: conflicts.has(node.id) };
+    if (group.cell) {
+      Object.assign(group, { x, cy, w, side });
+      if (!group.expanded) for (const g of group.groups) pos.set(g.node.id, group);
+      return;
+    }
+    const box = { node, x, y: cy - h / 2, w, h, cy, side, conflict: conflicts.has(node.id) };
     pos.set(node.id, box);
     flankBoxes.push(box);
     for (const kid of kids) {
@@ -483,46 +541,58 @@ function computeRack(tree, opts) {
       top += group.height;
     }
   });
-  const tracks = new Map();
+
+  // Each shared port gets one cable to a fan-out. A learned MAC is not
+  // evidence of another physical jack on the switch.
+  const routes = [[], []];
+  const handled = new Set();
+  const edgeX = (side, d) => side ? rack.w + d : -d;
   for (const { node, parent } of entries) {
     if (parent === tree || node.link_type === "unknown") continue;
-    const a = pos.get(parent.id),
-      b = pos.get(node.id);
+    const a = pos.get(parent.id), b = pos.get(node.id);
     if (!a || !b) continue;
-    const lane = cables.length;
-    const side = b.side ?? a.side ?? 1;
-    const outer = side ? rack.w + RAIL : -RAIL;
-    const track = outer + (side ? 1 : -1) * (8 + ((lane * 6) % (gap - RAIL - 16)));
-    const points = [];
-    function end(box, other) {
-      if (!box.rack) return [[box.x + (other.rack ? !box.side : other.x > box.x) * box.w, box.cy]];
-      const cell = opts.show_ports && box.ports[node.id];
-      if (!cell)
-        return [
-          [side ? rack.w - 24 : 24, box.cy],
-          [track, box.cy],
-        ];
-      const line = box.y + (cell.bottom ? box.h : 0);
-      const i = tracks.get(line) || 0;
-      tracks.set(line, i + 1);
-      const ty = line + ((i % 9) - 4) * 2;
-      return [
-        [cell.x, cell.y],
-        [cell.x, ty],
-        [track, ty],
-      ];
-    }
-    const start = end(a, b),
-      finish = end(b, a).reverse();
-    points.push(...start);
     if (!a.rack && !b.rack) {
-      const mid = (start[0][0] + finish[0][0]) / 2;
-      points.push([mid, a.cy], [mid, b.cy]);
-    } else if (!a.rack) points.push([track, a.cy]);
-    else if (!b.rack) points.push([track, b.cy]);
-    points.push(...finish);
-    cables.push({ points, node, parent, lane });
+      const x1 = a.x + (b.x > a.x ? a.w : 0), x2 = b.x + (a.x > b.x ? b.w : 0);
+      const mid = (x1 + x2) / 2;
+      cables.push({ node, parent, lane: cables.length, points: [[x1,a.cy],[mid,a.cy],[mid,b.cy],[x2,b.cy]] });
+      continue;
+    }
+    const ac = opts.show_ports && a.ports?.[node.id], bc = opts.show_ports && b.ports?.[node.id];
+    if (a.rack && b.rack && ac && bc) {
+      const upper = a.y < b.y ? a : b, lower = upper === a ? b : a;
+      const top = upper === a ? ac : bc, bottom = upper === a ? bc : ac;
+      if (upper.y + upper.h === lower.y && (top.bottom || top.single) && !bottom.bottom) {
+        const y = lower.y;
+        cables.push({ node, parent, lane: cables.length, points: [[ac.x, ac.y],[ac.x,y],[bc.x,y],[bc.x,bc.y]] });
+        continue;
+      }
+    }
+    const side = b.side ?? a.side ?? ac?.side ?? bc?.side ?? 1;
+    const outlet = a.ports?.[node.id];
+    const shared = a.rack && !b.rack && socketGroups.get(outlet);
+    if (shared && handled.has(outlet)) continue;
+    if (shared) handled.add(outlet);
+    const members = shared?.length > 1 && !b.cell ? shared.map(g => pos.get(g.node.id)) : null;
+    const destY = members ? (members[0].cy + members.at(-1).cy) / 2 : b.cy;
+    const from = ac ? ac.exitY : a.cy, to = bc ? bc.exitY : destY;
+    routes[side].push({node,parent,a,b,ac,bc,members,from,to});
   }
+  routes.forEach((runs, side) => {
+    // Runs going down use the outside lanes first. Runs going up use
+    // the inside first, preserving the order at both ends of each turn.
+    runs.sort((p,q) => p.from - q.from || p.to - q.to || p.node.id.localeCompare(q.node.id));
+    let inner = 0, outer = runs.length - 1;
+    for (const [lane, run] of runs.entries()) {
+      const { node,parent,a,b,ac,bc,members,from,to } = run;
+      const track = edgeX(side, RAIL + 10 + (from < to ? outer-- : inner++) * 7);
+      const end = (box, cell, y) => {
+        if (!box.rack) return [[edgeX(side, members ? gap - 21 : gap), y]];
+        return cell ? [[cell.x,cell.y],[cell.x,y]] : [[edgeX(side,-18),y]];
+      };
+      const points = [...end(a,ac,from),[track,from],[track,to],...end(b,bc,to).reverse()];
+      cables.push({ node,parent,lane,points,members });
+    }
+  });
   const pad = 22;
   const bbox = {
     minX: Math.min(-RAIL, ...flankBoxes.map((b) => b.x)) - pad,
@@ -530,7 +600,13 @@ function computeRack(tree, opts) {
     minY: Math.min(-20, ...flankBoxes.map((b) => b.y)) - pad,
     maxY: Math.max(rack.h + 20, ...flankBoxes.map((b) => b.y + b.h)) + pad,
   };
-  return { rack, rackBoxes, flankBoxes, cables, bbox, conflicts };
+  for (const box of bundles) {
+    bbox.minX = Math.min(bbox.minX, box.x - pad);
+    bbox.maxX = Math.max(bbox.maxX, box.x + box.w + pad);
+    bbox.minY = Math.min(bbox.minY, box.cy - 28 - pad);
+    bbox.maxY = Math.max(bbox.maxY, box.cy + 28 + pad);
+  }
+  return { rack, rackBoxes, flankBoxes, cables, bbox, conflicts, bundles };
 }
 
 function clipped(value, limit) {
@@ -555,9 +631,10 @@ function rackIcon(node, x, y) {
 }
 
 function rackLabels(node, x, y, width, opts, light = false, detail = "") {
-  const name = node.name || node.ip || node.id;
+  const name = (light && node.model && /^(switch|router)$/i.test(node.name) ? node.model : node.name) || node.ip || node.id;
   const sub = [node.ip, node.model, node.mac, node.vendor].find((t) => t && t !== name);
-  const text = detail || [node.port, node.speed, node.band].filter(Boolean).join(" · ");
+  const text = detail || (node.link_type === "wifi" ? (node.band ? node.band + " GHz" : "Wi-Fi") :
+    [node.port, node.speed].filter(Boolean).join(" · "));
   const lines = opts.multiline_labels ? [name, sub, text].filter(Boolean) : [name];
   return (
     `<svg x="${x}" y="${y - 26}" width="${width}" height="52" overflow="hidden">` +
@@ -577,14 +654,14 @@ function deviceTitle(n) {
 
 function rackBoxMarkup(box, opts) {
   const { node: n, x, y, w, h, cy, cells } = box;
-  const server = h > U_H && !cells.length;
+  const server = (n.size_u || 1) > 1 && !cells.length;
   const color = STATUS_COLOR[n.status] || STATUS_FALLBACK;
   const grid = cells
     .map((c) => {
       const lit = c.links.length > 0;
       const label = c.short;
       const stroke = lit ? STATUS_COLOR[c.links[0].status] || "#47c37e" : "#52606d";
-      return `<g><title>${esc(c.label)} ${esc(c.links.map((n) => n.name || n.ip).join(", "))}</title>
+      return `<g data-socket="${esc(c.links.map(n => n.id).join(" "))}"><title>${esc(c.label)} ${esc(c.links.map((n) => n.name || n.ip).join(", "))}</title>
       <rect x="${c.x - c.width / 2}" y="${c.y - 8}" width="${c.width}" height="16" rx="1" fill="#17202b" stroke="${stroke}" stroke-width="${lit ? 2 : 1}"/>
       <path d="M${c.x - 4} ${c.y - 5}h8" stroke="${lit ? "#63ee8a" : "#525c64"}" stroke-width="2"/>
       <text x="${c.x}" y="${c.y + (c.bottom ? 17 : -10)}" fill="#162632" font-size="9" text-anchor="middle">${esc(label)}</text>
@@ -597,9 +674,9 @@ function rackBoxMarkup(box, opts) {
       `<rect x="${215 + i * 48}" y="${y + 18}" width="43" height="${h - 36}" stroke="#48525d" fill="url(#tg-vent)"/>`,
   ).join("");
   return `<g class="tg-rackdev" data-id="${esc(n.id)}">${deviceTitle(n)}
-    <rect x="0" y="${y + 10}" width="${w}" height="${h - 20}" rx="4" stroke="${color}" stroke-width="1.5" stroke-dasharray="${box.suggested ? "6 4" : "none"}" fill="url(#${server ? "tg-dark" : "tg-silver"})"/>
+    <rect x="0" y="${y + box.inset}" width="${w}" height="${h - box.inset * 2}" rx="4" stroke="${color}" stroke-width="1.5" stroke-dasharray="${box.suggested ? "6 4" : "none"}" fill="url(#${server ? "tg-dark" : "tg-silver"})"/>
     ${server ? vents + rackIcon(n, 18, cy - 12) : `<rect x="10" y="${cy - 13}" width="4" height="26" rx="2" fill="${color}"/>`}
-    ${rackLabels(n, server ? 50 : 24, cy, server ? 160 : 154, opts, !server)}
+    ${rackLabels(n, server ? 50 : 20, cy, server ? 160 : 147, opts, !server)}
     ${opts.show_ports ? grid : ""}</g>`;
 }
 
@@ -609,25 +686,28 @@ function flankCardMarkup(b, opts) {
   return `<g class="tg-node" data-id="${esc(n.id)}">${deviceTitle(n)}
     <rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="8" fill="#191d23" stroke="${stroke}" stroke-width="1.6"/>
     ${rackIcon(n, b.x + 10, b.cy - 12)}
-    ${rackLabels(n, b.x + 43, b.cy, b.w - 48, opts, false, b.conflict ? "U" + n.rack_unit + " · conflict" : n.access_driver ? "● " + n.access_driver + " · login" : "")}</g>`;
+    ${rackLabels(b.h < 50 ? {...n, port:null, speed:null, band:null, link_type:null} : n, b.x + 43, b.cy, b.w - 48, opts, false, b.conflict ? "U" + n.rack_unit + " · conflict" : n.access_driver ? "● " + n.access_driver + " · login" : "")}</g>`;
 }
 
 function renderRack(tree, opts, layout = computeRack(tree, opts)) {
-  const { rack: r, rackBoxes, flankBoxes, cables, bbox } = layout;
+  const { rack: r, rackBoxes, flankBoxes, cables, bbox, bundles } = layout;
   const width = bbox.maxX - bbox.minX,
     height = bbox.maxY - bbox.minY;
   const rows = Array.from(
     { length: r.totalU },
     (_, i) => `<g>
-    <rect x="0" y="${i * U_H}" width="${r.w}" height="${U_H}" fill="none" stroke="#252c36"/>
-    <text x="-16" y="${i * U_H + 45}" fill="#98a9bb" text-anchor="middle" font-size="13">${i + 1}</text>
-    <rect x="${r.w + 11}" y="${i * U_H + 35}" width="9" height="12" rx="2" fill="#0a0e13"/></g>`,
+    <rect x="0" y="${i * r.pitch}" width="${r.w}" height="${r.pitch}" fill="none" stroke="#252c36"/>
+    <text x="-16" y="${(i + .5) * r.pitch + 4}" fill="#98a9bb" text-anchor="middle" font-size="13">${i + 1}</text>
+    <rect x="${r.w + 11}" y="${(i + .5) * r.pitch - 5}" width="9" height="12" rx="2" fill="#0a0e13"/></g>`,
   ).join("");
   const wires = cables
-    .map(({ node, parent, lane, points }) => {
+    .map(({ node, parent, lane, points, members }) => {
       const s = edgeStyle(node, lane, opts);
       const line = points.map((p) => p.join(",")).join(" ");
-      return `<g class="tg-wire" data-from="${esc(parent.id)}" data-to="${esc(node.id)}">
+      const x = points.at(-1)[0];
+      const fan = members ? `<path d="M${x} ${members[0].cy} V${members.at(-1).cy} ${members.map(m => `M${x} ${m.cy}h${m.side ? 21 : -21}`).join(" ")}" stroke="${esc(s.color)}" stroke-dasharray="3 3" stroke-width="1.6" fill="none"/>` : "";
+      return `<g class="tg-wire" data-from="${esc(parent.id)}" data-to="${esc(node.id)}" data-members="${esc(members?.map(m=>m.node.id).join(" ") || "")}">
+      ${fan}
       <title>${esc([parent.name, node.port, node.name, node.manual_link ? "Manual" : ""].filter(Boolean).join(" · "))}</title>
       <polyline points="${line}" stroke="#11151b" stroke-width="4" fill="none"/>
       <polyline points="${line}" stroke="${esc(s.color)}" stroke-width="2.2" fill="none" stroke-linejoin="round" stroke-dasharray="${s.dash || "none"}"/>
@@ -648,6 +728,13 @@ function renderRack(tree, opts, layout = computeRack(tree, opts)) {
     </g>
     ${rackBoxes.map((b) => rackBoxMarkup(b, opts)).join("")}
     <g class="tg-cables">${wires}</g>
+    ${bundles.map(({x,cy,w,cell,groups,key,expanded}) => `
+      <g class="tg-bundle" data-bundle="${esc(key)}" role="button" tabindex="0" aria-expanded="${expanded ? "true" : "false"}">
+        <rect x="${x}" y="${cy-26}" width="${w}" height="52" fill="#202933" stroke="#7997ad" rx="8"/>
+        <text x="${x+13}" y="${cy-4}" font-size="14" font-weight="700" fill="#eef7ff">${esc(cell.label)}</text>
+        <text x="${x+13}" y="${cy+14}" font-size="12" fill="#b7cbe1">${groups.length} ${opts.nb ? "enheter via porten" : "devices via port"}</text>
+        <text x="${x+w-25}" y="${cy+6}" font-size="21" fill="#5ddaf7">${expanded ? "−" : "+"}</text>
+      </g>`).join("")}
     ${flankBoxes.map((b) => flankCardMarkup(b, opts)).join("")}
     <g class="tg-guide" pointer-events="none"></g>
   </svg>`;
@@ -730,7 +817,7 @@ const STYLES = `
   .tg-rackdev:hover rect:first-of-type { filter: brightness(1.2); }
   .tg-edit .tg-node, .tg-edit .tg-rackdev { cursor: grab; }
   .tg-edit .tg-node:active, .tg-edit .tg-rackdev:active { cursor: grabbing; }
-  .tg-node { cursor: pointer; }
+  .tg-node, .tg-bundle { cursor: pointer; }
   .tg-node:hover rect { filter: brightness(1.25); }
   .tg-empty { padding: 24px; text-align: center; color: var(--secondary-text-color,#9aa0a6); }
   .tg-head { display:flex; justify-content:space-between; align-items:center;
@@ -752,6 +839,7 @@ class TopographCard extends HTMLElement {
     super();
     this.attachShadow({ mode: "open" });
     this._tree = null;
+    this._expanded = new Set();
     this._summary = null;
     this._unsub = null;
     this._subscribing = false;
@@ -855,6 +943,12 @@ class TopographCard extends HTMLElement {
     this._bar = root.querySelector(".tg-editbar");
     this._notice = root.querySelector(".tg-status");
     root.addEventListener("click", (ev) => this._onClick(ev));
+    root.addEventListener("keydown", (ev) => {
+      if (ev.target.closest("[data-bundle]") && ["Enter", " "].includes(ev.key)) {
+        ev.preventDefault();
+        this._onClick(ev);
+      }
+    });
     this._bar.addEventListener("submit", (ev) => this._saveForm(ev));
     this._wrap.addEventListener("pointerdown", (ev) => this._onPointerDown(ev));
     this._wrap.addEventListener("pointermove", (ev) => this._onPointerMove(ev));
@@ -864,9 +958,12 @@ class TopographCard extends HTMLElement {
     }
     this._wrap.addEventListener("pointerover", (ev) => {
       const id = ev.target.closest("[data-id]")?.dataset.id;
+      const socket = ev.target.closest("[data-socket]")?.dataset.socket;
+      const target = socket ? socket.split(" ") : null;
       if (!id || this._drag) return;
       for (const wire of this._wrap.querySelectorAll(".tg-wire"))
-        wire.style.opacity = [wire.dataset.from, wire.dataset.to].includes(id) ? 1 : 0.2;
+        wire.style.opacity = (target ? target.includes(wire.dataset.to) :
+          [wire.dataset.from, wire.dataset.to, ...(wire.dataset.members || "").split(" ")].includes(id)) ? 1 : 0.13;
     });
     this._wrap.addEventListener("pointerout", (ev) => {
       if (ev.target.closest("[data-id]"))
@@ -886,6 +983,12 @@ class TopographCard extends HTMLElement {
   }
 
   _onClick(ev) {
+    const bundle = ev.target.closest("[data-bundle]")?.dataset.bundle;
+    if (bundle) {
+      if (!this._expanded.delete(bundle)) this._expanded.add(bundle);
+      this._render(true);
+      return;
+    }
     if (ev.target.closest("[data-toggle]")) {
       this._edit = !this._editing();
       this._bar.replaceChildren();
@@ -993,7 +1096,8 @@ class TopographCard extends HTMLElement {
     const svg = this._wrap.querySelector(".tg-elevation");
     const p = new DOMPoint(ev.clientX, ev.clientY).matrixTransform(svg.getScreenCTM().inverse());
     const size = d.box.node.size_u || 1;
-    const unit = Math.floor(p.y / U_H) + 1;
+    const pitch = this._layout.rack.pitch;
+    const unit = Math.floor(p.y / pitch) + 1;
     const inside = p.x >= 0 && p.x <= RACK_W && unit >= 1 && unit <= this._layout.rack.totalU;
     d.unit = inside ? unit : null;
     d.blocked =
@@ -1016,7 +1120,7 @@ class TopographCard extends HTMLElement {
           : this._t("Dra til racket", "Drag onto rack");
     svg.querySelector(".tg-guide").innerHTML =
       (inside
-        ? `<rect x="0" y="${(unit - 1) * U_H}" width="${RACK_W}" height="${size * U_H}" fill="${color}" fill-opacity=".22" stroke="${color}" stroke-width="3"/>`
+        ? `<rect x="0" y="${(unit - 1) * pitch}" width="${RACK_W}" height="${size * pitch}" fill="${color}" fill-opacity=".22" stroke="${color}" stroke-width="3"/>`
         : "") +
       `<g transform="translate(${p.x - 91} ${p.y - 46})"><rect width="182" height="40" fill="#10171e" stroke="${color}" rx="6"/>
         <text x="91" y="16" fill="#fff" text-anchor="middle" font-size="13">${clipped(d.box.node.name || d.id, 21)}</text>
@@ -1063,7 +1167,7 @@ class TopographCard extends HTMLElement {
       this._wrap.textContent = this._t("Venter på nettverkskart…", "Waiting for topology…");
       return;
     }
-    const cfg = { ...this._config, edit: this._editing() };
+    const cfg = { ...this._config, edit: this._editing(), expanded: this._expanded, nb: this._nb() };
     const stamp = [this._tree, this._config, cfg.edit, this._hass?.language];
     if (!force && stamp.every((v, i) => v === this._stamp?.[i])) return;
     this._stamp = stamp;

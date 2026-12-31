@@ -52,6 +52,8 @@ class WifiEntry:
     ap_id: str
     band: str | None = None
     signal: int | None = None
+    ap_identity: str | None = None
+    managed: bool = False
 
 
 @dataclass(slots=True)
@@ -61,6 +63,7 @@ class NeighborEntry:
     local_port: str
     remote_id: str
     remote_port: str | None = None
+    shared_segment: bool = False
 
 
 @dataclass(slots=True)

@@ -12,6 +12,65 @@ def _find(root, nid):
     return next((n for n in root.walk() if n.id == nid), None)
 
 
+def test_clients_on_one_radio_are_siblings(tg, m):
+    router = m.DriverResult("gw", wifi=[
+        m.WifiEntry(f"00:00:5e:00:53:0{i}", "wlan1") for i in range(4)
+    ])
+    root = tg.builder.build_topology([router])
+    assert len(root.children[0].children) == 4
+    assert all(not n.children and n.parent == "gw" for n in root.children[0].children)
+
+
+def test_shared_neighbors_use_switch_table_in_any_order(tg, m):
+    from itertools import permutations
+
+    ids = ["gw", "sw", "east", "west"]
+    macs = {k: f"00:00:5e:00:53:0{i}" for i, k in enumerate(ids)}
+    results, observations = [], []
+    for i, key in enumerate(ids):
+        ip = f"192.0.2.{i+1}"
+        role = ["Router", "Switch", "Access point", "Access point"][i]
+        observations.append(m.Observation(ip, "ARP", mac=macs[key], role=role))
+        r = m.DriverResult(key, device_ip=ip, device_name=key)
+        if key == "sw":
+            r.hosts = [
+                m.HostEntry(macs["gw"], "sfp1"),
+                m.HostEntry(macs["east"], "ether6"),
+                m.HostEntry(macs["west"], "ether7"),
+            ]
+        else:
+            port = "ether8" if key == "gw" else "ether1"
+            r.neighbors = [m.NeighborEntry(port, peer, shared_segment=True)
+                           for peer in ids if peer != key]
+            r.hosts = [m.HostEntry(macs[peer], port) for peer in ids if peer != key]
+        results.append(r)
+    results[0].wifi = [
+        m.WifiEntry("00:00:5e:00:53:11", "radio1", ap_identity="west", managed=True),
+        m.WifiEntry("00:00:5e:00:53:12", "East 2,4", managed=True),
+    ]
+    for order in permutations(results):
+        root = tg.builder.build_topology(order, observations=observations)
+        assert [n.id for n in root.children] == ["gw"]
+        sw = _find(root, "sw")
+        assert (sw.parent, sw.port, sw.peer_port) == ("gw", "ether8", "sfp1")
+        assert {(n.id, n.port, n.peer_port) for n in sw.children} == {
+            ("east", "ether6", "ether1"), ("west", "ether7", "ether1")}
+        assert _find(root, "00005e005311").parent == "west"
+        assert _find(root, "00005e005312").parent == "east"
+        assert _find(root, "00005e005312").discovery == "inferred"
+
+
+def test_ambiguous_controller_radio_has_no_invented_link(tg, m):
+    clients = [m.WifiEntry(f"00:00:5e:00:53:0{i}", "Lab 5GHz", managed=True) for i in (1, 2)]
+    root = tg.builder.build_topology([
+        m.DriverResult("gw", wifi=clients),
+        m.DriverResult("a", device_name="Lab West", device_model="cAP ac"),
+        m.DriverResult("b", device_name="Lab East", device_model="cAP ac"),
+    ])
+    assert len(root.children) == 5
+    assert all(n.link_type == "unknown" for n in root.children if n.mac)
+
+
 def _single_source(m):
     return m.DriverResult(
         device_id="mt_192_0_2_1",

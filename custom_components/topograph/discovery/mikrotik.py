@@ -220,8 +220,17 @@ class MikroTikDriver(TopographDriver):
                 or None
             )
             for path in _WIFI_PATHS:
-                result.wifi = self._read_wifi(await poll.read(*path))
-                if result.wifi:
+                rows = await poll.read(*path)
+                if rows:
+                    managed = path[0] == "caps-man"
+                    owners = {}
+                    if managed or path[1] == "wifi":
+                        radios = await poll.read(*path[:-1], "radio")
+                        caps = []
+                        if managed and any(r.get("remote-cap-name") for r in radios):
+                            caps = await poll.read("caps-man", "remote-cap")
+                        owners = _radio_owners(radios, caps)
+                    result.wifi = self._read_wifi(rows, owners, managed)
                     break
 
             if monotonic() >= self._next_metadata:
@@ -272,7 +281,7 @@ class MikroTikDriver(TopographDriver):
             leases.append(LeaseEntry(mac=mac, ip=str(ip), hostname=hostname))
         return leases
 
-    def _read_wifi(self, rows: list[dict]) -> list[WifiEntry]:
+    def _read_wifi(self, rows: list[dict], owners=None, managed=False) -> list[WifiEntry]:
         wifi: list[WifiEntry] = []
         for row in rows:
             mac = normalize_mac(row.get("mac-address"))
@@ -285,6 +294,8 @@ class MikroTikDriver(TopographDriver):
                     ap_id=str(ap_id),
                     band=_wifi_band(row),
                     signal=_wifi_signal(row),
+                    ap_identity=(owners or {}).get(str(ap_id)),
+                    managed=managed or str(ap_id) in (owners or {}),
                 )
             )
         return wifi
@@ -335,6 +346,7 @@ class MikroTikDriver(TopographDriver):
                     local_port=str(local_port).split(",")[0],
                     remote_id=str(remote),
                     remote_port=row.get("interface-name"),
+                    shared_segment=True,
                 )
             )
         return neighbors
@@ -345,13 +357,25 @@ def _truthy(value: object) -> bool:
     return str(value).lower() in ("true", "yes", "1")
 
 
+def _radio_owners(radios: list[dict], caps: list[dict]) -> dict[str, str]:
+    """Join CAPsMAN interface and remote CAP without guessing from client MACs."""
+    identities = {r["name"]: r["identity"] for r in caps if r.get("name") and r.get("identity")}
+    owners = {}
+    for row in radios:
+        name = row.get("remote-cap-name")
+        identity = row.get("remote-cap-identity") or identities.get(name) or row.get("cap") or name
+        if identity and row.get("interface"):
+            owners[str(row["interface"])] = str(identity).strip("[]")
+    return owners
+
+
 def _wifi_band(row: dict) -> str | None:
-    """Best-effort 2.4/5 band label from a registration row."""
-    raw = str(row.get("band") or row.get("tx-rate-set") or "")
-    if "2.4" in raw or "2ghz" in raw.lower():
-        return "2.4"
-    if "5" in raw or "5ghz" in raw.lower():
-        return "5"
+    """A rate containing the digit 5 says nothing about the radio frequency."""
+    for key in ("band", "interface"):
+        raw = str(row.get(key) or "").lower().replace(",", ".")
+        match = re.search(r"(?<![\d.])(2\.4|[256])\s*(?:g(?:hz)?\b|ghz|$)", raw)
+        if match and (key == "band" or "g" in match[0] or match[1] == "2.4"):
+            return "2.4" if match[1] == "2" else match[1]
     return None
 
 

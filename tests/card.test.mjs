@@ -209,4 +209,47 @@ check("Docker filter applies to both layouts, independent of virtual machines", 
   assert.equal(tree.children.length,3);
 });
 
+check("four port quadrants, no lane reuse, independent of discovery order", () => {
+  const clients = Array.from({length:48}, (_,i) => ({
+    id:"p"+i, port:"ether"+(i+1), link_type:"eth",
+  }));
+  const layout = children => T.computeRack({id:"wan", children:[
+    {id:"core", rack_unit:1, children},
+  ]}, OPTS);
+  const first = layout(clients), shuffled = layout([...clients].reverse());
+  const horizontal = new Set(), vertical = new Set();
+  for (const {node,points} of first.cables) {
+    const number = Number(node.port.slice(5));
+    const side = Number(number > 24);
+    const [start,bend,turn] = points;
+    assert.equal(first.flankBoxes.find(b=>b.node===node).side, side);
+    assert.equal(bend[1] < start[1], number % 2 === 1);
+    assert.equal(turn[0] > start[0], !!side);
+    horizontal.add(side + "/" + bend[1]);
+    vertical.add(turn[0]);
+    assert.deepEqual(shuffled.cables.find(c=>c.node===node).points,points);
+  }
+  assert.equal(horizontal.size,48);
+  assert.equal(vertical.size,48);
+});
+
+check("shared SFP port expands without duplicating a cable or mixing copper banks", () => {
+  const children = Array.from({length:12}, (_,i) => ({
+    id:"leaf"+i, parent:"core", port:"sfp-sfpplus3", link_type:"eth",
+  }));
+  const tree={id:"wan",children:[{id:"core",rack_unit:1,port_count:49,
+    model:"CRS354-48P-4S+2Q+",children}]};
+  const layout = T.computeRack(tree,OPTS);
+  assert.equal(layout.rackBoxes[0].cells.length,55);
+  assert.equal(layout.rackBoxes[0].ports.leaf0.short,"+3");
+  assert.equal(layout.rackBoxes[0].ports.leaf0.bottom,false);
+  assert.equal(layout.cables.length,1);
+  assert.equal(layout.flankBoxes.length,0);
+  assert.ok(T.renderRack(tree,OPTS,layout).includes("12 devices via port"));
+  const expanded = T.computeRack(tree,{...OPTS,expanded:new Set([layout.bundles[0].key])});
+  assert.equal(expanded.flankBoxes.length,12);
+  assert.equal(expanded.cables.length,1);
+  assert.equal(expanded.cables[0].members.length,12);
+});
+
 console.log(`card.test.mjs: ${tests} checks passed`);

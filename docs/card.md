@@ -11,7 +11,8 @@
 - Full-width 19" devices span the rails.
 - Ports shown as a **live grid**, coloured by status/PoE.
 - Non-rack devices sit as **cards flanking the rack**, cabled to their port.
-- **Cables you can follow**: alternating high-contrast colours so one run stands out in a dense bundle.
+- A switch's left and right port banks lead to the corresponding side of the rack. The upper row exits above the panel and the lower row below it. Hover over an occupied jack to highlight its cable.
+- Several devices learned on one port share a cable with dashed branches. A group of five or more endpoints without manual links can be expanded with **+**. A shared port alone cannot identify the individual ports of a downstream switch.
 
 ### `layout: topology`
 A free graph: router centred, nodes auto-laid-out, edges coloured by link type. Use when physical placement doesn't matter.
