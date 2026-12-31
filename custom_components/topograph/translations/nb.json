@@ -129,13 +129,16 @@
         }
       }
     },
+    "progress": {
+      "routeros_login": "Venter på svar fra RouterOS. Påloggingen kan ta opptil 2 minutter."
+    },
     "error": {
       "invalid_auth": "Ugyldig pålogging.",
       "routeros_tls": "TLS-forbindelsen til RouterOS mislyktes. Kontroller API-SSL og sertifikatet på enheten.",
       "cannot_connect": "Kunne ikke koble til enheten.",
       "routeros_refused": "Enheten avviste tilkoblingen. Kontroller at valgt API-tjeneste er aktiv og tillater Home Assistant.",
       "routeros_connect_timeout": "Tidsavbrudd før pålogging. Home Assistant fikk ikke opprettet forbindelsen til valgt API-tjeneste.",
-      "routeros_login_timeout": "Forbindelsen ble opprettet, men RouterOS svarte ikke på påloggingen innen 20 sekunder.",
+      "routeros_login_timeout": "Forbindelsen ble opprettet, men RouterOS svarte ikke på påloggingen innen 2 minutter.",
       "routeros_login_interrupted": "Forbindelsen ble avbrutt under pålogging. RouterOS bekreftet ikke innloggingen.",
       "routeros_encoding": "RouterOS-klienten kan ikke kode påloggingsopplysningene. Kontroller at tegnene er i ASCII."
     },

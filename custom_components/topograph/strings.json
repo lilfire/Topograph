@@ -129,13 +129,16 @@
         }
       }
     },
+    "progress": {
+      "routeros_login": "Waiting for RouterOS. Login can take up to 2 minutes."
+    },
     "error": {
       "routeros_tls": "Could not establish TLS to RouterOS. Check API-SSL and the device certificate.",
       "cannot_connect": "Failed to connect to the device.",
       "invalid_auth": "Invalid username or password.",
       "routeros_refused": "The device refused the connection. Check that the selected API service is enabled and allows Home Assistant.",
       "routeros_connect_timeout": "Connection timed out before login. Home Assistant could not establish a connection to the selected API service.",
-      "routeros_login_timeout": "Connected, but RouterOS did not respond to the login within 20 seconds.",
+      "routeros_login_timeout": "Connected, but RouterOS did not respond to the login within 2 minutes.",
       "routeros_login_interrupted": "The connection was interrupted during login. RouterOS did not confirm the login.",
       "routeros_encoding": "The RouterOS client could not encode the credentials. Check that they use ASCII characters."
     },

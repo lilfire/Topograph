@@ -8,6 +8,7 @@ and registers the ``topograph.refresh`` service.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import voluptuous as vol
@@ -27,6 +28,7 @@ from .const import (
     DEFAULT_POLL_INTERVAL,
     DOMAIN,
     PLATFORM_LOCAL,
+    PLATFORM_MIKROTIK,
     SERVICE_REFRESH,
 )
 from .coordinator import TopographCoordinator
@@ -100,15 +102,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         coordinator.local = local
         entry.async_on_unload(local.close)
         await local.async_start()
-    await coordinator.async_config_entry_first_refresh()
+    if platform != PLATFORM_MIKROTIK:
+        await coordinator.async_config_entry_first_refresh()
 
     domain_data = hass.data.setdefault(DOMAIN, {})
     domain_data[entry.entry_id] = coordinator
-    if not coordinator.local:
-        for other in domain_data.values():
-            if other.local:
-                hass.async_create_task(other.async_request_refresh())
-
     _async_register_services_once(hass)
     async_register_websocket(hass)
     await async_register_card(hass)
@@ -117,6 +115,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     if coordinator.local:
         _listen_for_devices(hass, entry, coordinator)
+    else:
+        async def _publish_initial_data() -> None:
+            # A slow login must not hold up startup or other sources.
+            if platform == PLATFORM_MIKROTIK:
+                await coordinator.async_refresh()
+            for other in list(domain_data.values()):
+                if other.local:
+                    await other.async_request_refresh()
+
+        entry.async_create_background_task(
+            hass, _publish_initial_data(), "Topograph initial map refresh"
+        )
 
     # Replacing the coordinator on a drop would strand open subscriptions
     # and clear the LAN observations. Only other options require a reload.
@@ -153,10 +163,13 @@ def _async_register_services_once(hass: HomeAssistant) -> None:
 
     async def _handle_refresh(_call: ServiceCall) -> None:
         """Trigger an immediate poll on every loaded coordinator."""
-        for coordinator in sorted(
-            hass.data.get(DOMAIN, {}).values(), key=lambda c: bool(c.local)
-        ):
-            await coordinator.async_request_refresh()
+        sources = list(hass.data.get(DOMAIN, {}).values())
+        await asyncio.gather(
+            *(source.async_request_refresh() for source in sources if not source.local)
+        )
+        for source in sources:
+            if source.local:
+                await source.async_request_refresh()
 
     hass.services.async_register(DOMAIN, SERVICE_REFRESH, _handle_refresh)
 

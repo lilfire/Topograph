@@ -197,3 +197,56 @@ def test_timeout_before_and_during_login(tg, monkeypatch):
         assert exc.value.reason == "routeros_login_interrupted"
 
     asyncio.run(run())
+
+
+def test_login_can_outlast_connection_deadline(tg, monkeypatch):
+    mt = tg.mikrotik
+    assert mt._LOGIN_TIMEOUT > 60
+    monkeypatch.setattr(mt, "_CONNECT_TIMEOUT", 0.05)
+    api = SimpleNamespace(close=AsyncMock())
+
+    async def connect(**kwargs):
+        assert kwargs["timeout"] >= mt._LOGIN_TIMEOUT
+        await kwargs["login_method"](api, "test", "")
+        return api
+
+    async def delayed_login(*args):
+        await asyncio.sleep(0.15)
+
+    monkeypatch.setattr(mt, "async_connect", connect)
+    monkeypatch.setattr(mt, "async_plain", delayed_login)
+    driver = mt.MikroTikDriver(None, {"host": "192.0.2.1", "username": "test"})
+    assert asyncio.run(driver.async_validate())
+    api.close.assert_awaited_once()
+
+
+def test_cancelled_login_closes_socket(tg):
+    async def run():
+        started = asyncio.Event()
+        closed = asyncio.Event()
+
+        async def serve(reader, writer):
+            try:
+                assert await _command(reader) == "/login"
+                started.set()
+                if await reader.read() == b"":
+                    closed.set()
+            finally:
+                writer.close()
+                await writer.wait_closed()
+
+        async with await asyncio.start_server(serve, "127.0.0.1", 0) as server:
+            config = {
+                "host": "127.0.0.1",
+                "port": server.sockets[0].getsockname()[1],
+                "username": "test",
+            }
+            driver = tg.mikrotik.MikroTikDriver(None, config)
+            task = asyncio.create_task(driver.async_validate())
+            await asyncio.wait_for(started.wait(), 2)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            await asyncio.wait_for(closed.wait(), 2)
+
+    asyncio.run(run())

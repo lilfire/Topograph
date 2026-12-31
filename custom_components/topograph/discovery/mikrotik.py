@@ -50,7 +50,7 @@ _LOGGER = logging.getLogger(__name__)
 _COMMAND_TIMEOUT = 4.0
 _SYSTEM_TIMEOUT = 1.5
 _CONNECT_TIMEOUT = 8.0
-_LOGIN_TIMEOUT = 20.0
+_LOGIN_TIMEOUT = 120.0
 _METADATA_INTERVAL = 1800
 
 _NON_ALNUM = re.compile(r"[^0-9a-z]+")

@@ -8,6 +8,7 @@ card editor, not entered here.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import voluptuous as vol
@@ -35,7 +36,7 @@ from .const import (
     DOMAIN,
     PLATFORM_LOCAL,
 )
-from .discovery import DriverAuthError, DriverError, create_driver
+from .discovery import DriverAuthError, DriverError, TopographDriver, create_driver
 from .discovery.mikrotik import RouterOSConnectionError
 from .discovery.hypervisor import CONF_HOST_NODE, CONF_NODE
 from .discovery.snmp import (
@@ -136,6 +137,19 @@ SOURCES: dict[str, tuple[vol.Schema, str]] = {
 }
 
 
+async def _validate(driver: TopographDriver) -> str | None:
+    """Return a safe form error for a failed login."""
+    try:
+        await driver.async_validate()
+    except DriverAuthError:
+        return "invalid_auth"
+    except RouterOSConnectionError as err:
+        return err.reason
+    except DriverError:
+        return "cannot_connect"
+    return None
+
+
 class TopographConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle the UI setup for a Topograph source."""
 
@@ -143,6 +157,8 @@ class TopographConfigFlow(ConfigFlow, domain=DOMAIN):
 
     _target = None
     _identity = None
+    _login: asyncio.Task[str | None] | None = None
+    _pending_config: dict[str, Any] | None = None
 
     def _candidates(self):
         known = {e.data.get(CONF_HOST) for e in self._async_current_entries()}
@@ -244,6 +260,17 @@ class TopographConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_mikrotik(self, user_input=None):  # noqa: ANN001, D102
         return await self._source("mikrotik", user_input)
 
+    async def async_step_routeros_login(self, user_input=None):
+        """Let HA report progress and cancel the task if the dialog is closed."""
+        assert self._login is not None
+        if self._login.done():
+            return self.async_show_progress_done(next_step_id="mikrotik")
+        return self.async_show_progress(
+            step_id="routeros_login",
+            progress_action="routeros_login",
+            progress_task=self._login,
+        )
+
     async def async_step_snmp(self, user_input=None):  # noqa: ANN001, D102
         return await self._source("snmp", user_input)
 
@@ -284,7 +311,20 @@ class TopographConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self.async_abort(reason="device_unavailable")
             if user_input is not None and user_input.get(CONF_HOST) != self._target:
                 return self.async_abort(reason="device_unavailable")
-        if (
+        if platform == "mikrotik" and self._login is not None:
+            # Resume exactly once with the validated target and credentials.
+            login, self._login = self._login, None
+            config, self._pending_config = self._pending_config, None
+            assert config is not None
+            if error := login.result():
+                errors["base"] = error
+                user_input = config
+            else:
+                self._abort_if_unique_id_configured()
+                return self.async_create_entry(
+                    title=f"{label} ({config[CONF_HOST]})", data=config
+                )
+        elif (
             user_input
             and platform == "snmp"
             and user_input[CONF_VERSION] == "2c"
@@ -299,14 +339,14 @@ class TopographConfigFlow(ConfigFlow, domain=DOMAIN):
             if self._identity:
                 config["map_node_id"] = self._identity
             driver = create_driver(self.hass, platform, config)
-            try:
-                await driver.async_validate()
-            except DriverAuthError:
-                errors["base"] = "invalid_auth"
-            except RouterOSConnectionError as err:
-                errors["base"] = err.reason
-            except DriverError:
-                errors["base"] = "cannot_connect"
+            if platform == "mikrotik":
+                self._pending_config = config
+                self._login = self.hass.async_create_background_task(
+                    _validate(driver), "Topograph RouterOS login", eager_start=False
+                )
+                return await self.async_step_routeros_login()
+            if error := await _validate(driver):
+                errors["base"] = error
             else:
                 return self.async_create_entry(
                     title=f"{label} ({user_input[CONF_HOST]})", data=config
