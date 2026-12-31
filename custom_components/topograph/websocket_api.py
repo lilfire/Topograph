@@ -14,7 +14,7 @@ from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 
-from .const import CONF_PLACEMENTS, DOMAIN, WS_SET_PLACEMENT, WS_SUBSCRIBE
+from .const import CONF_PLACEMENTS, DOMAIN, WAN_ID, WS_SET_PLACEMENT, WS_SUBSCRIBE
 from .coordinator import TopographCoordinator
 
 _REGISTERED_KEY = f"{DOMAIN}_ws_registered"
@@ -94,44 +94,105 @@ def _resolve_coordinator(
         vol.Required("type"): WS_SET_PLACEMENT,
         vol.Optional("entry_id"): str,
         vol.Required("node_id"): str,
-        vol.Optional("rack_unit"): vol.Any(None, int),
-        vol.Optional("size_u"): vol.Any(None, int),
+        vol.Optional("rack_unit"): vol.Any(
+            None, vol.All(int, vol.Range(min=1, max=60))
+        ),
+        vol.Optional("size_u"): vol.Any(None, vol.All(int, vol.Range(min=1, max=60))),
+        vol.Optional("rack_hidden"): vol.Any(None, bool),
+        vol.Optional("port_count"): vol.Any(
+            None, vol.All(int, vol.Range(min=1, max=96))
+        ),
+        vol.Optional("name"): vol.Any(None, vol.All(str, vol.Length(min=1, max=96))),
+        vol.Optional("link"): vol.Any(
+            None,
+            {
+                vol.Required("parent"): str,
+                vol.Required("type"): vol.In(["eth", "fiber", "wifi", "virt"]),
+                vol.Optional("port"): vol.All(str, vol.Length(min=1, max=40)),
+                vol.Optional("peer_port"): vol.All(str, vol.Length(min=1, max=40)),
+            },
+        ),
         vol.Optional("image"): vol.Any(None, str),
     }
 )
+@websocket_api.require_admin
 @callback
 def _handle_set_placement(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Persist a node's physical placement (written by the drag-to-place editor).
-
-    Stored id-keyed in the entry's options; the options-update listener reloads
-    the entry, so the next build picks the new placement up.
-    """
+    """Merge only the changed fields. A null field removes its override."""
     entry = _resolve_entry(hass, msg.get("entry_id"))
-    if entry is None:
+    coordinator = _resolve_coordinator(hass, msg.get("entry_id"))
+    node_id = msg["node_id"]
+    index = coordinator.data["index"] if coordinator and coordinator.data else {}
+    if not entry or node_id not in index or node_id == WAN_ID:
         connection.send_error(
-            msg["id"], websocket_api.ERR_NOT_FOUND, "No Topograph source loaded"
+            msg["id"], websocket_api.ERR_NOT_FOUND, "Device unavailable"
         )
         return
-
     placements = dict(entry.options.get(CONF_PLACEMENTS, {}))
-    patch = {
-        key: msg[key]
-        for key in ("rack_unit", "size_u", "image")
-        if key in msg and msg[key] is not None
-    }
-    if patch:
-        placements[msg["node_id"]] = {**placements.get(msg["node_id"], {}), **patch}
-    else:
-        placements.pop(msg["node_id"], None)  # empty patch unplaces the node
-
+    try:
+        placements = _update_placements(placements, index, msg)
+    except ValueError as exc:
+        connection.send_error(msg["id"], "invalid_placement", str(exc))
+        return
     hass.config_entries.async_update_entry(
         entry, options={**entry.options, CONF_PLACEMENTS: placements}
     )
     connection.send_result(msg["id"], {"placements": placements})
+
+
+def _update_placements(placements, index, msg):
+    """Validate against saved positions even when a refresh is still pending."""
+    node_id = msg["node_id"]
+    current = dict(placements.get(node_id, {}))
+    fields = {
+        "rack_hidden",
+        "rack_unit",
+        "size_u",
+        "port_count",
+        "image",
+        "name",
+        "link",
+    }
+    if not fields.intersection(msg):  # Legacy cards sent an empty patch to unplace.
+        current.pop("rack_unit", None)
+    for key in fields.intersection(msg):
+        if msg[key] is None:
+            current.pop(key, None)
+        else:
+            current[key] = msg[key]
+
+    if link := msg.get("link"):
+        parent = link["parent"]
+        if parent not in index or parent == WAN_ID:
+            raise ValueError("Endpoint unavailable")
+        if parent in {child.id for child in index[node_id].walk()}:
+            raise ValueError("A device cannot connect to itself or its descendants")
+        if link["type"] in ("eth", "fiber") and not link.get("port"):
+            raise ValueError("Choose the port on the upstream device")
+
+    start = current.get("rack_unit")
+    if start and ("rack_unit" in msg or "size_u" in msg):
+        end = start + (current.get("size_u") or index[node_id].size_u or 1)
+        if end > 61:
+            raise ValueError("The device extends beyond U60")
+        for other in (set(index) | set(placements)) - {node_id, WAN_ID}:
+            saved = placements.get(other, {})
+            unit = saved.get("rack_unit", getattr(index.get(other), "rack_unit", None))
+            height = (
+                saved.get("size_u") or getattr(index.get(other), "size_u", None) or 1
+            )
+            if unit and start < unit + height and unit < end:
+                raise ValueError(f"U{max(start, unit)} is occupied")
+
+    if current:
+        placements[node_id] = current
+    else:
+        placements.pop(node_id, None)
+    return placements
 
 
 def _resolve_entry(hass: HomeAssistant, entry_id: str | None) -> ConfigEntry | None:

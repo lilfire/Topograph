@@ -2,10 +2,29 @@
   "config": {
     "step": {
       "user": {
-        "title": "Set up Topograph",
-        "description": "Start with local network discovery. For additional port and Wi-Fi details, add another entry for a managed device.",
+        "title": "Discover the local network",
+        "description": "Topograph will listen for devices from all vendors. No login is needed. After discovery, check Devices & services for switches and access points that need read access."
+      },
+      "active": {
+        "title": "Automatic discovery is running",
+        "description": "{count} devices on the map. {pending} possible management connections. Read access lets Topograph match devices to switch ports and Wi-Fi radios. You can connect multiple devices.",
         "menu_options": {
-          "local": "Discover local network automatically (no login)",
+          "access": "Connect a discovered device",
+          "refresh": "Refresh discovery now",
+          "managed": "Add another connection manually"
+        }
+      },
+      "access": {
+        "title": "Read port and Wi-Fi details",
+        "description": "Select a device you recognise. Verify its address before entering credentials.",
+        "data": {
+          "host": "Discovered devices"
+        }
+      },
+      "managed": {
+        "title": "Add a management connection",
+        "description": "Choose a protocol for one additional device. Discovery continues for all vendors.",
+        "menu_options": {
           "mikrotik": "MikroTik RouterOS",
           "snmp": "Generic SNMP switch (BRIDGE-MIB)",
           "unifi": "UniFi controller",
@@ -19,7 +38,7 @@
       },
       "mikrotik": {
         "title": "MikroTik RouterOS",
-        "description": "Polls the bridge-host, DHCP, wireless and neighbour tables over the RouterOS API.",
+        "description": "Polls the bridge-host, DHCP, wireless and neighbour tables over the RouterOS API. Check the address and use read-only access.",
         "data": {
           "host": "Host",
           "username": "Username",
@@ -29,7 +48,7 @@
       },
       "snmp": {
         "title": "Generic SNMP switch",
-        "description": "Walks BRIDGE-MIB, ifName, ARP and LLDP over SNMP v2c or v3.",
+        "description": "Walks BRIDGE-MIB, ifName, ARP and LLDP over SNMP v2c or v3. Check the address and use read-only access.",
         "data": {
           "host": "Host",
           "community": "SNMP community (v2c)",
@@ -72,7 +91,7 @@
       },
       "openwrt": {
         "title": "OpenWrt",
-        "description": "Reads 'bridge fdb show' and DHCP leases over SSH.",
+        "description": "Reads 'bridge fdb show' and DHCP leases over SSH. Check the address and use read-only access.",
         "data": {
           "host": "Host",
           "username": "Username",
@@ -115,8 +134,11 @@
       "invalid_auth": "Invalid username or password."
     },
     "abort": {
-      "already_configured": "This source is already configured."
-    }
+      "already_configured": "This source is already configured.",
+      "local_unavailable": "Local discovery is configured but unavailable. Check the integration status.",
+      "device_unavailable": "The device changed, is offline or has already been added. Refresh discovery."
+    },
+    "flow_title": "Topograph · {device}"
   },
   "options": {
     "step": {

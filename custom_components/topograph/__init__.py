@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 
 import voluptuous as vol
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import SOURCE_DISCOVERY, ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.helpers.typing import ConfigType
@@ -94,6 +94,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ],
         placements=options.get(CONF_PLACEMENTS, {}),
     )
+    coordinator.map_node_id = entry.data.get("map_node_id")
     if platform == PLATFORM_LOCAL:
         local = LocalDiscovery(hass, coordinator.async_request_refresh)
         coordinator.local = local
@@ -113,7 +114,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await async_register_card(hass)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
+
+    if coordinator.local:
+        _listen_for_devices(hass, entry, coordinator)
+
+    # Replacing the coordinator on a drop would strand open subscriptions
+    # and clear the LAN observations. Only other options require a reload.
+    initial_options = {k: v for k, v in options.items() if k != CONF_PLACEMENTS}
+
+    async def _options_changed(hass: HomeAssistant, updated: ConfigEntry) -> None:
+        other = {k: v for k, v in updated.options.items() if k != CONF_PLACEMENTS}
+        if other != initial_options:
+            await hass.config_entries.async_reload(updated.entry_id)
+            return
+        coordinator.placements = updated.options.get(CONF_PLACEMENTS, {})
+        await coordinator.async_refresh()
+
+    entry.async_on_unload(entry.add_update_listener(_options_changed))
     return True
 
 
@@ -126,11 +143,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             if coordinator.local:
                 await coordinator.async_refresh()
     return unloaded
-
-
-async def _async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Reload the entry when its options change (new poll/grace timings)."""
-    await hass.config_entries.async_reload(entry.entry_id)
 
 
 @callback
@@ -147,3 +159,31 @@ def _async_register_services_once(hass: HomeAssistant) -> None:
             await coordinator.async_request_refresh()
 
     hass.services.async_register(DOMAIN, SERVICE_REFRESH, _handle_refresh)
+
+
+@callback
+def _listen_for_devices(hass, entry, coordinator):
+    """Offer access under Discovered once per host, without contacting it."""
+    offered: set[str] = set()
+
+    @callback
+    def _offer():
+        if not coordinator.data:
+            return
+        known = {e.data.get("host") for e in hass.config_entries.async_entries(DOMAIN)}
+        for node in coordinator.data["index"].values():
+            if not node.access_driver or node.ip in known or node.ip in offered:
+                continue
+            # Bound automatic prompts even on a noisy segment. All candidates
+            # remain selectable from Add entry.
+            if len(offered) >= 16:
+                break
+            offered.add(node.ip)
+            hass.async_create_task(
+                hass.config_entries.flow.async_init(
+                    DOMAIN, context={"source": SOURCE_DISCOVERY}, data={"host": node.ip}
+                )
+            )
+
+    entry.async_on_unload(coordinator.async_add_listener(_offer))
+    _offer()

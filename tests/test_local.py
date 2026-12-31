@@ -83,3 +83,47 @@ def test_expiration_and_unload(tg, monkeypatch):
         assert listener._timer.cancelled()
 
     asyncio.run(run())
+
+def test_management_hints_require_evidence(tg):
+    from topograph.access import suggested_driver
+
+    node = tg.models.Node(id="lab", ip="192.0.2.1", vendor="MikroTik", observed_via=["ARP"])
+    assert suggested_driver(node) is None
+    node.observed_via.append("MNDP")
+    assert suggested_driver(node) == "mikrotik"
+    node.model = "CSS-test"
+    assert suggested_driver(node) == "snmp"
+    node.discovery = "stale"
+    assert suggested_driver(node) is None
+
+
+def test_manual_cable_reset_and_cycle_protection(tg):
+    m = tg.models
+    r = m.DriverResult(device_id="lab", hosts=[m.HostEntry("00:00:5e:00:53:01", "ether1")])
+    other = m.DriverResult(device_id="other")
+    client = "00005e005301"
+    layout = {client: {"link": {"parent": "other", "port": "48", "type": "fiber"}},
+              "other": {"link": {"parent": client, "port": "2", "type": "eth"}}}
+    root = tg.builder.build_topology([r, other], placements=layout)
+    item = next(n for n in root.walk() if n.id == client)
+    assert item.port == "48" and item.parent == "other" and item.manual_link
+    root = tg.builder.build_topology([r, other])
+    item = next(n for n in root.walk() if n.id == client)
+    assert item.port == "ether1" and item.parent == "lab" and not item.manual_link
+
+
+def test_reciprocal_uplinks_exclude_both_transit_ports(tg):
+    m = tg.models
+    mac = "00:00:5e:00:53:02"
+    core = m.DriverResult(device_id="core", device_name="Core",
+                          neighbors=[m.NeighborEntry("ether1", "Lab")],
+                          hosts=[m.HostEntry(mac, "ether1")])
+    lab = m.DriverResult(device_id="lab", device_name="Lab",
+                         neighbors=[m.NeighborEntry("ether48", "Core")],
+                         hosts=[m.HostEntry("00:00:5e:00:53:01", "ether48"),
+                                m.HostEntry(mac, "ether12")])
+    root = tg.builder.build_topology([core, lab])
+    [child] = root.children[0].children
+    assert child.port == "ether1" and child.peer_port == "ether48"
+    [leaf] = child.children
+    assert leaf.mac == mac and leaf.port == "ether12"

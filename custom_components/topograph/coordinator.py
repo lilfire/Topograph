@@ -19,6 +19,7 @@ from typing import Any, TypedDict
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
+from .access import suggested_driver
 from .builder import build_topology
 from .const import DOMAIN, EVENT_TOPOLOGY_CHANGED, WAN_ID
 from .discovery.base import TopographDriver
@@ -61,6 +62,7 @@ class TopographCoordinator(DataUpdateCoordinator[TopographData]):
         self._drivers = drivers
         self.local: LocalDiscovery | None = None
         self.results: list[DriverResult] = []
+        self.map_node_id: str | None = None
         self._grace_period = grace_period
         self.overrides = overrides or []
         self.manual_nodes = manual_nodes or []
@@ -83,7 +85,8 @@ class TopographCoordinator(DataUpdateCoordinator[TopographData]):
             observations = await self.local.async_collect()
             # Share the latest managed results without polling the same device twice.
             results = [
-                result
+                replace(result, device_id=other.map_node_id)
+                if other.map_node_id and len(other.results) == 1 else result
                 for other in self.hass.data.get(DOMAIN, {}).values()
                 if not other.local
                 for result in other.results
@@ -96,6 +99,10 @@ class TopographCoordinator(DataUpdateCoordinator[TopographData]):
             placements=self.placements,
         )
         changes = self._apply_stale(root)
+        if self.local:
+            managed = {r.device_ip for r in results}
+            for node in root.walk():
+                node.access_driver = suggested_driver(node) if node.ip not in managed else None
         if any(changes.values()):
             self.hass.bus.async_fire(EVENT_TOPOLOGY_CHANGED, changes)
         return TopographData(

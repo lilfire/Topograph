@@ -36,6 +36,7 @@ from ..models import (
     HostEntry,
     LeaseEntry,
     NeighborEntry,
+    Observation,
     WifiEntry,
 )
 from ..oui import normalize_mac
@@ -85,7 +86,8 @@ class MikroTikDriver(TopographDriver):
         api = self._connect()
         try:
             # Identity is cheap and always present; proves we can issue commands.
-            self._query(api, ("system", "identity"))
+            if not self._query(api, ("system", "identity")):
+                raise DriverAuthError("RouterOS identity unavailable")
         finally:
             _close(api)
 
@@ -117,10 +119,25 @@ class MikroTikDriver(TopographDriver):
                 device_ip=self._host,
                 reachable=True,
             )
+            ethernet = self._query(api, ("interface", "ethernet"))
+            result.port_count = (
+                sum(
+                    str(row.get("default-name") or row.get("name")).startswith("ether")
+                    for row in ethernet
+                )
+                or None
+            )
             result.hosts = self._read_hosts(api)
             result.leases = self._read_leases(api)
+            # Include static-address clients absent from the DHCP lease list.
+            leased = {lease.mac for lease in result.leases}
+            for row in self._query(api, ("ip", "arp")):
+                mac = normalize_mac(row.get("mac-address"))
+                if mac and mac not in leased and row.get("address"):
+                    result.leases.append(LeaseEntry(mac=mac, ip=str(row["address"])))
+                    leased.add(mac)
             result.wifi = self._read_wifi(api)
-            result.neighbors = self._read_neighbors(api)
+            result.neighbors = self._read_neighbors(api, result)
             return result
         finally:
             _close(api)
@@ -173,7 +190,7 @@ class MikroTikDriver(TopographDriver):
                 return wifi
         return []
 
-    def _read_neighbors(self, api: Any) -> list[NeighborEntry]:
+    def _read_neighbors(self, api: Any, result: DriverResult) -> list[NeighborEntry]:
         neighbors: list[NeighborEntry] = []
         for row in self._query(api, ("ip", "neighbor")):
             local_port = row.get("interface")
@@ -181,8 +198,43 @@ class MikroTikDriver(TopographDriver):
             remote = row.get("identity") or normalize_mac(row.get("mac-address"))
             if not local_port or not remote:
                 continue
+            # Advertised management addresses can lead to a second switch
+            # outside the HA host's multicast segment.
+            address = row.get("address")
+            if address and row.get("identity"):
+                from ipaddress import IPv4Address
+
+                try:
+                    ip = IPv4Address(address)
+                except ValueError:
+                    ip = None
+                platform = str(row.get("platform") or "")
+                board = str(row.get("board") or "")
+                is_switch = "switch" in platform.lower() or board.startswith(
+                    ("CRS", "CSS")
+                )
+                if (
+                    ip
+                    and ip.is_private
+                    and not (ip.is_loopback or ip.is_unspecified or ip.is_reserved)
+                ):
+                    result.neighbor_hints.append(
+                        Observation(
+                            str(ip),
+                            "Neighbor",
+                            mac=normalize_mac(row.get("mac-address")),
+                            name=str(remote),
+                            vendor=platform,
+                            model=board,
+                            role="Switch" if is_switch else None,
+                        )
+                    )
             neighbors.append(
-                NeighborEntry(local_port=str(local_port), remote_id=str(remote))
+                NeighborEntry(
+                    local_port=str(local_port).split(",")[0],
+                    remote_id=str(remote),
+                    remote_port=row.get("interface-name"),
+                )
             )
         return neighbors
 
@@ -210,7 +262,11 @@ class MikroTikDriver(TopographDriver):
             # until a trusted certificate is installed; accepting a pinned or
             # self-signed cert is a planned config option, kept out of M1 so the
             # default never silently drops verification.
-            kwargs["ssl_wrapper"] = ssl.create_default_context().wrap_socket
+            kwargs["ssl_wrapper"] = lambda sock: (
+                ssl.create_default_context().wrap_socket(
+                    sock, server_hostname=self._host
+                )
+            )
 
         try:
             return connect(**kwargs)

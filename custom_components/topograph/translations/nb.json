@@ -1,0 +1,161 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Oppdag lokalnettverket",
+        "description": "Topograph søker automatisk etter enheter fra alle produsenter. Du trenger ingen pålogging for å starte. Etter søket vises utstyr som trenger lesetilgang under Enheter og tjenester."
+      },
+      "active": {
+        "title": "Automatisk søk er aktivt",
+        "description": "Kartet viser {count} enheter. Topograph har funnet {pending} mulige tilkoblinger for port- og Wi-Fi-data. Du kan koble til flere enheter.",
+        "menu_options": {
+          "access": "Gi tilgang til en oppdaget enhet",
+          "refresh": "Oppdater søket nå",
+          "managed": "Legg til en annen tilkobling manuelt"
+        }
+      },
+      "access": {
+        "title": "Hent porter og Wi-Fi-tilkoblinger",
+        "description": "Velg en enhet du kjenner igjen. Kontroller adressen før du oppgir påloggingsinformasjon.",
+        "data": {
+          "host": "Adresse"
+        }
+      },
+      "managed": {
+        "title": "Legg til en tilkobling",
+        "description": "Velg hvordan Topograph skal lese av én enhet. Søket fortsetter for alle produsenter.",
+        "menu_options": {
+          "mikrotik": "MikroTik RouterOS",
+          "snmp": "Generic SNMP switch (BRIDGE-MIB)",
+          "unifi": "UniFi controller",
+          "omada": "TP-Link Omada controller",
+          "cisco": "Cisco IOS / NX-OS (SSH)",
+          "openwrt": "OpenWrt (SSH)",
+          "arubaoscx": "Aruba / HPE ArubaOS-CX (SSH)",
+          "edgeos": "Ubiquiti EdgeOS (EdgeRouter/EdgeSwitch, SSH)",
+          "hypervisor": "Proxmox hypervisor (virtual machines)"
+        }
+      },
+      "mikrotik": {
+        "title": "MikroTik RouterOS",
+        "description": "Les porttabeller, DHCP, Wi-Fi og naboer med RouterOS API. Kontroller adressen og bruk en konto med lesetilgang.",
+        "data": {
+          "host": "Adresse",
+          "username": "Brukernavn",
+          "password": "Passord",
+          "use_tls": "Bruk TLS (API-SSL)"
+        }
+      },
+      "snmp": {
+        "title": "Generic SNMP switch",
+        "description": "Hent porttabeller, ARP og LLDP med SNMP. Kontroller adressen og bruk lesetilgang.",
+        "data": {
+          "host": "Adresse",
+          "community": "SNMP community (v2c)",
+          "version": "SNMP-versjon",
+          "v3_user": "Brukernavn (v3)",
+          "v3_auth_key": "Autentiseringsnøkkel (SHA)",
+          "v3_priv_key": "Krypteringsnøkkel (AES)"
+        }
+      },
+      "unifi": {
+        "title": "UniFi controller",
+        "description": "Reads devices and clients from the UniFi controller API.",
+        "data": {
+          "host": "Adresse",
+          "username": "Brukernavn",
+          "password": "Passord",
+          "site": "Site",
+          "verify_ssl": "Kontroller TLS-sertifikat"
+        }
+      },
+      "omada": {
+        "title": "TP-Link Omada controller",
+        "description": "Reads devices and clients from the Omada controller API.",
+        "data": {
+          "host": "Adresse",
+          "username": "Brukernavn",
+          "password": "Passord",
+          "site": "Site",
+          "verify_ssl": "Kontroller TLS-sertifikat"
+        }
+      },
+      "cisco": {
+        "title": "Cisco IOS / NX-OS",
+        "description": "Runs 'show mac address-table' and 'show lldp neighbors' over SSH.",
+        "data": {
+          "host": "Adresse",
+          "username": "Brukernavn",
+          "password": "Passord"
+        }
+      },
+      "openwrt": {
+        "title": "OpenWrt",
+        "description": "Les porter og DHCP med SSH. Kontroller adressen og bruk lesetilgang.",
+        "data": {
+          "host": "Adresse",
+          "username": "Brukernavn",
+          "password": "Passord"
+        }
+      },
+      "arubaoscx": {
+        "title": "Aruba / HPE ArubaOS-CX",
+        "description": "Runs 'show mac-address-table' and 'show lldp neighbor-info' over SSH.",
+        "data": {
+          "host": "Adresse",
+          "username": "Brukernavn",
+          "password": "Passord"
+        }
+      },
+      "edgeos": {
+        "title": "Ubiquiti EdgeOS",
+        "description": "Reads 'bridge fdb show', dnsmasq leases and LLDP over SSH.",
+        "data": {
+          "host": "Adresse",
+          "username": "Brukernavn",
+          "password": "Passord"
+        }
+      },
+      "hypervisor": {
+        "title": "Proxmox hypervisor",
+        "description": "Lists VMs/containers and attaches them under an existing host node.",
+        "data": {
+          "host": "Adresse",
+          "username": "Brukernavn",
+          "password": "Passord",
+          "node": "Proxmox node name",
+          "host_node": "Attach under node (id or name)",
+          "verify_ssl": "Kontroller TLS-sertifikat"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Ugyldig pålogging.",
+      "cannot_connect": "Kunne ikke koble til enheten."
+    },
+    "abort": {
+      "already_configured": "Enheten er allerede lagt til.",
+      "local_unavailable": "Automatisk søk er konfigurert, men utilgjengelig. Kontroller integrasjonen.",
+      "device_unavailable": "Enheten er endret, frakoblet eller allerede lagt til. Oppdater søket."
+    },
+    "flow_title": "Topograph · {device}"
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Innstillinger for Topograph",
+        "data": {
+          "poll_interval": "Oppdateringsintervall (sekunder)",
+          "grace_period": "Behold savnede enheter (sekunder)",
+          "register_entities": "Opprett entiteter for hver enhet"
+        }
+      }
+    }
+  },
+  "services": {
+    "refresh": {
+      "name": "Oppdater",
+      "description": "Oppdater alle tilkoblinger og lokalnettverket."
+    }
+  }
+}

@@ -131,7 +131,7 @@ check("rack placement + port cells + PoE", () => {
   const L = T.computeRack(rackTree, { ...OPTS, layout: "rack" });
   assert.equal(L.rackBoxes.length, 2); // core + server
   const server = L.rackBoxes.find((b) => b.node.id === "server");
-  assert.equal(Math.round(server.h / 30), 4);
+  assert.equal(server.h / L.rack.h * L.rack.totalU, 4);
   const core = L.rackBoxes.find((b) => b.node.id === "core");
   assert.ok(core.ports["ap"]);
   assert.ok(L.rack.totalU >= 11);
@@ -165,6 +165,34 @@ check("unlocated discoveries are readable and never drawn as wired links", () =>
   assert.ok(!list.includes("<line") && !list.includes("<printer>"));
   const mixed = T.renderGraph({...topoTree, children:[...topoTree.children, child]}, OPTS);
   assert.ok(mixed.includes("tg-edges") && mixed.includes("tg-neighbors"));
+});
+
+check("48 ports, distinct cable endpoints and no rollover", () => {
+  const clients = Array.from({length:48}, (_,i)=>({id:"dev"+i,port:"ether"+(i+1),link_type:"eth"}));
+  const sw = {id:"switch",rack_unit:1,children:clients};
+  const layout=T.computeRack({id:"wan",children:[sw]},OPTS);
+  assert.equal(layout.cables.length,48);
+  assert.equal(layout.rackBoxes[0].cells.length,48);
+  assert.equal(layout.rackBoxes[0].ports.dev47.label,"ether48");
+  assert.ok(layout.cables.every(c=>c.points.every(([x,y])=>Number.isFinite(x)&&Number.isFinite(y))));
+});
+check("conflicting placements return to sides, unknown links remain unwired",()=>{
+  const tree={id:"wan",children:[{id:"a",rack_unit:1,size_u:4},{id:"b",rack_unit:3},{id:"c",rack_unit:1}]};
+  const layout=T.computeRack(tree,OPTS);
+  assert.equal(layout.rackBoxes.length,1);
+  assert.equal(layout.conflicts.size,2);
+  assert.equal(layout.flankBoxes.length,2);
+  assert.equal(layout.cables.length,0);
+});
+
+check("auto placement is only a preview and respects opt out",()=>{
+  const sw={id:"demo",role:"Switch"};
+  const tree={id:"wan",children:[sw,{id:"nas",role:"File server",rack_hidden:true}]};
+  const layout=T.computeRack(tree,{...OPTS,auto_rack:true});
+  assert.equal(layout.rackBoxes.length,1);
+  assert.ok(layout.rackBoxes[0].suggested);
+  assert.equal(sw.rack_unit,undefined);
+  assert.equal(layout.flankBoxes[0].node.id,"nas");
 });
 
 console.log(`card.test.mjs: ${tests} checks passed`);

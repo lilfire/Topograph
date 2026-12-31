@@ -13,7 +13,7 @@ Topograph is configured primarily through the **UI config flow** (sources + cred
 
 ## Sources
 
-Add each source in **Settings → Devices & services → Add integration → Topograph**. Choose **Discover local network automatically (no login)** for the combined map. This entry refreshes every 30 seconds and defaults to a single topology sensor. Enable per-device entities in its options if desired. For additional port data, add a driver entry. A card without an explicit `entry_id` prefers the combined map.
+Confirm local discovery in **Settings → Devices & services → Add integration → Topograph**. The combined map refreshes every 30 seconds. HA offers supported management connections under **Discovered**. Use **Add entry** to review candidates, refresh the map or connect another source. Each connection supplies its own tables. Credentials are never sent automatically to a discovered device. Verify the address and use read-only permissions.
 
 The examples below use fictional device names and addresses. Substitute values from your own discovery results when using an override.
 

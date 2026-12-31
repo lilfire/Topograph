@@ -26,6 +26,7 @@ class _Switch:
                 driver.OID_SYS_DESCR: OctetString("Lab Model\nFirmware"),
                 driver.OID_FDB_PORT + ".0.0.94.0.83.171": Integer(4),
                 driver.OID_BASEPORT_IFINDEX + ".4": Integer(10),
+                driver.OID_IFHIGH_SPEED + ".10": Integer(1000),
                 driver.OID_IFNAME + ".10": OctetString("eth4"),
                 driver.OID_IFDESCR + ".10": OctetString("backup-name"),
                 driver.OID_ARP_PHYS + ".10.192.0.2.50": OctetString(
@@ -100,6 +101,7 @@ def test_snmp_loopback(tg, version):
             assert result.reachable
             assert result.device_name == "lab-switch"
             assert result.device_model == "Lab Model"
+            assert result.hosts[0].speed == "1G"
             assert [(h.mac, h.port) for h in result.hosts] == [
                 ("00:00:5e:00:53:ab", "eth4")
             ]

@@ -51,6 +51,7 @@ OID_SYS_DESCR = "1.3.6.1.2.1.1.1.0"
 OID_FDB_PORT = "1.3.6.1.2.1.17.4.3.1.2"  # dot1dTpFdbPort
 OID_BASEPORT_IFINDEX = "1.3.6.1.2.1.17.1.4.1.2"  # dot1dBasePortIfIndex
 OID_IFNAME = "1.3.6.1.2.1.31.1.1.1.1"  # ifName
+OID_IFHIGH_SPEED = "1.3.6.1.2.1.31.1.1.1.15"  # ifHighSpeed in Mbps
 OID_IFDESCR = "1.3.6.1.2.1.2.2.1.2"  # ifDescr (fallback)
 OID_ARP_PHYS = "1.3.6.1.2.1.4.22.1.2"  # ipNetToMediaPhysAddress
 OID_LLDP_REM_SYSNAME = "1.0.8802.1.1.2.1.4.1.1.9"  # lldpRemSysName
@@ -75,6 +76,7 @@ def parse_tables(
     ifname: dict[int, str],
     arp: dict[str, str],
     lldp: dict[str, str],
+    speeds: dict[int, int] | None = None,
 ) -> DriverResult:
     """Join raw SNMP tables into a :class:`DriverResult` (pure).
 
@@ -88,11 +90,13 @@ def parse_tables(
     hosts: list[HostEntry] = []
     for suffix, bridge_port in fdb.items():
         mac = _mac_from_octets(list(suffix))
-        if not mac:
+        if not mac or bridge_port <= 0:
             continue
         if_index = baseport_ifindex.get(bridge_port)
         port = ifname.get(if_index) if if_index is not None else None
-        hosts.append(HostEntry(mac=mac, port=port or f"port{bridge_port}"))
+        mbps = (speeds or {}).get(if_index, 0)
+        speed = (f"{mbps/1000:g}G" if mbps >= 1000 else f"{mbps}M") if mbps else None
+        hosts.append(HostEntry(mac=mac, port=port or f"port{bridge_port}", speed=speed))
 
     leases = [LeaseEntry(mac=mac, ip=ip) for mac, ip in arp.items() if mac and ip]
 
@@ -223,6 +227,7 @@ class SnmpDriver(TopographDriver):
             baseport_ifindex=_suffix_last_int(data, OID_BASEPORT_IFINDEX),
             ifname=_ifname_table(data, OID_IFNAME) or _ifname_table(data, OID_IFDESCR),
             arp=_arp_table(data),
+            speeds=_suffix_last_int(data, OID_IFHIGH_SPEED),
             lldp=resolve_lldp(_lldp_rem_by_port(data), _lldp_loc_by_port(data)),
         )
 
@@ -244,6 +249,7 @@ class SnmpDriver(TopographDriver):
                 OID_FDB_PORT,
                 OID_BASEPORT_IFINDEX,
                 OID_ARP_PHYS,
+                OID_IFHIGH_SPEED,
                 OID_LLDP_REM_SYSNAME,
                 OID_LLDP_LOC_PORTID,
             ):

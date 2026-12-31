@@ -91,11 +91,13 @@ class DriverResult:
     leases: list[LeaseEntry] = field(default_factory=list)
     wifi: list[WifiEntry] = field(default_factory=list)
     neighbors: list[NeighborEntry] = field(default_factory=list)
+    neighbor_hints: list[Observation] = field(default_factory=list)
     virtual: list[VirtEntry] = field(default_factory=list)
     reachable: bool = True
     # False for a source that only contributes virtual children (a hypervisor):
     # the builder then skips creating a device node for it.
     provides_topology: bool = True
+    port_count: int | None = None
 
 
 # --------------------------------------------------------------------------- #
@@ -139,6 +141,10 @@ class Node:
     # on every node so the rack layout can read them once populated.
     rack_unit: int | None = None
     size_u: int | None = None
+    port_count: int | None = None
+    manual_link: bool = False
+    rack_hidden: bool = False
+    access_driver: str | None = None
     image: str | None = None
     icon: str | None = None
     children: list["Node"] = field(default_factory=list)
@@ -168,6 +174,8 @@ class Node:
             "role",
             "rack_unit",
             "size_u",
+            "port_count",
+            "access_driver",
             "image",
             "icon",
         ):
@@ -176,6 +184,10 @@ class Node:
                 data[key] = value
         if self.children:
             data["children"] = [child.to_dict() for child in self.children]
+        if self.rack_hidden:
+            data["rack_hidden"] = True
+        if self.manual_link:
+            data["manual_link"] = True
         if self.observed_via:
             data["observed_via"] = self.observed_via
         return data

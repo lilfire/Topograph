@@ -32,7 +32,7 @@ _SERVICES = {
     "_mqtt": "MQTT",
     "_home-assistant": "Home Assistant",
     "_router": "Router",
-    "_snmp": None,
+    "_snmp": "SNMP",
 }
 
 
@@ -102,13 +102,13 @@ def _mndp(data: bytes, host: str) -> Observation | None:
     if not mac or offset != len(data) or not (5 in fields or 12 in fields):
         return None
     model = _label(fields.get(12))
-    board = (model or "").lower()
+    board = (model or "").lower().removeprefix("routerboard ").removeprefix("rb")
     role = None
     if board.startswith(("crs", "css")):
         role = "Switch"
     elif board.startswith(("cap", "wap", "map", "audience")):
         role = "Access point"
-    elif board.startswith(("rb", "ccr", "hex", "hap")):
+    elif board.startswith(("ccr", "hex", "hap")) or (model or "").lower().startswith("rb"):
         role = "Router"
     return Observation(
         host,
@@ -264,7 +264,7 @@ class LocalDiscovery(asyncio.DatagramProtocol):
                     key,
                     Observation(
                         ip,
-                        "mDNS",
+                        "mDNS-SNMP" if service.startswith("_snmp.") else "mDNS",
                         name=_label(name.removesuffix("." + service)),
                         model=_label(info.properties.get(b"model")),
                         vendor=_label(info.properties.get(b"manufacturer")),

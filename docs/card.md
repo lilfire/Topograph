@@ -23,10 +23,11 @@ Both layouts read the **same dataset** — switching is one config key.
 | Option | Default | Description |
 |--------|---------|-------------|
 | `source` | auto | Topology sensor/WS feed. |
-| `layout` | `rack` | `rack` \| `topology`. |
+| `layout` | `topology` | `rack` \| `topology`. |
 | `cable_style` | `alternating` | `alternating` (2 colours by lane), `per-device`, or `status`. |
 | `cable_colors` | `["#38d6ff","#ff6ab0"]` | Colours for `alternating`. |
-| `scale` | `0.7` | Rack render scale; **text size is independent of this**. |
+| `rack_units` | `8` | Minimum number of rack units. |
+| `auto_rack` | `true` | Preview suggested slots for network hardware and file servers. |
 | `multiline_labels` | `true` | Wrap name/IP onto separate lines instead of shrinking. |
 | `show_ports` | `true` | Draw the port grid on switches. |
 | `show_virtual` | `true` | Draw VM/container children. |
@@ -53,4 +54,4 @@ Keeping *status* and *identity* on different visual channels is what makes a den
 
 ## Editor
 
-The card ships a visual editor for the one thing discovery can't supply: **physical placement**. Drag a device to a U-row, set chassis height, pick an image. These write back as [overrides](configuration.md) so they survive restarts and re-discovery.
+In **Rack**, select **Edit rack** as an administrator. Dashed borders mark suggested positions. Drag a device to a free slot to save its position, or outside the rack to remove it. Conflicting saved positions appear at the sides. Select a device to change its height, port count, name, or upstream connection. A white ring indicates a manual connection. Choose **Automatic** to restore discovery. Local announcements alone cannot determine switch ports.

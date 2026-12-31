@@ -1,12 +1,13 @@
 # Installation
 
-Topograph 0.7.0 is experimental. Automatic discovery works without device logins. Add a managed source for switch ports and Wi-Fi associations.
+Topograph 0.8.0 is experimental. Automatic discovery works without device logins. Add a managed source for switch ports and Wi-Fi associations.
 
 1. In Home Assistant 2026.11 or later, open **Settings → Marketplace → Add from link** and enter `lilfire/Topograph`. Connect GitHub if prompted. On older installations with HACS, use **Custom repositories** and select **Integration**.
 2. Install **Topograph**. Restart Home Assistant if prompted.
-3. Open **Settings → Devices & services → Add integration → Topograph**. Choose **Discover local network automatically (no login)** once.
-4. Add the dashboard card below. Devices with unknown ports appear separately in the topology view.
-5. Optionally add Topograph again, choose a management driver and verify the suggested IP address before entering credentials. The automatic map includes the results.
+3. Open **Settings → Devices & services → Add integration → Topograph** and confirm local discovery once. All supported vendors can share one map.
+4. Check **Discovered** for devices offering port or Wi-Fi data. Verify the address before entering read-only credentials. You can also open **Topograph → Add entry** to see the current count, refresh, or connect equipment. Some switches do not advertise their management interface. Use the optional manual connection for those.
+5. Refresh the browser and use **Edit dashboard → Add card → Topograph**. Select **Rack** in the visual editor. For a large rack a full-width dashboard section works best.
+6. Choose **Edit rack**. Drag a device to a free row, or select it to set the height and optional manual cable. Choose **Automatic** to restore the detected connection. The YAML below is optional.
 
 ```yaml
 type: custom:topograph-card

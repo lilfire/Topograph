@@ -1,6 +1,6 @@
 # Roadmap
 
-> **Status** — Version 0.7.0 adds local discovery and a combined topology. Setup and SNMP were tested in an isolated Home Assistant. Physical device verification and default catalog submission remain open.
+> **Status** — Version 0.8.0 adds access suggestions, a rack editor and optional manual connections. Setup and SNMP were tested in an isolated Home Assistant. Physical device verification and default catalog submission remain open.
 
 Milestones below are ordered, not dated.
 

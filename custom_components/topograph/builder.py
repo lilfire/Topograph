@@ -13,6 +13,7 @@ nodes/links arrive in a later milestone.
 from __future__ import annotations
 
 import hashlib
+from collections import Counter
 
 from .const import WAN_ID
 from .models import DriverResult, Node, Observation
@@ -55,28 +56,47 @@ def build_topology(
             ip=result.device_ip,
             mac=result.device_mac,
             model=result.device_model,
+            port_count=result.port_count,
             vendor=lookup_vendor(result.device_mac),
             status="up" if result.reachable else "down",
             discovery="resolved" if result.reachable else "stale",
         )
         sources[result.device_id] = node
-        if node.name:
-            by_name[node.name.lower()] = result.device_id
+        for alias in (node.name, node.ip, node.mac, node.id):
+            if alias:
+                key = alias.strip().lower()
+                # Duplicate system names cannot identify a particular neighbor.
+                if by_name.setdefault(key, result.device_id) != result.device_id:
+                    by_name[key] = ""
 
     # Resolve source<->source uplinks from LLDP neighbours so switches nest
     # under the device that sees them. Records the uplink port on each side so
     # host entries on that port aren't mistaken for end devices.
     uplink_ports = _nest_sources(results, sources, by_name, root)
 
-    # Track every MAC already placed so a host seen through several switches is
-    # attached once (first source wins — good enough for M1).
+    # Filter out traffic learned via inter-switch links at either end.
     placed = {node.mac for node in sources.values() if node.mac}
     source_ips = {node.ip for node in sources.values() if node.ip}
     placed.update(item.mac for item in observations or () if item.ip in source_ips)
     placed.update(mac for mac, (ip, _) in leases.items() if ip in source_ips)
     wireless = {entry.mac for result in results for entry in result.wifi}
 
-    # Attach end devices from each source's bridge-host table.
+    # Prefer a dedicated access port to a port carrying many MACs, and
+    # downstream switches to upstream sightings of the same client.
+    port_load = Counter((r.device_id, h.port) for r in results for h in r.hosts)
+    depth = {root.id: 0}
+    for node in root.walk():
+        if node.parent:
+            depth[node.id] = depth[node.parent] + 1
+    best = {}
+    for result in results:
+        for host in result.hosts:
+            if host.port in uplink_ports.get(result.device_id, ()) or result.device_id not in sources:
+                continue
+            rank = (port_load[result.device_id, host.port], -depth[result.device_id], result.device_id, host.port)
+            if host.mac not in best or rank < best[host.mac]:
+                best[host.mac] = rank
+
     for result in results:
         source_node = sources.get(result.device_id)
         if source_node is None:
@@ -84,6 +104,8 @@ def build_topology(
         ports_to_skip = uplink_ports.get(result.device_id, set())
         for host in result.hosts:
             if host.port in ports_to_skip or host.mac in placed or host.mac in wireless:
+                continue
+            if best[host.mac][2:] != (result.device_id, host.port):
                 continue
             if host.mac in by_name:  # the far end is itself a source switch
                 continue
@@ -149,7 +171,8 @@ def build_topology(
             for mac, (ip, name) in leases.items()
             if ip
         ]
-        _add_sightings(root, [*observations, *lease_hints])
+        neighbors = [hint for result in results for hint in result.neighbor_hints]
+        _add_sightings(root, [*observations, *neighbors, *lease_hints])
     apply_overrides(root, overrides, manual_nodes, placements)
     return root
 
@@ -183,7 +206,7 @@ def _add_sightings(root: Node, observations: list[Observation]) -> None:
         if item.via not in node.observed_via:
             node.observed_via.append(item.via)
         # Cached neighbors and a configured route do not prove availability.
-        if node.discovery == "inferred" and item.via not in ("ARP", "Route", "Lease"):
+        if node.discovery == "inferred" and item.via not in ("ARP", "Route", "Lease", "Neighbor"):
             node.status = "up"
     for node in root.children:
         if node.discovery == "inferred":
@@ -208,7 +231,9 @@ _SETTABLE = (
     "band",
     "peer_port",
     "rack_unit",
+    "rack_hidden",
     "size_u",
+    "port_count",
     "image",
     "icon",
     "status",
@@ -244,8 +269,19 @@ def apply_overrides(
 
     for node_id, placement in (placements or {}).items():
         node = _find(root, node_id)
-        if node is not None:
-            _apply_fields(node, placement)
+        if node is None or node is root:
+            continue
+        _apply_fields(node, placement)
+        # Preserve discovery if a manually assigned endpoint is absent.
+        link = placement.get("link")
+        if link and (parent := _find(root, link["parent"])) is not None:
+            if parent is root or _is_descendant(node, parent):
+                continue
+            _reparent(root, node, parent.id, link.get("port"))
+            node.port = link.get("port")
+            node.peer_port = link.get("peer_port")
+            node.link_type = link["type"]
+            node.manual_link = True
 
 
 def _matches(node: Node, match: dict) -> bool:
@@ -393,6 +429,10 @@ def _nest_sources(
             target = by_name.get(str(neighbor.remote_id).lower())
             if not target or target == result.device_id:
                 continue
+            uplink_ports[result.device_id].add(neighbor.local_port)
+            if parent_of.get(result.device_id) == target:
+                sources[result.device_id].peer_port = neighbor.local_port
+                continue
             # Keep the first parent we see and never form a cycle.
             if target in parent_of or _would_cycle(parent_of, result.device_id, target):
                 continue
@@ -400,7 +440,9 @@ def _nest_sources(
             sources[target].parent = result.device_id
             sources[target].port = neighbor.local_port
             sources[target].peer_port = neighbor.remote_port
-            uplink_ports[result.device_id].add(neighbor.local_port)
+            sources[target].link_type = "eth"
+            if neighbor.remote_port:
+                uplink_ports[target].add(neighbor.remote_port)
 
     for sid, node in sources.items():
         parent_id = parent_of.get(sid)

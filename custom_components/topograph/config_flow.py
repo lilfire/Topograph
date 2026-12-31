@@ -52,49 +52,84 @@ _HOST = vol.Required(CONF_HOST)
 _USER = vol.Required(CONF_USERNAME)
 _PASS = vol.Optional(CONF_PASSWORD, default="")
 
+_SECRET = selector.TextSelector(
+    selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+)
+
 SOURCES: dict[str, tuple[vol.Schema, str]] = {
     "mikrotik": (
-        vol.Schema({_HOST: str, _USER: str, _PASS: str,
-                    vol.Optional(CONF_USE_TLS, default=False): bool}),
+        vol.Schema(
+            {
+                _HOST: str,
+                _USER: str,
+                _PASS: str,
+                vol.Optional(CONF_USE_TLS, default=True): bool,
+            }
+        ),
         "MikroTik",
     ),
     "snmp": (
-        vol.Schema({_HOST: str, vol.Optional(CONF_COMMUNITY, default="public"): str,
-                    vol.Optional(CONF_VERSION, default="2c"): vol.In(["2c", "3"]),
-                    vol.Optional(CONF_V3_USER, default=""): str,
-                    vol.Optional(CONF_V3_AUTH_KEY, default=""): str,
-                    vol.Optional(CONF_V3_PRIV_KEY, default=""): str}),
+        vol.Schema(
+            {
+                _HOST: str,
+                vol.Optional(CONF_COMMUNITY, default=""): _SECRET,
+                vol.Optional(CONF_VERSION, default="2c"): vol.In(["2c", "3"]),
+                vol.Optional(CONF_V3_USER, default=""): str,
+                vol.Optional(CONF_V3_AUTH_KEY, default=""): _SECRET,
+                vol.Optional(CONF_V3_PRIV_KEY, default=""): _SECRET,
+            }
+        ),
         "SNMP",
     ),
     "unifi": (
-        vol.Schema({_HOST: str, _USER: str, _PASS: str,
-                    vol.Optional(CONF_SITE, default="default"): str,
-                    vol.Optional(CONF_VERIFY_SSL, default=False): bool}),
+        vol.Schema(
+            {
+                _HOST: str,
+                _USER: str,
+                _PASS: str,
+                vol.Optional(CONF_SITE, default="default"): str,
+                vol.Optional(CONF_VERIFY_SSL, default=False): bool,
+            }
+        ),
         "UniFi",
     ),
     "omada": (
-        vol.Schema({_HOST: str, _USER: str, _PASS: str,
-                    vol.Optional(CONF_SITE, default="Default"): str,
-                    vol.Optional(CONF_VERIFY_SSL, default=False): bool}),
+        vol.Schema(
+            {
+                _HOST: str,
+                _USER: str,
+                _PASS: str,
+                vol.Optional(CONF_SITE, default="Default"): str,
+                vol.Optional(CONF_VERIFY_SSL, default=False): bool,
+            }
+        ),
         "Omada",
     ),
     "cisco": (vol.Schema({_HOST: str, _USER: str, _PASS: str}), "Cisco"),
     "openwrt": (
-        vol.Schema({_HOST: str, vol.Optional(CONF_USERNAME, default="root"): str,
-                    _PASS: str}),
+        vol.Schema(
+            {_HOST: str, vol.Optional(CONF_USERNAME, default="root"): str, _PASS: str}
+        ),
         "OpenWrt",
     ),
     "arubaoscx": (vol.Schema({_HOST: str, _USER: str, _PASS: str}), "ArubaOS-CX"),
     "edgeos": (
-        vol.Schema({_HOST: str, vol.Optional(CONF_USERNAME, default="ubnt"): str,
-                    _PASS: str}),
+        vol.Schema(
+            {_HOST: str, vol.Optional(CONF_USERNAME, default="ubnt"): str, _PASS: str}
+        ),
         "Ubiquiti EdgeOS",
     ),
     "hypervisor": (
-        vol.Schema({_HOST: str, _USER: str, _PASS: str,
-                    vol.Optional(CONF_NODE, default="pve"): str,
-                    vol.Required(CONF_HOST_NODE): str,
-                    vol.Optional(CONF_VERIFY_SSL, default=False): bool}),
+        vol.Schema(
+            {
+                _HOST: str,
+                _USER: str,
+                _PASS: str,
+                vol.Optional(CONF_NODE, default="pve"): str,
+                vol.Required(CONF_HOST_NODE): str,
+                vol.Optional(CONF_VERIFY_SSL, default=False): bool,
+            }
+        ),
         "Proxmox",
     ),
 }
@@ -105,23 +140,104 @@ class TopographConfigFlow(ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
-    async def async_step_user(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Choose which kind of source to add."""
-        options = list(SOURCES)
-        if not any(e.data.get(CONF_PLATFORM) == PLATFORM_LOCAL for e in self._async_current_entries()):
-            options.insert(0, PLATFORM_LOCAL)
-        return self.async_show_menu(step_id="user", menu_options=options)
+    _target = None
+    _identity = None
 
-    async def async_step_local(self, user_input=None) -> ConfigFlowResult:
-        """Start the local map without management credentials."""
-        await self.async_set_unique_id(PLATFORM_LOCAL)
-        self._abort_if_unique_id_configured()
-        return self.async_create_entry(
-            title="Topograph", data={CONF_PLATFORM: PLATFORM_LOCAL},
-            options={CONF_REGISTER_ENTITIES: False, CONF_POLL_INTERVAL: 30},
+    def _candidates(self):
+        known = {e.data.get(CONF_HOST) for e in self._async_current_entries()}
+        return {
+            node.ip: node
+            for c in self.hass.data.get(DOMAIN, {}).values()
+            if c.local and c.data
+            for node in c.data["index"].values()
+            if node.access_driver and node.ip not in known
+        }
+
+    async def async_step_user(self, user_input=None) -> ConfigFlowResult:
+        """Start with discovery. Never require a vendor selection."""
+        local = next(
+            (
+                e
+                for e in self._async_current_entries()
+                if e.data.get(CONF_PLATFORM) == PLATFORM_LOCAL
+            ),
+            None,
         )
+        if not local:
+            if user_input is None:
+                return self.async_show_form(step_id="user", data_schema=vol.Schema({}))
+            await self.async_set_unique_id(PLATFORM_LOCAL)
+            self._abort_if_unique_id_configured()
+            return self.async_create_entry(
+                title="Topograph",
+                data={CONF_PLATFORM: PLATFORM_LOCAL},
+                options={CONF_REGISTER_ENTITIES: False, CONF_POLL_INTERVAL: 30},
+            )
+        coordinator = self.hass.data.get(DOMAIN, {}).get(local.entry_id)
+        if not coordinator or not coordinator.data:
+            return self.async_abort(reason="local_unavailable")
+        candidates = self._candidates()
+        return self.async_show_menu(
+            step_id="active",
+            menu_options=(["access"] if candidates else []) + ["refresh", "managed"],
+            description_placeholders={
+                "count": str(coordinator.data["summary"]["device_count"]),
+                "pending": str(len(candidates)),
+            },
+        )
+
+    async def async_step_active(self, user_input=None):
+        return await self.async_step_user()
+
+    async def async_step_refresh(self, user_input=None):
+        for coordinator in self.hass.data.get(DOMAIN, {}).values():
+            if coordinator.local:
+                await coordinator.async_refresh()
+        return await self.async_step_user()
+
+    async def async_step_managed(self, user_input=None):
+        return self.async_show_menu(step_id="managed", menu_options=list(SOURCES))
+
+    async def async_step_access(self, user_input=None):
+        if user_input:
+            return await self._choose_target(user_input[CONF_HOST])
+        choices = [
+            {
+                "label": f"{n.name or n.model or n.role} · {ip} · {SOURCES[n.access_driver][1]}",
+                "value": ip,
+            }
+            for ip, n in self._candidates().items()
+        ]
+        if not choices:
+            return self.async_abort(reason="device_unavailable")
+        return self.async_show_form(
+            step_id="access",
+            data_schema=vol.Schema(
+                {
+                    _HOST: selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=choices, mode=selector.SelectSelectorMode.DROPDOWN
+                        )
+                    )
+                }
+            ),
+        )
+
+    async def async_step_discovery(self, discovery_info):
+        host = discovery_info[CONF_HOST]
+        await self.async_set_unique_id(f"access:{host}")
+        self._abort_if_unique_id_configured()
+        return await self._choose_target(host)
+
+    async def _choose_target(self, host):
+        node = self._candidates().get(host)
+        if not node:
+            return self.async_abort(reason="device_unavailable")
+        self._target, self._identity = host, node.id
+        self.context["title_placeholders"] = {
+            "device": f"{node.name or node.model or node.role} ({host})",
+        }
+        return await self._source(node.access_driver, None)
 
     # One thin step per platform so the menu can route to it.
     async def async_step_mikrotik(self, user_input=None):  # noqa: ANN001, D102
@@ -157,11 +273,30 @@ class TopographConfigFlow(ConfigFlow, domain=DOMAIN):
         """Shared validate-and-create logic for every source platform."""
         schema, label = SOURCES[platform]
         errors: dict[str, str] = {}
-        if user_input is not None:
-            config = {CONF_PLATFORM: platform, **user_input}
+        if self._target:
+            target = self._candidates().get(self._target)
+            if (
+                not target
+                or target.id != self._identity
+                or target.access_driver != platform
+            ):
+                return self.async_abort(reason="device_unavailable")
+            if user_input is not None and user_input.get(CONF_HOST) != self._target:
+                return self.async_abort(reason="device_unavailable")
+        if (
+            user_input
+            and platform == "snmp"
+            and user_input[CONF_VERSION] == "2c"
+            and not user_input[CONF_COMMUNITY]
+        ):
+            errors["base"] = "invalid_auth"
+        elif user_input is not None:
+            config = {**user_input, CONF_PLATFORM: platform}
             await self.async_set_unique_id(f"{platform}:{user_input[CONF_HOST]}")
             self._abort_if_unique_id_configured()
 
+            if self._identity:
+                config["map_node_id"] = self._identity
             driver = create_driver(self.hass, platform, config)
             try:
                 await driver.async_validate()
@@ -181,13 +316,25 @@ class TopographConfigFlow(ConfigFlow, domain=DOMAIN):
                 continue
             for node in coordinator.data["index"].values():
                 if node.ip and node.observed_via and node.discovery != "stale":
-                    choices[node.ip] = f"{node.ip} · {node.name or node.role or 'Device'}"
-        if choices:
-            host = selector.SelectSelector(selector.SelectSelectorConfig(
-                options=[{"value": ip, "label": label} for ip, label in sorted(choices.items())],
-                custom_value=True,
-                mode=selector.SelectSelectorMode.DROPDOWN,
-            ))
+                    choices[node.ip] = (
+                        f"{node.ip} · {node.name or node.role or 'Device'}"
+                    )
+        if self._target:
+            # Show the actual endpoint, never an editable or hidden destination.
+            schema = schema.extend(
+                {vol.Required(CONF_HOST, default=self._target): vol.In([self._target])}
+            )
+        elif choices:
+            host = selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[
+                        {"value": ip, "label": label}
+                        for ip, label in sorted(choices.items())
+                    ],
+                    custom_value=True,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            )
             schema = schema.extend({_HOST: host})
         return self.async_show_form(step_id=platform, data_schema=schema, errors=errors)
 
