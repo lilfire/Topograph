@@ -1,39 +1,18 @@
 # Installation
 
-> ⚠️ Topograph is at the **design/draft** stage. This documents the intended install flow; code is not yet published.
+Topograph is experimental. Each configured source has its own topology. The SNMP driver has been tested against a simulated switch using v2c and v3. Physical device compatibility is still being tested.
 
-## Prerequisites
+1. In Home Assistant 2026.11 or later, open **Settings → Marketplace → Add from link** and enter `lilfire/Topograph`. Connect GitHub if prompted. On older installations with HACS, use **Custom repositories** and select **Integration**.
+2. Install **Topograph**. Restart Home Assistant if prompted.
+3. Open **Settings → Devices & services → Add integration → Topograph**. Choose a source and enter its connection details.
+4. Add a manual dashboard card using the example below. The integration registers the card automatically.
 
-- Home Assistant (2024.x or newer target).
-- HACS installed.
-- Network credentials for at least one source (e.g. a MikroTik user with read access to bridge/DHCP/wireless tables, or an SNMP community on a managed switch).
-
-## Via HACS (planned)
-
-1. HACS → **⋮** → *Custom repositories*.
-2. Add this repository URL, category **Integration**.
-3. Search **Topograph**, install, then **restart Home Assistant**.
-4. *Settings → Devices & Services → Add Integration → Topograph*.
-5. Add your first **source** and test the connection (the config flow calls the driver's `async_validate`).
-6. The frontend resource for `topograph-card` is registered automatically. Add a card:
-   ```yaml
-   type: custom:topograph-card
-   layout: rack
-   ```
-
-## Manual install (dev)
-
-```text
-config/
-  custom_components/
-    topograph/            # copy this folder
-www/
-  community/
-    topograph/
-      topograph-card.js   # or let the integration register it
+```yaml
+type: custom:topograph-card
+layout: topology
 ```
 
-Then add the integration from the UI and the card resource under *Settings → Dashboards → Resources* if not auto-registered.
+See the [Marketplace instructions](https://www.home-assistant.io/integrations/marketplace/#custom-repositories) for more details.
 
 ## Recommended source permissions
 
@@ -43,7 +22,7 @@ Then add the integration from the UI and the card resource under *Settings → D
 | SNMP | read-only community / SNMPv3 auth user |
 | UniFi | read-only controller account |
 
-Create a **dedicated, least-privilege account** per device. Store secrets in `secrets.yaml`.
+Create a **dedicated, least-privilege account** per device.
 
 ## First run
 

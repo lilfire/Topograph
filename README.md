@@ -4,7 +4,7 @@
 
 [![hacs](https://img.shields.io/badge/HACS-custom-41bdf5.svg)](https://hacs.xyz)
 ![type](https://img.shields.io/badge/type-integration%20%2B%20card-2ea043.svg)
-![status](https://img.shields.io/badge/status-design%20draft-f0883e.svg)
+![status](https://img.shields.io/badge/status-experimental-f0883e.svg)
 
 Topograph scans your network, figures out **which device is connected to which switch port** (and which Wi-Fi client is on which AP), builds a topology tree, and draws it. When a device appears, moves port, or goes down, the card re-renders on its own — no hand-maintained diagram.
 
@@ -74,30 +74,18 @@ Readability features carried over from the hand-built version: multi-line device
 
 ## Supported devices
 
-Topograph aims to support **more than one vendor**. Each source is a small driver behind a common interface, so adding a brand is self-contained.
-
-| Vendor / OS | Transport | Port map | Wi-Fi clients | Uplinks (LLDP) | Status |
-|-------------|-----------|:--------:|:-------------:|:--------------:|--------|
-| MikroTik RouterOS | API / REST | ✅ | ✅ | ✅ | Planned (reference driver) |
-| HP/Aruba 1810/1820 | SNMP | ✅ | — | ✅ | Planned |
-| Generic SNMP (BRIDGE-MIB) | SNMP | ✅ | — | ✅ | Planned |
-| UniFi | Controller API | ✅ | ✅ | ✅ | Backlog |
-| Cisco IOS/NX | SSH/SNMP | ✅ | — | ✅ | Backlog |
-| OpenWrt | ubus/SSH | ✅ | ✅ | ✅ | Backlog |
-| Manual YAML | — | ✅ | ✅ | ✅ | Always available |
-
-Full capability matrix and **how to add a new driver**: **[docs/supported-devices.md](docs/supported-devices.md)**.
+Drivers are available for MikroTik RouterOS, SNMP switches, UniFi, EdgeOS, Omada, Cisco, OpenWrt, ArubaOS-CX and Proxmox. See [driver capabilities and testing status](docs/supported-devices.md).
 
 ---
 
-## Installation (planned)
+## Installation
 
-> ⚠️ Topograph is at the **design/draft** stage. This section documents the intended flow.
+Topograph is experimental. Each configured source has its own topology. The SNMP driver has been tested against a simulated switch using v2c and v3. Physical device compatibility is still being tested.
 
-1. HACS → ⋮ → *Custom repositories* → add this repo, category **Integration**.
-2. Install **Topograph**, restart Home Assistant.
-3. *Settings → Devices & Services → Add Integration → Topograph*, then add your first source (e.g. MikroTik host + credentials).
-4. The card (`topograph-card`) is registered as a dashboard resource automatically; add a card with `type: custom:topograph-card`.
+1. In Home Assistant 2026.11 or later, open **Settings → Marketplace → Add from link** and enter `lilfire/Topograph`. Connect GitHub if prompted. On older installations with HACS, use **Custom repositories** and select **Integration**.
+2. Install **Topograph**. Restart Home Assistant if prompted.
+3. Open **Settings → Devices & services → Add integration → Topograph**. Choose a source and enter its connection details.
+4. Add a manual dashboard card using the example below. The integration registers the card automatically.
 
 More: **[docs/installation.md](docs/installation.md)** · **[docs/configuration.md](docs/configuration.md)**
 
@@ -120,7 +108,6 @@ topograph:
 ```yaml
 # Lovelace card
 type: custom:topograph-card
-source: sensor.topograph_topology
 layout: rack            # or: topology
 cable_style: alternating
 ```
