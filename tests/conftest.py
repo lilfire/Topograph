@@ -80,6 +80,7 @@ def tg() -> SimpleNamespace:
     _load("discovery.base", "discovery/base.py")
     local = _load("discovery.local", "discovery/local.py")
     _load("discovery._ssh", "discovery/_ssh.py")
+    mikrotik = _load("discovery.mikrotik", "discovery/mikrotik.py")
     snmp = _load("discovery.snmp", "discovery/snmp.py")
     unifi = _load("discovery.unifi", "discovery/unifi.py")
     omada = _load("discovery.omada", "discovery/omada.py")
@@ -96,6 +97,7 @@ def tg() -> SimpleNamespace:
         oui=oui,
         builder=builder,
         local=local,
+        mikrotik=mikrotik,
         snmp=snmp,
         unifi=unifi,
         omada=omada,

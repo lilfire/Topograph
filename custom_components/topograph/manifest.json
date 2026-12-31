@@ -9,6 +9,6 @@
   "integration_type": "hub",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/lilfire/Topograph/issues",
-  "requirements": ["asyncssh>=2.14.0", "librouteros>=3.2.0", "pysnmp>=7.1.27,<8"],
-  "version": "0.8.0"
+  "requirements": ["asyncssh>=2.14.0", "librouteros>=4.2.2,<5", "pysnmp>=7.1.27,<8"],
+  "version": "0.8.1"
 }

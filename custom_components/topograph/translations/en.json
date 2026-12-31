@@ -130,6 +130,7 @@
       }
     },
     "error": {
+      "routeros_tls": "Could not establish TLS to RouterOS. Check API-SSL and the device certificate.",
       "cannot_connect": "Failed to connect to the device.",
       "invalid_auth": "Invalid username or password."
     },

@@ -36,6 +36,7 @@ from .const import (
     PLATFORM_LOCAL,
 )
 from .discovery import DriverAuthError, DriverError, create_driver
+from .discovery.mikrotik import RouterOSTLSError
 from .discovery.hypervisor import CONF_HOST_NODE, CONF_NODE
 from .discovery.snmp import (
     CONF_COMMUNITY,
@@ -302,6 +303,8 @@ class TopographConfigFlow(ConfigFlow, domain=DOMAIN):
                 await driver.async_validate()
             except DriverAuthError:
                 errors["base"] = "invalid_auth"
+            except RouterOSTLSError:
+                errors["base"] = "routeros_tls"
             except DriverError:
                 errors["base"] = "cannot_connect"
             else:

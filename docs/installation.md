@@ -1,6 +1,6 @@
 # Installation
 
-Topograph 0.8.0 is experimental. Automatic discovery works without device logins. Add a managed source for switch ports and Wi-Fi associations.
+Topograph 0.8.1 is experimental. Automatic discovery works without device logins. Add a managed source for switch ports and Wi-Fi associations.
 
 1. In Home Assistant 2026.11 or later, open **Settings → Marketplace → Add from link** and enter `lilfire/Topograph`. Connect GitHub if prompted. On older installations with HACS, use **Custom repositories** and select **Integration**.
 2. Install **Topograph**. Restart Home Assistant if prompted.
@@ -25,6 +25,10 @@ See the [Marketplace instructions](https://www.home-assistant.io/integrations/ma
 | UniFi | read-only controller account |
 
 Create a **dedicated, least-privilege account** per device.
+
+### RouterOS
+
+Setup checks authentication without reading system information. Each poll reads the bridge host table first. Reads have separate timeouts and failed sessions are discarded. The driver checks optional system identity and model information last, at most once every 30 minutes. Devices with restricted read permissions may return partial data.
 
 ## First run
 

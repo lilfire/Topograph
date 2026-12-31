@@ -1,0 +1,162 @@
+"""RouterOS session isolation, using librouteros and a small loopback fixture."""
+
+import asyncio
+import ssl
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+
+def _reply(*words):
+    # The fixture only needs short (<128 byte) words.
+    return b"".join(bytes([len(w)]) + w for w in words) + b"\x00"
+
+
+async def _command(stream):
+    words = []
+    while size := (await stream.readexactly(1))[0]:
+        words.append(await stream.readexactly(size))
+    return words[0].decode()
+
+
+def test_independent_routeros_commands(tg, monkeypatch):
+    mt = tg.mikrotik
+    monkeypatch.setattr(mt, "_SYSTEM_TIMEOUT", 0.15)
+    monkeypatch.setattr(mt, "_COMMAND_TIMEOUT", 0.3)
+
+    async def run():
+        calls = []
+        sessions = []
+
+        async def serve(reader, writer):
+            sequence = []
+            sessions.append(sequence)
+            try:
+                while True:
+                    command = await _command(reader)
+                    calls.append(command)
+                    sequence.append(command)
+                    if command in (
+                        "/system/identity/print",
+                        "/ip/dhcp-server/lease/print",
+                    ):
+                        # No answer until the client discards this connection.
+                        await reader.read()
+                        return
+                    if command == "/interface/bridge/host/print":
+                        writer.write(
+                            _reply(
+                                b"!re",
+                                b"=mac-address=00:00:5E:00:53:01",
+                                b"=on-interface=ether48",
+                            )
+                        )
+                    elif command == "/ip/arp/print":
+                        writer.write(
+                            _reply(
+                                b"!re",
+                                b"=mac-address=00:00:5E:00:53:01",
+                                b"=address=192.0.2.40",
+                            )
+                        )
+                    elif command == "/interface/wifi/registration-table/print":
+                        writer.write(_reply(b"!trap", b"=message=unsupported path"))
+                    elif command == "/interface/wireless/registration-table/print":
+                        writer.write(
+                            _reply(
+                                b"!re",
+                                b"=mac-address=00:00:5E:00:53:02",
+                                b"=interface=wlan1",
+                            )
+                        )
+                    elif command == "/system/resource/print":
+                        writer.write(_reply(b"!re", b"=board-name=Lab switch"))
+                    writer.write(_reply(b"!done"))
+                    await writer.drain()
+            except asyncio.IncompleteReadError:
+                pass
+            finally:
+                writer.close()
+                await writer.wait_closed()
+
+        async with await asyncio.start_server(serve, "127.0.0.1", 0) as server:
+            config = {
+                "host": "127.0.0.1",
+                "port": server.sockets[0].getsockname()[1],
+                "username": "test",
+            }
+            driver = mt.MikroTikDriver(None, config)
+            assert await driver.async_validate()
+            assert calls == ["/login"]
+            result = await asyncio.wait_for(driver.async_fetch(), 4)
+            assert sessions[1][1] == "/interface/bridge/host/print"
+            assert sessions[2][1] == "/ip/arp/print"
+            assert sessions[3][1] == "/system/resource/print"
+            assert result.reachable and result.device_model == "Lab switch"
+            assert result.hosts[0].port == "ether48"
+            assert result.leases[0].ip == "192.0.2.40"
+            assert result.wifi[0].ap_id == "wlan1"
+            calls.clear()
+            second = await driver.async_fetch()
+            assert second.device_model == "Lab switch"
+            assert all(not c.startswith("/system") for c in calls)
+
+    asyncio.run(run())
+
+
+def test_failed_reconnect_preserves_ports(tg, monkeypatch):
+    mt = tg.mikrotik
+
+    async def rows(*path):
+        if path == ("interface", "bridge", "host"):
+            yield {"mac-address": "00:00:5E:00:53:01", "on-interface": "ether5"}
+        else:
+            raise ConnectionResetError
+
+    api = SimpleNamespace(path=rows, close=AsyncMock())
+    connect = AsyncMock(side_effect=[api, OSError()])
+    monkeypatch.setattr(mt, "async_connect", connect)
+    driver = mt.MikroTikDriver(None, {"host": "192.0.2.1", "username": "test"})
+    result = asyncio.run(driver.async_fetch())
+    assert result.reachable and result.hosts[0].port == "ether5"
+    assert connect.await_count == 2
+    api.close.assert_awaited_once()
+
+
+def test_login_failure_and_tls_are_distinct(tg, monkeypatch):
+    mt = tg.mikrotik
+    for error, expected in [
+        (mt.TrapError("rejected"), mt.DriverAuthError),
+        (ssl.SSLError(), mt.RouterOSTLSError),
+    ]:
+        connect = AsyncMock(side_effect=error)
+        monkeypatch.setattr(mt, "async_connect", connect)
+        driver = mt.MikroTikDriver(None, {"host": "192.0.2.1", "username": "test"})
+        with pytest.raises(expected):
+            asyncio.run(driver.async_validate())
+        connect.assert_awaited_once()
+
+
+def test_cancelled_read_closes_connection(tg, monkeypatch):
+    async def run():
+        started = asyncio.Event()
+
+        async def rows(*path):
+            started.set()
+            await asyncio.Event().wait()
+            yield {}
+
+        api = SimpleNamespace(path=rows, close=AsyncMock())
+        monkeypatch.setattr(tg.mikrotik, "async_connect", AsyncMock(return_value=api))
+        driver = tg.mikrotik.MikroTikDriver(
+            None, {"host": "192.0.2.1", "username": "test"}
+        )
+        task = asyncio.create_task(driver.async_fetch())
+        await asyncio.wait_for(started.wait(), 2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        api.close.assert_awaited_once()
+
+    asyncio.run(run())

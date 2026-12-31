@@ -30,9 +30,12 @@ Both layouts read the **same dataset** — switching is one config key.
 | `auto_rack` | `true` | Preview suggested slots for network hardware and file servers. |
 | `multiline_labels` | `true` | Wrap name/IP onto separate lines instead of shrinking. |
 | `show_ports` | `true` | Draw the port grid on switches. |
+| `show_docker` | `false` | Show likely Docker endpoints in both layouts. |
 | `show_virtual` | `true` | Draw VM/container children. |
 | `show_legend` | `true` | Link-type + status legend. |
 | `tap_action` | more-info | Per-node action. |
+
+The Docker filter matches leaf devices whose MAC is `02:42` followed by the four bytes of their IPv4 address. This is a heuristic. Containers with other MAC formats stay visible. Turn on **Show likely Docker containers** in the visual editor to restore hidden devices. The filter is local to each card. It leaves sensor data, placements, and discovery intact.
 
 ## Readability features
 

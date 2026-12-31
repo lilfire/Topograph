@@ -195,4 +195,18 @@ check("auto placement is only a preview and respects opt out",()=>{
   assert.equal(layout.flankBoxes[0].node.id,"nas");
 });
 
+check("Docker filter applies to both layouts, independent of virtual machines", () => {
+  const tree={id:"wan",children:[
+    {id:"container", name:"AutoContainer", ip:"192.0.2.42",mac:"02:42:C0:00:02:2A",link_type:"unknown",rack_unit:1},
+    {id:"device", name:"Physical",ip:"192.0.2.41",mac:"02:42:c0:00:02:01",link_type:"unknown"},
+    {id:"vm", name:"Guest",link_type:"virt"},
+  ]};
+  for (const layout of ["rack","topology"]) {
+    const hidden=T.renderGraph(tree,{...OPTS,layout});
+    assert.ok(!hidden.includes("AutoContainer") && hidden.includes("Physical") && hidden.includes("Guest"));
+    assert.ok(T.renderGraph(tree,{...OPTS,layout,show_docker:true}).includes("AutoContainer"));
+  }
+  assert.equal(tree.children.length,3);
+});
+
 console.log(`card.test.mjs: ${tests} checks passed`);

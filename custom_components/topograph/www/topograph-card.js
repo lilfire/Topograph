@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.0";
+const CARD_VERSION = "0.8.1";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -21,6 +21,7 @@ const DEFAULTS = Object.freeze({
   show_legend: true,
   multiline_labels: true,
   show_virtual: true,
+  show_docker: false,
   show_ports: true,
   rack_units: 8,
   auto_rack: true,
@@ -652,8 +653,41 @@ function renderRack(tree, opts, layout = computeRack(tree, opts)) {
   </svg>`;
 }
 
+// Docker often embeds the four IPv4 octets after 02:42. Never filter by
+// subnet alone, and never remove a parent with visible downstream devices.
+function dockerMatch(node) {
+  const octets = String(node.ip || "").split(".");
+  if (octets.length !== 4 || !octets.every((v) => /^\d{1,3}$/.test(v) && Number(v) <= 255)) return false;
+  const encoded = octets.map((v) => Number(v).toString(16).padStart(2, "0")).join(":");
+  return (
+    String(node.mac || "")
+      .toLowerCase()
+      .replaceAll("-", ":") ===
+    "02:42:" + encoded
+  );
+}
+
+function visibleTree(tree, opts) {
+  let docker = 0;
+  function visit(node) {
+    const children = [];
+    for (const child of node.children || []) {
+      if (opts.show_virtual === false && child.link_type === "virt") continue;
+      const item = visit(child);
+      if (!opts.show_docker && !item.children.length && !item.access_driver && dockerMatch(item)) {
+        docker++;
+        continue;
+      }
+      children.push(item);
+    }
+    return { ...node, children };
+  }
+  return { tree: visit(tree), docker };
+}
+
 function renderGraph(tree, opts) {
-  return opts.layout === "rack" ? renderRack(tree, opts) : renderTopology(tree, opts);
+  const view = visibleTree(tree, opts).tree;
+  return opts.layout === "rack" ? renderRack(view, opts) : renderTopology(view, opts);
 }
 
 const STYLES = `
@@ -874,7 +908,7 @@ class TopographCard extends HTMLElement {
 
   _inspect(id) {
     const t = (no, en) => this._t(no, en);
-    const entries = flatten(this._tree, true);
+    const entries = flatten(this._visibleTree, true);
     const item = entries.find((e) => e.node.id === id);
     if (!item) return;
     const n = item.node;
@@ -1034,11 +1068,12 @@ class TopographCard extends HTMLElement {
     if (!force && stamp.every((v, i) => v === this._stamp?.[i])) return;
     this._stamp = stamp;
     const rack = cfg.layout === "rack";
-    const s = this._summary || {},
-      t = (no, en) => this._t(no, en);
-    const all = flatten(this._tree, true).map((e) => e.node);
+    const t = (no, en) => this._t(no, en);
+    const { tree, docker } = visibleTree(this._tree, cfg);
+    this._visibleTree = tree;
+    const all = flatten(tree, true).map((e) => e.node);
     const pending = all.filter((n) => n.access_driver);
-    this._head.innerHTML = `<span>${s.device_count ?? all.length} ${t("enheter", "devices")} · ${s.online ?? 0} ${t("aktive", "online")} · ${all.filter((n) => n.port && n.link_type !== "wifi").length} ${t("med port", "with port")}</span>
+    this._head.innerHTML = `<span>${all.length} ${t("enheter", "devices")} · ${all.filter((n) => n.status === "up").length} ${t("aktive", "online")} · ${all.filter((n) => n.port && n.link_type !== "wifi").length} ${t("med port", "with port")}${docker ? ` · ${docker} ${docker === 1 ? t("mulig Docker-container skjult", "likely Docker container hidden") : t("mulige Docker-containere skjult", "likely Docker containers hidden")}` : ""}</span>
       ${rack && this._hass?.user?.is_admin !== false ? `<button data-toggle>${cfg.edit ? t("Ferdig", "Done") : t("Rediger rack", "Edit rack")}</button>` : ""}`;
     const access = this.shadowRoot.querySelector(".tg-access");
     if (this._hass?.user?.is_admin !== false && pending.length) {
@@ -1048,7 +1083,7 @@ class TopographCard extends HTMLElement {
         <a href="/config/integrations">${t("Gi lesetilgang under Oppdaget i Home Assistant", "Grant read access under Discovered in Home Assistant")}</a></details>`;
     } else access.replaceChildren();
     if (!rack) this._bar.replaceChildren();
-    this._layout = rack ? computeRack(this._tree, cfg) : null;
+    this._layout = rack ? computeRack(tree, cfg) : null;
     this._boxes = rack ? [...this._layout.rackBoxes, ...this._layout.flankBoxes] : [];
     const conflicts = this._layout?.conflicts.size;
     const hint = conflicts
@@ -1070,7 +1105,7 @@ class TopographCard extends HTMLElement {
     this._wrap.innerHTML =
       (extra ? '<div class="tg-hint">' + extra + "</div>" : "") +
       (hint ? `<div class="tg-hint">${hint}</div>` : "") +
-      (rack ? renderRack(this._tree, cfg, this._layout) : renderGraph(this._tree, cfg));
+      (rack ? renderRack(tree, cfg, this._layout) : renderTopology(tree, cfg));
     this.shadowRoot.querySelector(".tg-key").innerHTML =
       rack && cfg.show_legend
         ? [
@@ -1097,7 +1132,8 @@ const BOOL_OPTS = [
   ["auto_rack", "Suggest rack positions for network equipment and servers"],
   ["show_legend", "Show legend"],
   ["show_ports", "Show port grid (rack)"],
-  ["show_virtual", "Show virtual (VM/container) children"],
+  ["show_docker", "Show likely Docker containers", "Vis antatte Docker-containere"],
+  ["show_virtual", "Show virtual (VM/container) children", "Vis virtuelle underenheter (VM/container)"],
   ["multiline_labels", "Multi-line labels"],
 ];
 
@@ -1114,7 +1150,9 @@ class TopographCardEditor extends HTMLElement {
   }
 
   set hass(hass) {
+    const changed = this._hass?.language !== hass?.language;
     this._hass = hass;
+    if (changed) this._render();
   }
 
   _emit(patch) {
@@ -1130,10 +1168,11 @@ class TopographCardEditor extends HTMLElement {
 
   _render() {
     const c = { ...DEFAULTS, ...this._config };
+    const norwegian = /^(nb|nn|no)/.test(this._hass?.language || "");
     const bools = BOOL_OPTS.map(
-      ([key, label]) => `
+      ([key, label, nb]) => `
       <div class="row">
-        <label>${label}</label>
+        <label>${norwegian && nb ? nb : label}</label>
         <input type="checkbox" data-key="${key}" ${c[key] ? "checked" : ""} />
       </div>`,
     ).join("");

@@ -8,17 +8,20 @@ tables onto the Topograph driver contract:
 * ``/interface/wifi|wireless/...``    -> :class:`WifiEntry`  (client -> AP)
 * ``/ip/neighbor``                    -> :class:`NeighborEntry` (uplinks)
 
-``librouteros`` is synchronous, so every network call runs in the executor.
-The driver fails soft: on any transport error ``async_fetch`` returns a result
-with ``reachable=False`` rather than raising.
+Each read has its own deadline. A timed-out connection is never reused.
+The bridge table is read first and optional system information is read last.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import ssl
-from typing import Any
+from time import monotonic
+
+from librouteros import AsyncApi, async_connect
+from librouteros.exceptions import LibRouterosError, MultiTrapError, TrapError
 
 from homeassistant.core import HomeAssistant
 
@@ -44,6 +47,11 @@ from .base import DriverAuthError, DriverConnectionError, TopographDriver
 
 _LOGGER = logging.getLogger(__name__)
 
+_COMMAND_TIMEOUT = 4.0
+_SYSTEM_TIMEOUT = 1.5
+_CONNECT_TIMEOUT = 8.0
+_METADATA_INTERVAL = 1800
+
 _NON_ALNUM = re.compile(r"[^0-9a-z]+")
 
 # Registration-table paths tried in order; RouterOS only answers the one its
@@ -58,6 +66,52 @@ _WIFI_PATHS: tuple[tuple[str, ...], ...] = (
 def _device_id(host: str) -> str:
     """Stable id for a RouterOS source derived from its host address."""
     return "mt_" + _NON_ALNUM.sub("_", host.strip().lower()).strip("_")
+
+
+class RouterOSTLSError(DriverConnectionError):
+    """A secure connection could not be negotiated."""
+
+
+async def _close(api: AsyncApi | None) -> None:
+    if api is None:
+        return
+    try:
+        async with asyncio.timeout(1):
+            await api.close()
+    except Exception as exc:
+        _LOGGER.debug("RouterOS close failed (%s)", type(exc).__name__)
+
+
+class _Poll:
+    """Use one connection while its replies are synchronized."""
+
+    def __init__(self, driver: MikroTikDriver) -> None:
+        self.driver = driver
+        self.api: AsyncApi | None = None
+        self.read_any = False
+
+    async def read(self, *path: str, timeout: float | None = None) -> list[dict]:
+        if self.api is None:
+            self.api = await self.driver._connect()
+        try:
+            async with asyncio.timeout(
+                timeout if timeout is not None else _COMMAND_TIMEOUT
+            ):
+                rows = [row async for row in self.api.path(*path)]
+            self.read_any = True
+            return rows
+        except (TrapError, MultiTrapError):
+            # librouteros has consumed !done. Unsupported radio tables and
+            # denied reads don't invalidate the authenticated session.
+            _LOGGER.debug("RouterOS rejected /%s", "/".join(path))
+        except Exception as exc:
+            # A late reply must never become the next command's result.
+            _LOGGER.debug(
+                "RouterOS /%s failed (%s)", "/".join(path), type(exc).__name__
+            )
+            broken, self.api = self.api, None
+            await _close(broken)
+        return []
 
 
 class MikroTikDriver(TopographDriver):
@@ -76,50 +130,60 @@ class MikroTikDriver(TopographDriver):
             or (DEFAULT_MIKROTIK_TLS_PORT if self._use_tls else DEFAULT_MIKROTIK_PORT)
         )
 
-    # -- config-flow validation -------------------------------------------- #
+        self._name: str | None = None
+        self._model: str | None = None
+        self._next_metadata = 0.0
+        self._ssl_context: ssl.SSLContext | None = None
+
+    async def _connect(self) -> AsyncApi:
+        """Login is the only operation required to validate credentials."""
+        try:
+            if self._use_tls and self._ssl_context is None:
+                self._ssl_context = await self.hass.async_add_executor_job(
+                    ssl.create_default_context
+                )
+            async with asyncio.timeout(_CONNECT_TIMEOUT):
+                return await async_connect(
+                    host=self._host,
+                    port=self._port,
+                    username=self._username,
+                    password=self._password,
+                    timeout=_CONNECT_TIMEOUT,
+                    ssl_wrapper=self._ssl_context,
+                )
+        except (TrapError, MultiTrapError):
+            raise DriverAuthError("RouterOS login rejected") from None
+        except ssl.SSLError:
+            raise RouterOSTLSError("RouterOS TLS handshake failed") from None
+        except (LibRouterosError, OSError, ValueError, EOFError):
+            raise DriverConnectionError("RouterOS connection failed") from None
+
     async def async_validate(self) -> bool:
-        """Open one session to confirm host + credentials."""
-        await self.hass.async_add_executor_job(self._validate_blocking)
+        await _close(await self._connect())
         return True
 
-    def _validate_blocking(self) -> None:
-        api = self._connect()
-        try:
-            # Identity is cheap and always present; proves we can issue commands.
-            if not self._query(api, ("system", "identity")):
-                raise DriverAuthError("RouterOS identity unavailable")
-        finally:
-            _close(api)
-
-    # -- polling ----------------------------------------------------------- #
     async def async_fetch(self) -> DriverResult:
-        """Fetch all tables for one poll, failing soft."""
+        """Keep complete tables even if a later command or reconnect fails."""
+        result = DriverResult(device_id=_device_id(self._host), device_ip=self._host)
+        poll = _Poll(self)
         try:
-            return await self.hass.async_add_executor_job(self._fetch_blocking)
-        except (DriverAuthError, DriverConnectionError) as err:
-            _LOGGER.warning("MikroTik %s unreachable: %s", self._host, err)
-            return DriverResult(
-                device_id=_device_id(self._host),
-                device_ip=self._host,
-                reachable=False,
+            result.hosts = self._read_hosts(
+                await poll.read("interface", "bridge", "host")
             )
-
-    def _fetch_blocking(self) -> DriverResult:
-        api = self._connect()
-        try:
-            identity = self._query(api, ("system", "identity"))
-            resource = self._query(api, ("system", "resource"))
-            name = identity[0].get("name") if identity else None
-            model = resource[0].get("board-name") if resource else None
-
-            result = DriverResult(
-                device_id=_device_id(self._host),
-                device_name=name or self._host,
-                device_model=model,
-                device_ip=self._host,
-                reachable=True,
+            result.leases = self._read_leases(
+                await poll.read("ip", "dhcp-server", "lease")
             )
-            ethernet = self._query(api, ("interface", "ethernet"))
+            leased = {lease.mac for lease in result.leases}
+            for row in await poll.read("ip", "arp"):
+                mac = normalize_mac(row.get("mac-address"))
+                if mac and mac not in leased and row.get("address"):
+                    result.leases.append(LeaseEntry(mac=mac, ip=str(row["address"])))
+                    leased.add(mac)
+
+            result.neighbors = self._read_neighbors(
+                await poll.read("ip", "neighbor"), result
+            )
+            ethernet = await poll.read("interface", "ethernet")
             result.port_count = (
                 sum(
                     str(row.get("default-name") or row.get("name")).startswith("ether")
@@ -127,25 +191,38 @@ class MikroTikDriver(TopographDriver):
                 )
                 or None
             )
-            result.hosts = self._read_hosts(api)
-            result.leases = self._read_leases(api)
-            # Include static-address clients absent from the DHCP lease list.
-            leased = {lease.mac for lease in result.leases}
-            for row in self._query(api, ("ip", "arp")):
-                mac = normalize_mac(row.get("mac-address"))
-                if mac and mac not in leased and row.get("address"):
-                    result.leases.append(LeaseEntry(mac=mac, ip=str(row["address"])))
-                    leased.add(mac)
-            result.wifi = self._read_wifi(api)
-            result.neighbors = self._read_neighbors(api, result)
-            return result
+            for path in _WIFI_PATHS:
+                result.wifi = self._read_wifi(await poll.read(*path))
+                if result.wifi:
+                    break
+
+            if monotonic() >= self._next_metadata:
+                self._next_metadata = monotonic() + _METADATA_INTERVAL
+                identity = await poll.read(
+                    "system", "identity", timeout=_SYSTEM_TIMEOUT
+                )
+                if identity:
+                    self._name = identity[0].get("name") or self._name
+                resource = await poll.read(
+                    "system", "resource", timeout=_SYSTEM_TIMEOUT
+                )
+                if resource:
+                    self._model = resource[0].get("board-name") or self._model
+        except (DriverAuthError, DriverConnectionError) as exc:
+            # A failed login is a session failure. Do not retry credentials for
+            # each remaining command. Preserve anything already read.
+            _LOGGER.warning("RouterOS session unavailable (%s)", type(exc).__name__)
         finally:
-            _close(api)
+            await _close(poll.api)
+        result.device_name = self._name or self._host
+        result.device_model = self._model
+        result.reachable = poll.read_any
+        return result
 
     # -- table readers ----------------------------------------------------- #
-    def _read_hosts(self, api: Any) -> list[HostEntry]:
+    def _read_hosts(self, rows: list[dict]) -> list[HostEntry]:
         hosts: list[HostEntry] = []
-        for row in self._query(api, ("interface", "bridge", "host")):
+        for row in rows:
             # Skip the bridge's own local entries; they aren't real neighbours.
             if _truthy(row.get("local")):
                 continue
@@ -156,9 +233,9 @@ class MikroTikDriver(TopographDriver):
             hosts.append(HostEntry(mac=mac, port=str(port)))
         return hosts
 
-    def _read_leases(self, api: Any) -> list[LeaseEntry]:
+    def _read_leases(self, rows: list[dict]) -> list[LeaseEntry]:
         leases: list[LeaseEntry] = []
-        for row in self._query(api, ("ip", "dhcp-server", "lease")):
+        for row in rows:
             mac = normalize_mac(row.get("mac-address"))
             ip = row.get("address")
             if not mac or not ip:
@@ -167,32 +244,28 @@ class MikroTikDriver(TopographDriver):
             leases.append(LeaseEntry(mac=mac, ip=str(ip), hostname=hostname))
         return leases
 
-    def _read_wifi(self, api: Any) -> list[WifiEntry]:
-        for path in _WIFI_PATHS:
-            rows = self._query(api, path)
-            if not rows:
+    def _read_wifi(self, rows: list[dict]) -> list[WifiEntry]:
+        wifi: list[WifiEntry] = []
+        for row in rows:
+            mac = normalize_mac(row.get("mac-address"))
+            ap_id = row.get("interface")
+            if not mac or not ap_id:
                 continue
-            wifi: list[WifiEntry] = []
-            for row in rows:
-                mac = normalize_mac(row.get("mac-address"))
-                ap_id = row.get("interface")
-                if not mac or not ap_id:
-                    continue
-                wifi.append(
-                    WifiEntry(
-                        mac=mac,
-                        ap_id=str(ap_id),
-                        band=_wifi_band(row),
-                        signal=_wifi_signal(row),
-                    )
+            wifi.append(
+                WifiEntry(
+                    mac=mac,
+                    ap_id=str(ap_id),
+                    band=_wifi_band(row),
+                    signal=_wifi_signal(row),
                 )
-            if wifi:
-                return wifi
-        return []
+            )
+        return wifi
 
-    def _read_neighbors(self, api: Any, result: DriverResult) -> list[NeighborEntry]:
+    def _read_neighbors(
+        self, rows: list[dict], result: DriverResult
+    ) -> list[NeighborEntry]:
         neighbors: list[NeighborEntry] = []
-        for row in self._query(api, ("ip", "neighbor")):
+        for row in rows:
             local_port = row.get("interface")
             # Prefer a stable far-end identity; fall back to its MAC.
             remote = row.get("identity") or normalize_mac(row.get("mac-address"))
@@ -238,64 +311,8 @@ class MikroTikDriver(TopographDriver):
             )
         return neighbors
 
-    # -- transport --------------------------------------------------------- #
-    def _connect(self) -> Any:
-        """Open a RouterOS API session (blocking)."""
-        # Imported lazily so the module imports even before the requirement is
-        # installed (e.g. during static analysis).
-        from librouteros import connect
-        from librouteros.exceptions import (  # noqa: PLC0415
-            LibRouterosError,
-            TrapError,
-        )
 
-        kwargs: dict[str, Any] = {
-            "host": self._host,
-            "username": self._username,
-            "password": self._password,
-            "port": self._port,
-            "timeout": 10,
-        }
-        if self._use_tls:
-            # Secure default context (verifies the chain and hostname). RouterOS
-            # devices with their factory self-signed certificate will fail this
-            # until a trusted certificate is installed; accepting a pinned or
-            # self-signed cert is a planned config option, kept out of M1 so the
-            # default never silently drops verification.
-            kwargs["ssl_wrapper"] = lambda sock: (
-                ssl.create_default_context().wrap_socket(
-                    sock, server_hostname=self._host
-                )
-            )
-
-        try:
-            return connect(**kwargs)
-        except TrapError as err:
-            raise DriverAuthError(str(err)) from err
-        except (LibRouterosError, OSError) as err:
-            raise DriverConnectionError(str(err)) from err
-
-    @staticmethod
-    def _query(api: Any, path: tuple[str, ...]) -> list[dict]:
-        """Read a RouterOS path, returning ``[]`` if it is unsupported."""
-        from librouteros.exceptions import LibRouterosError  # noqa: PLC0415
-
-        try:
-            return list(api.path(*path))
-        except (LibRouterosError, OSError) as err:
-            _LOGGER.debug("RouterOS path %s not available: %s", "/".join(path), err)
-            return []
-
-
-def _close(api: Any) -> None:
-    """Best-effort close of a RouterOS API session."""
-    try:
-        api.close()
-    except Exception:  # noqa: BLE001 - closing must never raise
-        pass
-
-
-def _truthy(value: Any) -> bool:
+def _truthy(value: object) -> bool:
     """RouterOS returns booleans as the strings ``'true'``/``'false'``."""
     return str(value).lower() in ("true", "yes", "1")
 

@@ -131,6 +131,7 @@
     },
     "error": {
       "invalid_auth": "Ugyldig pålogging.",
+      "routeros_tls": "TLS-forbindelsen til RouterOS mislyktes. Kontroller API-SSL og sertifikatet på enheten.",
       "cannot_connect": "Kunne ikke koble til enheten."
     },
     "abort": {
