@@ -36,7 +36,7 @@ from .const import (
     PLATFORM_LOCAL,
 )
 from .discovery import DriverAuthError, DriverError, create_driver
-from .discovery.mikrotik import RouterOSTLSError
+from .discovery.mikrotik import RouterOSConnectionError
 from .discovery.hypervisor import CONF_HOST_NODE, CONF_NODE
 from .discovery.snmp import (
     CONF_COMMUNITY,
@@ -303,8 +303,8 @@ class TopographConfigFlow(ConfigFlow, domain=DOMAIN):
                 await driver.async_validate()
             except DriverAuthError:
                 errors["base"] = "invalid_auth"
-            except RouterOSTLSError:
-                errors["base"] = "routeros_tls"
+            except RouterOSConnectionError as err:
+                errors["base"] = err.reason
             except DriverError:
                 errors["base"] = "cannot_connect"
             else:
@@ -339,6 +339,17 @@ class TopographConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
             )
             schema = schema.extend({_HOST: host})
+        if platform == "mikrotik" and errors and user_input:
+            # Build a fresh schema for this flow only. Do not echo passwords.
+            schema = schema.extend(
+                {
+                    vol.Required(
+                        CONF_HOST, default=user_input[CONF_HOST]
+                    ): schema.schema[_HOST],
+                    vol.Required(CONF_USERNAME, default=user_input[CONF_USERNAME]): str,
+                    vol.Optional(CONF_USE_TLS, default=user_input[CONF_USE_TLS]): bool,
+                }
+            )
         return self.async_show_form(step_id=platform, data_schema=schema, errors=errors)
 
     @staticmethod

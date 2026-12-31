@@ -160,3 +160,40 @@ def test_cancelled_read_closes_connection(tg, monkeypatch):
         api.close.assert_awaited_once()
 
     asyncio.run(run())
+
+
+def test_timeout_before_and_during_login(tg, monkeypatch):
+    mt = tg.mikrotik
+    driver = mt.MikroTikDriver(None, {"host": "192.0.2.1", "username": "test"})
+
+    async def run():
+        for error, reason in [
+            (TimeoutError(), "routeros_connect_timeout"),
+            (ConnectionRefusedError(), "routeros_refused"),
+        ]:
+            monkeypatch.setattr(mt, "async_connect", AsyncMock(side_effect=error))
+            with pytest.raises(mt.RouterOSConnectionError) as exc:
+                await driver.async_validate()
+            assert exc.value.reason == reason
+
+        async def connect(**kwargs):
+            assert kwargs["ssl_wrapper"] is None
+            await kwargs["login_method"](None, "test", "")
+
+        async def stalled_login(*args):
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(mt, "_LOGIN_TIMEOUT", 0.05)
+        monkeypatch.setattr(mt, "async_connect", connect)
+        monkeypatch.setattr(mt, "async_plain", stalled_login)
+        with pytest.raises(mt.RouterOSConnectionError) as exc:
+            await asyncio.wait_for(driver.async_validate(), 1)
+        assert exc.value.reason == "routeros_login_timeout"
+        monkeypatch.setattr(
+            mt, "async_plain", AsyncMock(side_effect=ConnectionResetError())
+        )
+        with pytest.raises(mt.RouterOSConnectionError) as exc:
+            await driver.async_validate()
+        assert exc.value.reason == "routeros_login_interrupted"
+
+    asyncio.run(run())

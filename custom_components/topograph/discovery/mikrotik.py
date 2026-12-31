@@ -20,7 +20,7 @@ import re
 import ssl
 from time import monotonic
 
-from librouteros import AsyncApi, async_connect
+from librouteros import AsyncApi, async_connect, async_plain
 from librouteros.exceptions import LibRouterosError, MultiTrapError, TrapError
 
 from homeassistant.core import HomeAssistant
@@ -50,6 +50,7 @@ _LOGGER = logging.getLogger(__name__)
 _COMMAND_TIMEOUT = 4.0
 _SYSTEM_TIMEOUT = 1.5
 _CONNECT_TIMEOUT = 8.0
+_LOGIN_TIMEOUT = 20.0
 _METADATA_INTERVAL = 1800
 
 _NON_ALNUM = re.compile(r"[^0-9a-z]+")
@@ -68,7 +69,15 @@ def _device_id(host: str) -> str:
     return "mt_" + _NON_ALNUM.sub("_", host.strip().lower()).strip("_")
 
 
-class RouterOSTLSError(DriverConnectionError):
+class RouterOSConnectionError(DriverConnectionError):
+    """A safe, translatable reason for a failed RouterOS connection."""
+
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+        super().__init__(reason)
+
+
+class RouterOSTLSError(RouterOSConnectionError):
     """A secure connection could not be negotiated."""
 
 
@@ -136,26 +145,45 @@ class MikroTikDriver(TopographDriver):
         self._ssl_context: ssl.SSLContext | None = None
 
     async def _connect(self) -> AsyncApi:
-        """Login is the only operation required to validate credentials."""
+        """Distinguish opening the transport from waiting for RouterOS login."""
+        login_started = False
+
+        async def login(api: AsyncApi, username: str, password: str) -> None:
+            nonlocal login_started
+            login_started = True
+            deadline.reschedule(asyncio.get_running_loop().time() + _LOGIN_TIMEOUT)
+            await async_plain(api, username, password)
+
         try:
             if self._use_tls and self._ssl_context is None:
                 self._ssl_context = await self.hass.async_add_executor_job(
                     ssl.create_default_context
                 )
-            async with asyncio.timeout(_CONNECT_TIMEOUT):
+            async with asyncio.timeout(_CONNECT_TIMEOUT) as deadline:
                 return await async_connect(
                     host=self._host,
                     port=self._port,
                     username=self._username,
                     password=self._password,
-                    timeout=_CONNECT_TIMEOUT,
+                    timeout=_LOGIN_TIMEOUT,
                     ssl_wrapper=self._ssl_context,
+                    login_method=login,
                 )
         except (TrapError, MultiTrapError):
             raise DriverAuthError("RouterOS login rejected") from None
         except ssl.SSLError:
-            raise RouterOSTLSError("RouterOS TLS handshake failed") from None
+            raise RouterOSTLSError("routeros_tls") from None
+        except TimeoutError:
+            if login_started:
+                raise RouterOSConnectionError("routeros_login_timeout") from None
+            raise RouterOSConnectionError("routeros_connect_timeout") from None
+        except ConnectionRefusedError:
+            raise RouterOSConnectionError("routeros_refused") from None
+        except UnicodeEncodeError:
+            raise RouterOSConnectionError("routeros_encoding") from None
         except (LibRouterosError, OSError, ValueError, EOFError):
+            if login_started:
+                raise RouterOSConnectionError("routeros_login_interrupted") from None
             raise DriverConnectionError("RouterOS connection failed") from None
 
     async def async_validate(self) -> bool:
