@@ -154,18 +154,18 @@ In **Edit rack**, select a device and choose **Faceplate color**. Select a prese
 - **Big, legible text decoupled from rack scale** — scaling the rack down no longer shrinks labels into unreadability.
 - **Multi-line labels** — name and IP stack (`display:block`) instead of overflowing or being shrunk to fit.
 - **Per-link-type colours** — Ethernet alternating cyan/pink, **Fiber** orange, **Wi-Fi** green dashed, **Virtual** purple.
-- **Status on borders** — card/port borders show home/away/warn/offline; cable colour stays reserved for *following the run*, not status.
+- **Status on borders** — green indicates online, red offline, amber last seen and grey unknown.
 - **4U-aware chassis** — servers render at their true height so disk bays fill the box.
 
 ## Colour semantics
 
 | Element | Encodes |
 |---------|---------|
-| Cable colour | *which run it is* (alternating), so you can trace one line |
-| Card/port border | device/port **status** (up / down / warn / no-tracker) |
+| Cable colour | Alternating Ethernet colours, a colour per device or the device status, depending on **Cable style** |
+| Device border | Online, offline, last seen or unknown |
 | Link style | **type** (solid eth, thick fiber, dashed wifi, dotted virt) |
 
-Keeping *status* and *identity* on different visual channels is what makes a dense rack followable.
+The legend directly below the rack groups border and connection samples and follows the selected cable style. With alternating colours, both Ethernet colours mean the same thing. Alternating them makes adjacent cables easier to follow. A grey dashed line marks the last known port. A pale blue dashed line indicates an inferred path with an unknown port. A ring marks manual wiring.
 
 ## Editor
 

@@ -18,7 +18,7 @@ const cardPath = path.join(
 const src = readFileSync(cardPath, "utf8");
 const patched =
   src +
-  "\n;globalThis.__tg = { serviceGrid, serverLayout, mapSummary, renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails, guestDetails, filterGuests, visibleTree, hiddenReservations, editorFields, suggestedType, deviceType, typePicker, iconPicker, driveLayout, entityChoices, entityOptions, bindEntity, TopographCard, DEFAULTS };";
+  "\n;globalThis.__tg = { serviceGrid, serverLayout, mapSummary, rackLegend, renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails, guestDetails, filterGuests, visibleTree, hiddenReservations, editorFields, suggestedType, deviceType, typePicker, iconPicker, driveLayout, entityChoices, entityOptions, bindEntity, TopographCard, DEFAULTS };";
 
 const sandbox = {
   HTMLElement: class {},
@@ -383,6 +383,28 @@ check("zero front bays keeps the server face while clearing restores eight trays
     server.drive_bays = null;
     assert.equal((render().match(/data-bay=/g)||[]).length,8);
   }
+});
+
+check("rack legend distinguishes borders and connections in view and edit mode", () => {
+  const opts = {...T.DEFAULTS,nb:true,cable_colors:["#112233","#446688"]};
+  const key = T.rackLegend(opts);
+  assert.match(key,/Rammer.*Aktiv.*Frakoblet.*Sist sett.*Ukjent/);
+  assert.match(key,/Forbindelser.*#112233.*#446688.*Ethernet.*Fiber.*Wi-Fi.*Virtuell/);
+  for (const link_type of ["fiber","wifi","virt"]) {
+    const style = T.edgeStyle({link_type},0,opts);
+    assert.ok(key.includes(`stroke="${style.color}" stroke-width="${style.width}" stroke-dasharray="${style.dash || "none"}"`));
+  }
+  assert.equal(T.rackLegend({...opts,edit:true}),key);
+  assert.equal(T.rackLegend({...opts,show_legend:false}),"");
+});
+
+check("rack legend follows the selected cable colour mode", () => {
+  for (const [cable_style,label] of [["status","By status"],["per-device","Colour per device"]]) {
+    const key = T.rackLegend({...T.DEFAULTS,cable_style});
+    assert.ok(key.includes(label) && !key.includes("alternating"));
+    assert.ok(key.includes("Last known port") && key.includes("Inferred, unknown port"));
+  }
+  assert.doesNotMatch(T.rackLegend({...T.DEFAULTS,cable_colors:['"><script>']}),/<script>/);
 });
 
 check("editing is temporary even on dashboards that saved edit: true", () => {

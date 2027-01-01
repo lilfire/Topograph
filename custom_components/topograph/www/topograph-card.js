@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.48";
+const CARD_VERSION = "0.8.49";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -37,6 +37,8 @@ const STATUS_COLOR = Object.freeze({
   stale: "#747d8c",
 });
 const STATUS_FALLBACK = "#5f6b7a";
+const LAST_PORT_STYLE = { color: STATUS_COLOR.stale, width: 2, dash: "3 5" };
+const INFERRED_STYLE = { color: "#90b6ca", width: 2, dash: "3 4" };
 
 // Link type drives edge colour + dash style. `eth` colour alternates so a
 // single run stands out; the others are reserved hues.
@@ -131,13 +133,17 @@ function computeLayout(tree, opts) {
 // ---------------------------------------------------------------------------
 // Pure render: layout + options -> SVG markup string.
 // ---------------------------------------------------------------------------
+function ethernetColors(opts) {
+  return Array.isArray(opts.cable_colors) && opts.cable_colors.length ? opts.cable_colors : DEFAULTS.cable_colors;
+}
+
 function edgeStyle(child, childIndex, opts) {
   if (child.discovery === "stale" && child.status === "warn")
     return { color: STATUS_COLOR.warn, width: 2, dash: "3 5" };
   if (child.discovery === "stale" && child.last_seen)
-    return { color: STATUS_COLOR.stale, width: 2, dash: "3 5" };
+    return LAST_PORT_STYLE;
   if (child.link_type === "unknown" && child.discovery === "inferred")
-    return { color: "#90b6ca", width: 2, dash: "3 4" };
+    return INFERRED_STYLE;
   const preset = LINK_STYLE[child.link_type];
   // Base width/dash come from the link type; colour depends on cable_style.
   const base = preset || { color: "#5f6b7a", width: 2, dash: "" };
@@ -152,7 +158,7 @@ function edgeStyle(child, childIndex, opts) {
   // alternating (default): typed links keep their identifying colour; plain
   // Ethernet alternates the two cable colours so one run stands out.
   if (preset) return preset;
-  const colors = opts.cable_colors || DEFAULTS.cable_colors;
+  const colors = ethernetColors(opts);
   return { color: colors[childIndex % colors.length], width: 2, dash: "" };
 }
 
@@ -1592,8 +1598,8 @@ function renderRack(tree, opts, layout = computeRack(tree, opts)) {
       return `<g class="tg-wire" data-from="${esc(parent.id)}" data-to="${esc(node.id)}" data-members="${esc(linkIds.join(" "))}">
       ${fan}
       <title>${esc([parent.name, node.port, label, node.manual_link && !linkIds.length ? "Manual" : ""].filter(Boolean).join(" · "))}</title>
-      <polyline points="${line}" stroke="#11151b" stroke-width="4" fill="none"/>
-      <polyline points="${line}" stroke="${esc(s.color)}" stroke-width="2.2" fill="none" stroke-linejoin="round" stroke-dasharray="${s.dash || "none"}"/>
+      <polyline points="${line}" stroke="#11151b" stroke-width="${s.width+2}" fill="none"/>
+      <polyline points="${line}" stroke="${esc(s.color)}" stroke-width="${Math.max(2.2,s.width)}" fill="none" stroke-linejoin="round" stroke-dasharray="${s.dash || "none"}"/>
       ${[points[0], points[points.length - 1]].map(([x, y]) => `<rect x="${x - 4}" y="${y - 4}" width="8" height="8" fill="${esc(s.color)}" stroke="#11151b"/>`).join("")}
       ${node.manual_link ? `<circle cx="${points[0][0]}" cy="${points[0][1]}" r="7" fill="none" stroke="white" stroke-width="1.6"/>` : ""}</g>`;
     })
@@ -1989,6 +1995,50 @@ function renderGraph(tree, opts) {
   return opts.layout === "rack" ? renderRack(view, opts) : renderTopology(view, opts);
 }
 
+function rackLegend(opts) {
+  if (!opts.show_legend) return "";
+  const t = (no,en) => opts.nb ? no : en;
+  const item = (symbol,label) => `<span><svg aria-hidden="true" width="28" height="14" viewBox="0 0 28 14">${symbol}</svg>${label}</span>`;
+  const frame = (color,label) => item(`<rect x="5" y="1.5" width="18" height="11" rx="3" fill="none" stroke="${color}" stroke-width="2"/>`,label);
+  const line = (style,label) => item(`<path d="M0 7H28" stroke="${esc(style.color)}" stroke-width="${style.width}" stroke-dasharray="${style.dash || "none"}"/>`,label);
+  const palette = (colors,label) => {
+    const sample = colors.slice(0,6);
+    const width = 28 / sample.length;
+    return item(sample.map((color,i) => `<rect x="${i*width}" y="5.5" width="${width}" height="3" fill="${esc(color)}"/>`).join(""),label);
+  };
+  const status = [
+    frame(STATUS_COLOR.up,t("Aktiv","Online")),
+    frame(STATUS_COLOR.down,t("Frakoblet","Offline")),
+    frame(STATUS_COLOR.warn,t("Sist sett","Last seen")),
+    frame(STATUS_FALLBACK,t("Ukjent","Unknown")),
+  ];
+  const links = [];
+  let color = null;
+  if (opts.cable_style === "status") {
+    links.push(palette([STATUS_COLOR.up,STATUS_COLOR.down,STATUS_COLOR.warn,STATUS_FALLBACK],t("Følger status","By status")));
+    color = "currentColor";
+  } else if (opts.cable_style === "per-device") {
+    links.push(palette(DEVICE_PALETTE,t("Farge per enhet","Colour per device")));
+    color = "currentColor";
+  }
+  const colors = ethernetColors(opts);
+  links.push(color ? line({color,width:2},"Ethernet") :
+    palette(colors,colors.length > 1 ? t("Ethernet · vekslende","Ethernet · alternating") : "Ethernet"));
+  for (const [kind,label] of [["fiber","Fiber"],["wifi","Wi-Fi"],["virt",t("Virtuell","Virtual")]]) {
+    const style = LINK_STYLE[kind];
+    links.push(line({...style,color:color || style.color},label));
+  }
+  links.push(
+    line(LAST_PORT_STYLE,t("Siste kjente port","Last known port")),
+    line(INFERRED_STYLE,t("Antatt, ukjent port","Inferred, unknown port")),
+    item('<circle cx="14" cy="7" r="5" fill="none" stroke="currentColor" stroke-width="1.6"/>',t("Manuell","Manual")),
+  );
+  return `<div class="tg-key" role="group" aria-label="${t("Tegnforklaring","Legend")}">
+    <div><strong>${t("Rammer","Borders")}</strong>${status.join("")}</div>
+    <div><strong>${t("Forbindelser","Connections")}</strong>${links.join("")}</div>
+  </div>`;
+}
+
 function mapSummary(mapped, {unlocated, docker, vms, suggested, canEdit, edit, nb, placementHint}) {
   const t = (no, en) => nb ? no : en;
   const online = mapped.filter(n => n.status === "up").length;
@@ -2042,15 +2092,17 @@ const STYLES = `
   .tg-wrap.rack { background: #191c20; color: #c1d0dc; border-radius: 9px; }
   .tg-edit [data-id] { touch-action: none; user-select: none; -webkit-user-select: none; }
   .tg-cables { pointer-events:none; }
-  .tg-key:not(:empty) { display:flex; gap:5px 14px; flex-wrap:wrap; justify-content:center; margin:4px 0 8px;
-    font-size:12px; line-height:1.3; color:var(--secondary-text-color,#a6b5c4); }
-  .tg-key span { display:inline-flex; align-items:center; gap:5px; }
-  .tg-key i { width:7px; height:7px; border-radius:50%; background:currentColor; }
-  .tg-key .tg-line { width:16px; height:0; border-top:2px solid; border-radius:0; background:transparent; }
-  .tg-key .tg-dash { border-top-style:dashed; }
-  .tg-key .tg-fiber { border-top-width:4px; }
-  .tg-key .tg-manual { border:1px solid; background:transparent; }
-  .tg-key .tg-eth { width:16px; height:2px; border-radius:0; background:linear-gradient(to right,#38d6ff 50%,#ff6ab0 50%); }
+  .tg-key { display:flex; flex-wrap:wrap; gap:7px 28px; margin:4px 0; padding:10px 14px;
+    color:#e3ebf3; background:#1c232c; border-radius:8px; font-size:13px; line-height:1.4; }
+  .tg-key div,.tg-key span { display:flex; align-items:center; gap:6px; }
+  .tg-key div { flex-wrap:wrap; gap:6px 16px; }
+  .tg-key strong { color:#b3c3d4; font-weight:600; min-width:90px; }
+  .tg-key svg { flex:none; }
+  @container (max-width:650px) {
+    .tg-key { gap:10px; padding:10px; font-size:12px; }
+    .tg-key strong { flex-basis:100%; }
+    .tg-key div { gap:5px 12px; }
+  }
   .tg-status, .tg-loading, .tg-hint, .tg-access details, .tg-access .tg-port-info { font-size:13px; padding:6px 10px; line-height:1.6; }
   .tg-status:empty, .tg-loading:empty {display:none;}
   .tg-access summary { cursor:pointer; }
@@ -2394,7 +2446,7 @@ class TopographCard extends HTMLElement {
     this.shadowRoot.innerHTML = `<style>${STYLES}</style><ha-card>
       <div class="tg-summary"></div><div class="tg-loading" role="status"></div><div class="tg-access"></div>
       <div class="tg-wrap"></div><div role="status" class="tg-status"></div>
-      <div class="tg-footer"></div><div class="tg-key"></div></ha-card>
+      <div class="tg-footer"></div></ha-card>
       <dialog aria-labelledby="tg-switch-title"></dialog>
       <dialog class="tg-editbar" aria-labelledby="tg-edit-title"></dialog>
       <dialog class="tg-release" aria-labelledby="tg-release-title"></dialog>`;
@@ -3330,27 +3382,10 @@ class TopographCard extends HTMLElement {
     });
     this._summaryBar.innerHTML = rack ? "" : summary;
     this._footer.innerHTML = rack
-      ? (outside || hint ? `<div class="tg-placement">${[outside,hint].filter(Boolean).join(" ")}</div>` : "") +
+      ? rackLegend(cfg) +
+        (outside || hint ? `<div class="tg-placement">${[outside,hint].filter(Boolean).join(" ")}</div>` : "") +
         `<div class="tg-summary">${summary}</div>`
       : "";
-    this.shadowRoot.querySelector(".tg-key").innerHTML =
-      rack && cfg.show_legend
-        ? [
-            [STATUS_COLOR.up, t("Aktiv", "Online")],
-            [STATUS_COLOR.down, t("Frakoblet", "Offline")],
-            [STATUS_COLOR.warn, t("Sist sett", "Last seen")],
-            [STATUS_COLOR.stale, t("Siste kjente port", "Last known port"), "tg-line tg-dash"],
-            ["#8394a8", t("Ukjent", "Unknown")],
-            ["#90b6ca", t("Antatt, ukjent port", "Inferred, unknown port"), "tg-line tg-dash"],
-            [LINK_STYLE.fiber.color, "Fiber", "tg-line tg-fiber"],
-            [LINK_STYLE.wifi.color, "Wi-Fi", "tg-line tg-dash"],
-            [LINK_STYLE.virt.color, "VM", "tg-line tg-dash"],
-            ["currentColor", "Ethernet", "tg-eth"],
-            ["currentColor", t("Manuell", "Manual"), "tg-manual"],
-          ]
-            .map(([color, title, style = ""]) => `<span><i class="${style}" style="color:${color}"></i>${title}</span>`)
-            .join("")
-        : "";
   }
 }
 
