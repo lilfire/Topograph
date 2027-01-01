@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.6";
+const CARD_VERSION = "0.8.7";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -574,7 +574,26 @@ function computeRack(tree, opts) {
       cables.push({ node, parent, lane: cables.length, points: [[x1,a.cy],[mid,a.cy],[mid,b.cy],[x2,b.cy]] });
       continue;
     }
-    const ac = opts.show_ports && a.ports?.[node.id], bc = opts.show_ports && b.ports?.[node.id];
+    const outlet = a.ports?.[node.id];
+    const ac = opts.show_ports && outlet, bc = opts.show_ports && b.ports?.[node.id];
+    // Group by the physical jack before taking any rack-to-rack shortcuts.
+    // One collapsed side group is a single destination, even for many MACs.
+    if (outlet?.links.length > 1) {
+      if (handled.has(outlet)) continue;
+      const links = outlet.links.filter(n => n !== parent && pos.has(n.id));
+      if (links.length > 1) {
+        handled.add(outlet);
+        const leader = links.find(n => n.discovery !== "stale") || links[0];
+        const targets = [...new Set(links.map(n => pos.get(n.id)))].sort((p,q) => p.cy - q.cy);
+        const from = ac ? ac.exitY : a.cy;
+        const to = (targets[0].cy + targets.at(-1).cy) / 2;
+        routes[outlet.side].push({
+          node: leader, parent, a, ac, b: targets[0], from, to,
+          members: targets, linkIds: links.map(n => n.id),
+        });
+        continue;
+      }
+    }
     if (a.rack && b.rack && ac && bc) {
       const upper = a.y < b.y ? a : b, lower = upper === a ? b : a;
       const top = upper === a ? ac : bc, bottom = upper === a ? bc : ac;
@@ -585,15 +604,8 @@ function computeRack(tree, opts) {
       }
     }
     const side = b.side ?? a.side ?? ac?.side ?? bc?.side ?? 1;
-    const outlet = a.ports?.[node.id];
-    const shared = a.rack && !b.rack && socketGroups.get(outlet);
-    if (shared && handled.has(outlet)) continue;
-    if (shared && node.discovery === "stale" && shared.some(g => g.node.discovery !== "stale")) continue;
-    if (shared) handled.add(outlet);
-    const members = shared?.length > 1 && !b.cell ? shared.map(g => pos.get(g.node.id)) : null;
-    const destY = members ? (members[0].cy + members.at(-1).cy) / 2 : b.cy;
-    const from = ac ? ac.exitY : a.cy, to = bc ? bc.exitY : destY;
-    routes[side].push({node,parent,a,b,ac,bc,members,from,to});
+    const from = ac ? ac.exitY : a.cy, to = bc ? bc.exitY : b.cy;
+    routes[side].push({node,parent,a,b,ac,bc,from,to});
   }
   routes.forEach((runs, side) => {
     // Runs going down use the outside lanes first. Runs going up use
@@ -601,14 +613,33 @@ function computeRack(tree, opts) {
     runs.sort((p,q) => p.from - q.from || p.to - q.to || p.node.id.localeCompare(q.node.id));
     let inner = 0, outer = runs.length - 1;
     for (const [lane, run] of runs.entries()) {
-      const { node,parent,a,b,ac,bc,members,from,to } = run;
+      const { node,parent,a,b,ac,bc,members,linkIds,from,to } = run;
       const track = edgeX(side, RAIL + 10 + (from < to ? outer-- : inner++) * 7);
       const end = (box, cell, y) => {
-        if (!box.rack) return [[edgeX(side, members ? gap - 21 : gap), y]];
+        if (!box.rack) return [[edgeX(side, gap), y]];
         return cell ? [[cell.x,cell.y],[cell.x,y]] : [[edgeX(side,-18),y]];
       };
-      const points = [...end(a,ac,from),[track,from],[track,to],...end(b,bc,to).reverse()];
-      cables.push({ node,parent,lane,points,members });
+      const points = [...end(a,ac,from),[track,from]];
+      const branches = [];
+      if (members?.length > 1) {
+        // Split outside the rail. A dashed branch shows reachability, not
+        // a claimed direct cable to a particular downstream device.
+        const taps = members.map(box => {
+          const peer = opts.show_ports && box.ports?.[box.node.id];
+          return end(box, peer, peer ? peer.exitY : box.cy).reverse();
+        });
+        const ys = taps.map(path => path[0][1]);
+        const low = Math.min(...ys), high = Math.max(...ys);
+        const junction = members.some(box => box.rack) ? track : edgeX(side, gap - 21);
+        const y = junction === track ? Math.max(low, Math.min(from, high)) : to;
+        if (y !== from) points.push([track, y]);
+        if (junction !== track) points.push([junction, y]);
+        if (low !== high) branches.push([[junction, low], [junction, high]]);
+        for (const tap of taps) branches.push([[junction, tap[0][1]], ...tap]);
+      } else {
+        points.push([track,to],...end(b,bc,to).reverse());
+      }
+      cables.push({ node,parent,lane,points,members,linkIds,branches });
     }
   });
   const pad = 22;
@@ -725,14 +756,15 @@ function renderRack(tree, opts, layout = computeRack(tree, opts)) {
     <rect x="${r.w + 11}" y="${(i + .5) * r.pitch - 5}" width="9" height="12" rx="2" fill="#0a0e13"/></g>`,
   ).join("");
   const wires = cables
-    .map(({ node, parent, lane, points, members }) => {
+    .map(({ node, parent, lane, points, linkIds = [], branches = [] }) => {
       const s = edgeStyle(node, lane, opts);
       const line = points.map((p) => p.join(",")).join(" ");
-      const x = points.at(-1)[0];
-      const fan = members ? `<path d="M${x} ${members[0].cy} V${members.at(-1).cy} ${members.map(m => `M${x} ${m.cy}h${m.side ? 21 : -21}`).join(" ")}" stroke="${esc(s.color)}" stroke-dasharray="3 3" stroke-width="1.6" fill="none"/>` : "";
-      return `<g class="tg-wire" data-from="${esc(parent.id)}" data-to="${esc(node.id)}" data-members="${esc(members?.map(m=>m.node.id).join(" ") || "")}">
+      const paths = branches.map(path => "M" + path.map(p => p.join(",")).join(" L")).join(" ");
+      const fan = paths ? `<path class="tg-branches" d="${paths}" stroke="${esc(s.color)}" stroke-dasharray="3 3" stroke-width="1.6" fill="none"/>` : "";
+      const label = linkIds.length ? linkIds.length + (opts.nb ? " enheter via porten" : " devices via port") : node.name;
+      return `<g class="tg-wire" data-from="${esc(parent.id)}" data-to="${esc(node.id)}" data-members="${esc(linkIds.join(" "))}">
       ${fan}
-      <title>${esc([parent.name, node.port, node.name, node.manual_link ? "Manual" : ""].filter(Boolean).join(" · "))}</title>
+      <title>${esc([parent.name, node.port, label, node.manual_link && !linkIds.length ? "Manual" : ""].filter(Boolean).join(" · "))}</title>
       <polyline points="${line}" stroke="#11151b" stroke-width="4" fill="none"/>
       <polyline points="${line}" stroke="${esc(s.color)}" stroke-width="2.2" fill="none" stroke-linejoin="round" stroke-dasharray="${s.dash || "none"}"/>
       ${[points[0], points[points.length - 1]].map(([x, y]) => `<rect x="${x - 4}" y="${y - 4}" width="8" height="8" fill="${esc(s.color)}" stroke="#11151b"/>`).join("")}
@@ -753,7 +785,7 @@ function renderRack(tree, opts, layout = computeRack(tree, opts)) {
     ${rackBoxes.map((b) => rackBoxMarkup(b, opts)).join("")}
     <g class="tg-cables">${wires}</g>
     ${bundles.map(({x,cy,w,cell,groups,key,expanded}) => `
-      <g class="tg-bundle" data-bundle="${esc(key)}" role="button" tabindex="0" aria-expanded="${expanded ? "true" : "false"}">
+      <g class="tg-bundle" data-bundle="${esc(key)}" data-socket="${esc(groups.map(g => g.node.id).join(" "))}" role="button" tabindex="0" aria-expanded="${expanded ? "true" : "false"}">
         <rect x="${x}" y="${cy-26}" width="${w}" height="52" fill="#202933" stroke="#7997ad" rx="8"/>
         <text x="${x+13}" y="${cy-4}" font-size="14" font-weight="700" fill="#eef7ff">${esc(cell.label)}</text>
         <text x="${x+13}" y="${cy+14}" font-size="12" fill="#b7cbe1">${groups.length} ${opts.nb ? "enheter via porten" : "devices via port"}</text>
@@ -986,13 +1018,15 @@ class TopographCard extends HTMLElement {
       const id = ev.target.closest("[data-id]")?.dataset.id;
       const socket = ev.target.closest("[data-socket]")?.dataset.socket;
       const target = socket ? socket.split(" ") : null;
-      if (!id || this._drag) return;
-      for (const wire of this._wrap.querySelectorAll(".tg-wire"))
-        wire.style.opacity = (target ? target.includes(wire.dataset.to) :
-          [wire.dataset.from, wire.dataset.to, ...(wire.dataset.members || "").split(" ")].includes(id)) ? 1 : 0.13;
+      if ((!id && !target) || this._drag) return;
+      for (const wire of this._wrap.querySelectorAll(".tg-wire")) {
+        const endpoints = [wire.dataset.to, ...(wire.dataset.members || "").split(" ")];
+        wire.style.opacity = (target ? target.some(key => endpoints.includes(key)) :
+          wire.dataset.from === id || endpoints.includes(id)) ? 1 : 0.13;
+      }
     });
     this._wrap.addEventListener("pointerout", (ev) => {
-      if (ev.target.closest("[data-id]"))
+      if (ev.target.closest("[data-id], [data-bundle]"))
         for (const wire of this._wrap.querySelectorAll(".tg-wire")) wire.style.opacity = "";
     });
     this._built = true;

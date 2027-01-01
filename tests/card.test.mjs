@@ -252,6 +252,50 @@ check("shared SFP port expands without duplicating a cable or mixing copper bank
   assert.equal(expanded.cables[0].members.length,12);
 });
 
+check("one SFP cable spans fixed, suggested and grouped destinations", () => {
+  const clients = Array.from({length:6}, (_,i) => ({
+    id:"guest"+i, parent:"core", port:"sfp-sfpplus3", link_type:"eth",
+  }));
+  const fixed = {...clients[0],id:"storage",rack_unit:3,peer_port:"ether1"};
+  const suggested = {...clients[0],id:"backup",role:"File server"};
+  const opts = {...OPTS,auto_rack:true};
+  for (const children of [[fixed,...clients,suggested],[...clients,suggested,fixed],[suggested,fixed,...clients]]) {
+    const tree = {id:"wan",children:[{id:"core",rack_unit:1,port_count:48,children}]};
+    const [group] = T.computeRack(tree,opts).bundles;
+    for (const open of [true,false]) {
+      const cfg = {...opts,expanded:new Set(open ? [group.key] : [])};
+      const layout = T.computeRack(tree,cfg);
+      assert.equal(layout.rackBoxes.length,3);
+      assert.equal(layout.cables.length,1);
+      const [c] = layout.cables;
+      assert.equal(c.linkIds.length,8);
+      assert.equal(c.members.length,open ? 8 : 3);
+      const socket=layout.rackBoxes[0].ports.storage;
+      assert.equal(c.points[0][0],socket.x);
+      assert.equal(c.points[0][1],socket.y);
+      assert.ok(c.branches.every(path=>path[0][0] > layout.rack.w));
+      const peer=layout.rackBoxes.find(b=>b.node===fixed).ports.storage;
+      assert.ok(c.branches.some(path=>path.at(-1)[0]===peer.x && path.at(-1)[1]===peer.y));
+      const svg=T.renderRack(tree,cfg,layout);
+      assert.equal(svg.match(/class="tg-wire"/g).length,1);
+      assert.ok(svg.includes('class="tg-branches"') && !/NaN|undefined/.test(svg));
+    }
+  }
+});
+
+check("two adjacent rack links on one outlet share the same exit, independent ports do not merge", () => {
+  const make=(id,unit,port)=>({id,rack_unit:unit,port,peer_port:"ether1",link_type:"eth"});
+  const tree={id:"wan",children:[{id:"sw",rack_unit:1,port_count:24,children:[
+    make("a",2,"ether2"),make("b",3,"ether2"),make("c",4,"ether4")
+  ]}]};
+  for (const show_ports of [true,false]) {
+    const layout=T.computeRack(tree,{...OPTS,show_ports});
+    assert.equal(layout.cables.length,2);
+    const shared=layout.cables.find(c=>c.linkIds?.length===2);
+    assert.ok(shared.branches.every(path=>path[0][0]<0));
+  }
+});
+
 check("unlocated clients stay off the rack, manual and placed nodes stay visible", () => {
   const pending = {id:"pending",name:"Cached phone",observed_via:["Lease"],link_type:"unknown"};
   const ssdp = {id:"ssdp",name:"Media",observed_via:["SSDP"],status:"up",link_type:"unknown"};
