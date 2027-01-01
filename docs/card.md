@@ -59,7 +59,7 @@ The Docker filter matches leaf devices whose MAC is `02:42` followed by the four
 
 ## Device types and icons
 
-Open **Edit rack → select a device → Device type**. **Automatic** shows the type suggested by the role, model, name and VM classification. You can select any of the same 24 types by name, including **Tablet**. The type appears in the device tooltip and the switch client list. It leaves the measured network role, VM filter and cabling unchanged.
+Open **Edit rack → select a device → Device type**. **Automatic** shows the type suggested by the role, model, name and VM classification. You can select any suggested type by name, including **Tablet** and **Heat pump**. The type appears in the device tooltip and the switch client list. It leaves the measured network role, VM filter and cabling unchanged.
 
 **Icon** defaults to **Match device type**. Pick a different symbol to preview it independently of the type. **Save** stores your choices across cards using the same map. **Cancel** discards the preview. To restore automatic selection for both fields, choose **Automatic** under **Device type** and **Match device type** under **Icon**. All icons are bundled with the card.
 
@@ -106,6 +106,7 @@ In **Edit rack**, select a device, choose **Home Assistant entity** and save. Th
 | Tablet | `device_tracker`, `media_player` |
 | Sensor or printer | `sensor`, `binary_sensor` |
 | EV charger | `sensor`, `switch`, `number` |
+| Heat pump | `climate` |
 | Sprinkler | `valve`, `switch` |
 
 The link is optional and stored locally on the map. It does not change discovery, port assignment or online status. A missing or incompatible entity cannot open. The picker and links require the Topograph WebSocket subscription. The topology sensor fallback contains no entity links.

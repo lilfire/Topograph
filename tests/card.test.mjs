@@ -153,7 +153,29 @@ check("icons use equipment roles and descriptive hints without guessing from a p
   ]) assert.equal(T.suggestedType(node), expected);
   const picker = T.iconPicker({name:"Camera",icon:"printer"},true);
   assert.ok(picker.includes("Følg enhetstype · Kamera") && picker.includes('aria-label="Skriver" checked'));
-  assert.equal((picker.match(/name="icon"/g)||[]).length,25);
+  assert.equal((picker.match(/name="icon"/g)||[]).length,26);
+});
+
+check("heat pumps have a selectable icon and climate link without guessing from the vendor", () => {
+  for (const name of ["Varmepumpe stue","varmepumpen","Heat-Pump_2","heatpump01"]) {
+    assert.equal(T.suggestedType({name}),"heat-pump");
+  }
+  assert.equal(T.suggestedType({model:"Heat Pump"}),"heat-pump");
+  const device={id:"unit",name:"HMS",name_from_vendor:true};
+  assert.equal(T.suggestedType(device),"unknown");
+  device.device_type="heat-pump";
+  assert.ok(T.typePicker(device,true).includes('value="heat-pump" selected>Varmepumpe'));
+  assert.ok(T.typePicker(device,false).includes('value="heat-pump" selected>Heat pump'));
+  assert.ok(T.iconPicker(device,true).includes("Følg enhetstype · Varmepumpe"));
+  const fields=T.editorFields(device,{mounted:false});
+  assert.ok(fields.entity && !fields.location && !fields.bays && !fields.hosts);
+  const states={"climate.demo":{attributes:{friendly_name:"Lab heating"}},"sensor.temperature":{}};
+  const options=T.entityChoices(states,"heat-pump");
+  assert.equal(options.length,1);
+  assert.equal(options[0].id,"climate.demo");
+  T.bindEntity(device,"climate.demo",states);
+  assert.equal(device.entityName,"Lab heating");
+  assert.ok(T.renderRack({id:"wan",children:[device]},OPTS).includes('data-icon="heat-pump"'));
 });
 
 check("every suggested category is selectable by name, including tablets", () => {

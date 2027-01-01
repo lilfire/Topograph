@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.32";
+const CARD_VERSION = "0.8.33";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -810,6 +810,7 @@ const ICONS = {
   bulb: ["Lyspære","Light","M9 16c0-3-4-3-4-8a7 7 0 1 1 14 0c0 5-4 5-4 8z M9 19h6 M11 22h2"],
   sprinkler: ["Vanning","Sprinkler","M10 22V12h4v10 M8 12h8 M12 8V6m0-3V2 M8 8L6 6M3 5H2 M16 8l2-2m3-1h1 M6 11H3m15 0h3"],
   charger: ["Elbillader","EV charger","M3 21V5q0-3 3-3h7q3 0 3 3v16z M11 6l-4 6h5l-4 6 M16 12h2q1 0 1 2v2a1.5 1.5 0 0 0 3 0V8l-3-3"],
+  "heat-pump": ["Varmepumpe","Heat pump","M4 3h16a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z M5 13V9.5h14V13 M17 6h2 M8 16q0 3-3 4 M12 16v5 M16 16q0 3 3 4"],
   vacuum: ["Robotstøvsuger","Robot vacuum","M2 12a10 10 0 1 0 20 0 10 10 0 1 0-20 0 M4 13q8 11 16 0 M9 9a3 3 0 1 0 6 0 3 3 0 1 0-6 0"],
   speaker: ["Høyttaler","Speaker","M6 2h12q2 0 2 2v16q0 2-2 2H6q-2 0-2-2V4q0-2 2-2 M8 15a4 4 0 1 0 8 0 4 4 0 1 0-8 0 M11 6a1 1 0 1 0 2 0 1 1 0 1 0-2 0"],
   tv: ["TV","TV","M2 4h20v14H2z M8 21h8 M12 18v3 M5 8l2-1m-2 5 5-4"],
@@ -836,6 +837,7 @@ const ICON_HINTS = [
   ["bridge", /\bhue\b.*(?:bridge|bro)|\b(?:philips hue|hue bridge|hue bro)\b/],
   ["sprinkler", /\b(?:gardena|sprinkler|irrigation|vanning)\b/],
   ["charger", /\b(?:easee|zaptec|wallbox|ev charger|elbillader)\b/],
+  ["heat-pump", /\b(?:varme ?pumpe(?:n|r)?|heat ?pump)(?=\b|\d)/],
   ["vacuum", /roborock|roomba|vacuum|robotstøvsuger/],
   ["home", /home ?assistant|zigbee|deconz|phoscon|slzb/],
   ["speaker", /speaker|sonos|audiocast|homepod|google home|nest (?:mini|audio)|høyttaler/],
@@ -901,6 +903,7 @@ const ENTITY_DOMAINS = {
   camera:["camera"], bulb:["light"], vacuum:["vacuum"],
   speaker:["media_player"], tv:["media_player"], sprinkler:["valve","switch"],
   sensor:["sensor","binary_sensor"], charger:["sensor","switch","number"],
+  "heat-pump":["climate"],
   phone:["device_tracker"], watch:["device_tracker"], tablet:["device_tracker","media_player"],
   laptop:["device_tracker"], desktop:["device_tracker"], printer:["sensor","binary_sensor"],
 };
