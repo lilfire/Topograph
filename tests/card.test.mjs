@@ -269,6 +269,23 @@ check("zero front bays keeps the server face while clearing restores eight trays
   }
 });
 
+check("disk entity values stay on the right server and slot, with escaped labels", () => {
+  const tree={id:"wan",children:[1,2].map(i=>({
+    id:"storage"+i,rack_unit:i*4-3,size_u:4,device_type:"server",drive_bays:16,
+  }))};
+  const opts={...OPTS,rack_units:8,bayLinks:{storage2:{"3":"sensor.temp","16":"sensor.gone"}},
+    bayStates:{"sensor.temp":{state:"35",attributes:{friendly_name:"Disk <3>",unit_of_measurement:"°C"}}}};
+  const svg=T.renderRack(tree,opts);
+  assert.equal((svg.match(/Disk &lt;3&gt;/g)||[]).length,2);
+  assert.ok(!svg.includes("Disk <3>") && svg.includes(">35 °C</text>"));
+  assert.ok(svg.includes('aria-label="Drive bay 3 · Disk &lt;3&gt; · sensor.temp · 35 °C"'));
+  assert.ok(svg.includes("Drive bay 16 · sensor.gone · Missing"));
+  assert.equal((svg.match(/aria-haspopup="dialog"/g)||[]).length,1);
+  assert.ok(!T.renderRack(tree,{...opts,tap_action:"none"}).includes('aria-haspopup="dialog"'));
+  tree.children[1].drive_bays=2;
+  assert.ok(!T.renderRack(tree,opts).includes("sensor.temp"));
+});
+
 check("server panels stay inside the faceplate even with wide cable lanes", () => {
   for (const size of [1, 2, 4]) {
     const storage = {id:"storage", name:"Example storage server", ip:"192.0.2.4",
@@ -843,6 +860,44 @@ check("entity shortcuts preserve network identity, connectivity and custom names
   const incompatible={device_type:"vacuum"};
   T.bindEntity(incompatible,id,states);
   assert.ok(!incompatible.linkedEntity);
+});
+
+check("assigned guests use separate visibility filters and keep measured data intact", () => {
+  const host={id:"lab",rack_unit:2,port:"4",device_type:"server",vm_host:true,docker_host:true};
+  const sw={id:"edge",rack_unit:1,role:"Switch",port_count:8,children:[host,
+    {id:"app",port:"4",link_type:"eth"}, {id:"db",port:"4",link_type:"eth"}]};
+  const tree={id:"wan",children:[sw]};
+  const before=JSON.stringify(tree);
+  for (const vm of [true,false]) for (const docker of [true,false]) {
+    const opts={...OPTS,rack_units:3,guestLinks:{lab:{app:"docker",db:"vm"}},
+      show_virtual:vm,show_docker:docker};
+    const view=T.visibleTree(tree,opts);
+    assert.equal(view.vms,vm?0:1);
+    assert.equal(view.docker,docker?0:1);
+    const guests=view.tree.children[0].children[0].children;
+    assert.equal(guests.length,Number(vm)+Number(docker));
+    assert.ok(guests.every(g=>g.parent==="lab" && g.link_type==="virt" && !g.port));
+    const rack=T.computeRack(view.tree,opts);
+    assert.equal(rack.cables.filter(c=>c.parent.id==="lab").length,guests.length);
+    assert.equal(T.computeLayout(view.tree,opts).nodes.length,3+guests.length);
+  }
+  assert.equal(JSON.stringify(tree),before);
+  assert.equal(T.visibleTree(tree,OPTS).tree.children[0].children[1].port,"4");
+});
+
+check("automatic VM ownership and manual wiring take priority over old assignments", () => {
+  const tree={id:"wan",children:[
+    {id:"auto",children:[{id:"vm",link_type:"virt"}]},
+    {id:"saved",device_type:"server",vm_host:true},
+    {id:"wired",link_type:"eth",port:"2",manual_link:true},
+  ]};
+  const opts={...OPTS,guestLinks:{saved:{vm:"vm",wired:"vm"}}};
+  const [auto,saved,wired]=T.visibleTree(tree,opts).tree.children;
+  assert.equal(auto.children[0].id,"vm");
+  assert.equal(saved.children.length,0);
+  assert.equal(wired.port,"2");
+  const hidden=T.visibleTree(tree,{...opts,show_virtual:false}).tree.children[0];
+  assert.equal(T.deviceType(hidden),"server");
 });
 
 check("both host roles are available on servers without changing guest filters", () => {

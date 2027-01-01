@@ -224,6 +224,15 @@ def build_topology(
                 client.link_type = "unknown"
             ap_node.children.append(client)
 
+    if observations is not None:
+        lease_hints = [
+            Observation(ip, lease_sources[mac], mac=mac, name=name)
+            for mac, (ip, name) in leases.items()
+            if ip
+        ]
+        _add_sightings(root, [*observations, *hints, *lease_hints])
+        _downstream_switches(root, sources, results)
+
     # Attach virtual machines / containers under their host node (from a
     # hypervisor driver). The host is matched by node id, then by name.
     for result in results:
@@ -231,9 +240,25 @@ def build_topology(
             host = _find(root, vm.host_id) or _find_by_name(root, vm.host_id)
             if host is None:
                 continue
+            key = _node_id(vm.mac, vm.ip) if (vm.mac or vm.ip) else f"vm_{vm.name}"
+            existing = _find(root, key)
+            if existing is not None:
+                # A guest NIC may already be visible in the switch's MAC table.
+                if (
+                    existing is host or existing.children or existing.link_type == "virt"
+                    or existing.role in ("Router", "Switch", "Access point")
+                ):
+                    continue
+                _reparent(root, existing, host.id, None)
+                existing.port = existing.peer_port = existing.speed = existing.band = None
+                existing.poe = None
+                existing.link_type = "virt"
+                existing.name = vm.name
+                existing.ip = vm.ip or existing.ip
+                continue
             host.children.append(
                 Node(
-                    id=_node_id(vm.mac, vm.ip) if (vm.mac or vm.ip) else f"vm_{vm.name}",
+                    id=key,
                     name=vm.name,
                     ip=vm.ip,
                     mac=vm.mac,
@@ -245,14 +270,6 @@ def build_topology(
                 )
             )
 
-    if observations is not None:
-        lease_hints = [
-            Observation(ip, lease_sources[mac], mac=mac, name=name)
-            for mac, (ip, name) in leases.items()
-            if ip
-        ]
-        _add_sightings(root, [*observations, *hints, *lease_hints])
-        _downstream_switches(root, sources, results)
     apply_overrides(root, overrides, manual_nodes, placements)
     return root
 

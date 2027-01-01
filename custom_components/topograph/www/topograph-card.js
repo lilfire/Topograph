@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.29";
+const CARD_VERSION = "0.8.30";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -84,7 +84,7 @@ function countLeaves(node, showVirtual) {
 function childrenOf(node, showVirtual) {
   const kids = node.children || [];
   if (showVirtual) return kids;
-  return kids.filter((k) => k.link_type !== "virt");
+  return kids.filter((k) => k.link_type !== "virt" || k.guestKind === "docker");
 }
 
 function computeLayout(tree, opts) {
@@ -530,7 +530,7 @@ function computeRack(tree, opts) {
             : 3;
     const candidates = entries
       .map((e) => e.node)
-      .filter((n) => !n.rack_unit && !n.rack_hidden && rank(n) < 3)
+      .filter((n) => !n.rack_unit && !n.rack_hidden && n.link_type !== "virt" && rank(n) < 3)
       .sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id));
     for (const node of candidates) {
       const size = Math.max(1, node.size_u || 1);
@@ -857,11 +857,13 @@ const ICON_HINTS = [
 ];
 
 function suggestedType(n) {
+  if (n.guestKind === "docker") return "chip";
   if (n.id === "wan") return "cloud";
   if (vmMatch(n)) return "vm";
   const role = String(n.role || "").toLowerCase();
   const primary = {switch:"switch", router:"router", "access point":"ap", printer:"printer", "file server":"server"};
   if (Object.hasOwn(primary,role)) return primary[role];
+  if (n.autoHost) return "server";
   const hint = [n.model,n.name,role].join(" ").toLowerCase().replace(/[-_]+/g," ");
   return ICON_HINTS.find(([,pattern]) => pattern.test(hint))?.[0] ||
     (role === "media player" ? "speaker" : "unknown");
@@ -877,7 +879,7 @@ function deviceType(n) {
   return iconKey(n.device_type) || suggestedType(n);
 }
 
-// A server may host both workloads. These labels do not identify its guests.
+// A server may host both workloads.
 const HOST_ROLES = [
   {key:"vm_host", nb:"VM-vert", en:"VM host", color:"#cbb5ff"},
   {key:"docker_host", nb:"Docker-vert", en:"Docker host", color:"#75dafa"},
@@ -908,21 +910,99 @@ function matchesEntity(type, id) {
 }
 
 function entityChoices(states, type) {
-  return Object.keys(states).filter(id => matchesEntity(type,id)).map(id => {
+  return Object.keys(states).filter(id => type === undefined || matchesEntity(type,id)).map(id => {
     const name = states[id]?.attributes?.friendly_name;
     return {id, label:name && name !== id ? name + " · " + id : id};
   }).sort((a,b) => a.label.localeCompare(b.label));
 }
 
-function entityOptions(choices, selected, query, nb) {
+function entityOptions(choices, selected, query, nb, limit=Infinity) {
   const search = query.trim().toLowerCase();
   const rows = choices.filter(c => c.id === selected || c.label.toLowerCase().includes(search));
+  const truncated = rows.length > limit;
+  if (truncated) {
+    const current = rows.find(c => c.id === selected);
+    rows.length = limit;
+    if (current && !rows.includes(current)) rows.unshift(current);
+  }
   if (selected && !rows.some(c => c.id === selected)) {
     rows.unshift({id:selected,label:(nb ? "Inaktiv kobling" : "Inactive link") + " · " + selected});
   }
   return `<option value="">${nb ? "Ingen kobling" : "No link"}</option>` +
     rows.map(({id,label}) => `<option value="${esc(id)}" ${id===selected ? "selected" : ""}>${esc(label)}</option>`).join("") +
+    (truncated ? `<option disabled>${nb ? "Søk for å se flere" : "Search to find more"}</option>` : "") +
     (rows.length ? "" : `<option disabled>${nb ? "Ingen treff" : "No matches"}</option>`);
+}
+
+// One searchable picker serves all numbered slots, even with thousands of entities.
+function bayEditor(field, saved, states, nb, refresh) {
+  const buttons = field.querySelector("[data-slots]");
+  const label = field.querySelector("legend");
+  const search = field.querySelector("input");
+  const select = field.querySelector("select");
+  const draft = {...saved};
+  const title = i => (nb ? "Diskplass " : "Drive bay ") + String(i).padStart(2,"0");
+  let active = 1, count = 0, choices;
+  function options() {
+    select.innerHTML = entityOptions(choices,draft[active],search.value,nb,150);
+  }
+  function paint() {
+    label.textContent = title(active) + (nb ? " · Home Assistant-entitet" : " · Home Assistant entity");
+    select.setAttribute("aria-label",label.textContent);
+    for (const b of buttons.children) {
+      const slot = Number(b.dataset.slot);
+      b.setAttribute("aria-pressed",String(slot === active));
+      b.toggleAttribute("data-linked",!!draft[slot]);
+      b.title = title(slot) + " · " + (draft[slot] || (nb ? "Ingen kobling" : "No link"));
+      b.setAttribute("aria-label",b.title);
+    }
+  }
+  function choose(slot) {
+    if (!slot || slot > count) return;
+    active = slot;
+    search.value = "";
+    paint();
+    options();
+  }
+  buttons.onclick = ev => {
+    const slot = Number(ev.target.closest("[data-slot]")?.dataset.slot);
+    if (slot) { choose(slot); refresh(); }
+  };
+  search.oninput = options;
+  search.onkeydown = ev => {
+    if (ev.key === "Enter") { ev.preventDefault(); select.focus(); }
+  };
+  select.onchange = () => {
+    draft[active] = select.value || null;
+    paint();
+    refresh();
+  };
+  return {
+    draft,
+    get active() { return count ? active : null; },
+    focus(slot) {
+      if (!count) return;
+      choose(slot);
+      refresh();
+      field.scrollIntoView({block:"nearest"});
+      buttons.children[active-1].focus({preventScroll:true});
+    },
+    setCount(next) {
+      field.hidden = field.disabled = !next;
+      if (count === next) return;
+      count = next;
+      if (!count) return;
+      choices ??= entityChoices(states);
+      search.hidden = choices.length <= 10;
+      buttons.innerHTML = Array.from({length:count},(_,i) =>
+        `<button type="button" data-slot="${i+1}">${String(i+1).padStart(2,"0")}</button>`).join("");
+      choose(Math.min(count,active));
+    },
+    changes() {
+      return Object.fromEntries(Object.entries(draft).filter(([slot,id]) =>
+        Number(slot) <= count && id !== (saved[slot] ?? null)));
+    },
+  };
 }
 
 function bindEntity(node, id, states) {
@@ -989,7 +1069,7 @@ function rackLabels(node, x, y, width, opts, light = false, detail = "", server 
   const name = node.entityName || (light && node.model && /^(switch|router)$/i.test(node.name) ? node.model : node.name) || node.ip || node.id;
   const sub = [addressLabel(node, opts.nb), node.model, node.mac, node.vendor].find((t) => t && t !== name);
   const port = server && /^\d+$/.test(node.port) ? "Port " + node.port : node.port;
-  const text = detail || (node.last_seen ?
+  const text = detail || (node.guestKind === "docker" ? "Docker" : node.link_type === "virt" ? "VM" : node.last_seen ?
     [port, seenLabel(node, opts.nb, true)].filter(Boolean).join(" · ") :
     node.discovery === "stale" && node.status === "warn" ?
     [opts.nb ? "Sist sett" : "Last seen", port].filter(Boolean).join(" · ") :
@@ -1077,20 +1157,36 @@ function driveLayout(count, units, width, height) {
   });
 }
 
-function driveTray({x,y,w,h,number}, nb) {
+function driveTray({x,y,w,h,number}, opts, serverId) {
+  const {nb, bayLinks, bayStates, edit} = opts;
+  const id = bayLinks?.[serverId]?.[number];
+  const state = id && bayStates?.[id];
+  const selected = opts.bayFocus?.id === serverId && opts.bayFocus.slot === number;
+  const interactive = edit ? !!bayLinks : state && opts.tap_action !== "none";
+  const value = state ? [state.state,state.attributes?.unit_of_measurement].filter(Boolean).join(" ")
+    : id ? (nb ? "Mangler" : "Missing") : "";
+  const title = [(nb ? "Diskplass " : "Drive bay ") + number,state?.attributes?.friendly_name,id,value]
+    .filter(Boolean).join(" · ");
   const compact = w < 80;
   const tag = String(number).padStart(2,"0");
   const latch = w >= 140 ? 34 : 22;
   const font = w >= 140 ? 16 : 12;
   const ventX = compact ? 4 : 32, ventY = compact ? 21 : 6;
-  return `<g data-bay="${number}" transform="translate(${x} ${y})">
-    <title>${nb ? "Diskplass" : "Drive bay"} ${number}</title>
-    <rect width="${w}" height="${h}" rx="4" fill="url(#tg-tray)" stroke="#080c10" stroke-width="2"/>
+  const ink = state && !["unknown","unavailable"].includes(state.state) ? "#6ce4ff" : "#abb5bd";
+  const showValue = id && !compact && h >= 26 && w-ventX-latch >= 54;
+  return `<g data-bay="${number}" transform="translate(${x} ${y})"${interactive ?
+    ` role="button" tabindex="0" aria-haspopup="dialog" aria-label="${esc(title)}"` : ""}>
+    <title>${esc(title)}</title>
+    <rect width="${w}" height="${h}" rx="4" fill="url(#tg-tray)" stroke="${selected ? "#6ce4ff" : "#080c10"}" stroke-width="2"/>
     <path d="M4 1h${w-8}" stroke="#657381"/>
     <rect x="${ventX}" y="${ventY}" width="${w-ventX-(compact ? 4 : latch+4)}" height="${h-ventY-6}"
       rx="2" fill="url(#tg-vent)" stroke="#11171e"/>
     <text x="${compact ? w/2 : 16}" y="${compact ? 15 : h/2+font*.35}" text-anchor="middle"
-      font-family="monospace" font-size="${font}" font-weight="600" fill="#d7e2ec">${tag}</text>
+      font-family="monospace" font-size="${font}" font-weight="600" fill="${id ? ink : "#d7e2ec"}">${tag}</text>
+    ${showValue ? `<rect x="${ventX}" y="${h/2-9}" width="${w-ventX-latch-4}" height="18" rx="3" fill="#101a22"/>
+      <text x="${(ventX+w-latch-4)/2}" y="${h/2+4}" text-anchor="middle" font-size="12" font-family="monospace"
+        fill="${ink}">${clipped(value,Math.floor((w-ventX-latch-8)/8))}</text>` :
+      id ? `<circle cx="${w-7}" cy="7" r="3" fill="${ink}"/>` : ""}
     ${compact ? "" : `<rect x="${w-latch}" y="4" width="${latch-4}" height="${h-8}" rx="3" fill="#151c24" stroke="#4d5966"/>
       <circle cx="${w-latch/2-2}" cy="${h/2}" r="${latch/4}" stroke="#687787" fill="#303b46"/>
       <path d="M${w-latch/2-2} ${h/2-3}v6" stroke="#0a1016" stroke-width="2"/>`}
@@ -1106,7 +1202,7 @@ function serverFace(box, opts, detail, color) {
   const units = node.size_u || 1;
   const bays = Number.isInteger(node.drive_bays) && node.drive_bays >= 0 && node.drive_bays <= 16
     ? node.drive_bays : 8;
-  const trays = driveLayout(bays,units,grilleW,h-20).map(slot => driveTray(slot,opts.nb)).join("");
+  const trays = driveLayout(bays,units,grilleW,h-20).map(slot => driveTray(slot,opts,node.id)).join("");
   const caption = opts.nb ? (bays === 1 ? "diskplass" : "diskplasser") : (bays === 1 ? "drive bay" : "drive bays");
   const roles = hostRoles(node);
   const compact = units === 1 && roles.length > 0;
@@ -1298,6 +1394,7 @@ const VM_PREFIXES = new Set([
 ]);
 
 function vmMatch(node) {
+  if (node.guestKind === "docker") return false;
   if (node.link_type === "virt") return true;
   if (node.is_vm != null) return node.is_vm;
   if (node.manual_link || node.access_driver || node.pending || node.children?.length ||
@@ -1315,7 +1412,7 @@ function editorFields(node, {mounted, vm, manual, kind, hasGrid}) {
   };
   const suggested = suggestedType(draft);
   const type = iconKey(node.device_type) || suggested;
-  const virtual = vmMatch(draft) || type === "vm";
+  const virtual = !!node.guestKind || vmMatch(draft) || type === "vm";
   const network = ["switch","router","ap"].includes(type) ||
     (type === "unknown" && (!!node.port_count || !!node.children?.some(c => c.port && ["eth","fiber"].includes(c.link_type))));
   const inRack = mounted && !virtual;
@@ -1324,7 +1421,7 @@ function editorFields(node, {mounted, vm, manual, kind, hasGrid}) {
     entity: node.role !== "Switch" && Object.hasOwn(ENTITY_DOMAINS,type),
     inRack, canMount: !virtual,
     location: !virtual && LOCATION_TYPES.has(type),
-    hosts: type === "server",
+    hosts: type === "server" && !node.guestKind,
     bays: inRack && type === "server" && !hasGrid,
     color: !virtual && (inRack || network || type === "server" || !!node.face_color),
     count: inRack && network,
@@ -1332,11 +1429,147 @@ function editorFields(node, {mounted, vm, manual, kind, hasGrid}) {
   };
 }
 
+function assignableGuest(node, hostId) {
+  return node.id !== hostId && !node.children?.length && !node.manual_link && !node.pending &&
+    !node.access_driver && !node.vm_host && !node.docker_host && node.link_type !== "virt" &&
+    !["Switch","Router","Access point"].includes(node.role);
+}
+
+// Build choices from the complete subscription, before either visibility filter.
+function guestChoices(tree, hostId, links) {
+  const entries = flatten(tree,true);
+  const host = entries.find(e => e.node.id === hostId);
+  const saved = links[hostId] || {};
+  const owners = new Map();
+  for (const [owner,items] of Object.entries(links)) {
+    for (const id of Object.keys(items)) owners.set(id,owner);
+  }
+  const choices = new Map();
+  for (const {node,parent} of entries) {
+    const id = node.id;
+    const detected = node.link_type === "virt" && parent.id === hostId;
+    const owner = owners.get(id);
+    if (!detected && !saved[id] && (!assignableGuest(node,hostId) || links[id])) continue;
+    const guess = detected || vmMatch(node) || node.device_type === "vm" ? "vm" :
+      node.is_vm == null && dockerMatch(node,parent.children) ? "docker" : null;
+    const shared = !!node.port && parent === host?.parent && node.port === host.node.port;
+    const name = node.name || node.ip || node.mac || id;
+    const detail = [node.ip || node.last_ip,node.mac].filter(v => v && v !== name).join(" · ");
+    const other = owner && owner !== hostId ? entries.find(e => e.node.id === owner)?.node.name || owner : null;
+    choices.set(id,{id,name,detail,guess,shared,detected,manual:node.manual_link,other});
+  }
+  for (const id of Object.keys(saved)) {
+    if (!choices.has(id)) choices.set(id,{id,name:id,missing:true});
+  }
+  return [...choices.values()].sort((a,b) => Number(!!b.shared)-Number(!!a.shared) || a.name.localeCompare(b.name));
+}
+
+function guestEditor(form, tree, hostId, links, nb) {
+  const t = (no,en) => nb ? no : en;
+  const saved = links?.[hostId] || {};
+  const draft = new Map(Object.entries(saved));
+  const sections = [...form.querySelectorAll("[data-guests]")];
+  let choices;
+  function paint(section) {
+    const kind = section.dataset.guests;
+    const query = section.querySelector("input[type=search]").value.toLowerCase().trim();
+    const all = section.querySelector("[data-all]").checked;
+    const list = section.querySelector("[data-list]");
+    const rows = [];
+    let total = 0;
+    for (const c of choices) {
+      const assigned = c.detected ? "vm" : draft.get(c.id);
+      if (assigned && assigned !== kind) continue;
+      if (assigned) total++;
+      if (!assigned && !all && !query && c.guess !== kind) continue;
+      if (query && ![c.name,c.detail,c.id].join(" ").toLowerCase().includes(query)) continue;
+      const note = c.detected ? (c.manual ? t("Manuell kabling","Manual cable") : t("Automatisk","Automatic")) :
+        c.missing ? t("Ikke sett i siste søk","Not seen in latest scan") :
+        c.other ? t("Tildelt ","Assigned to ") + c.other :
+        c.shared ? t("Samme switchport","Same switch port") : "";
+      const label = [c.detail,note].filter(Boolean).join(" · ");
+      rows.push(`<label class="tg-pin"><input type="checkbox" data-guest="${esc(c.id)}"
+        ${assigned ? "checked" : ""} ${c.detected || c.other ? "disabled" : ""}/>
+        <span>${esc(c.name)}${label ? `<small>${esc(label)}</small>` : ""}</span></label>`);
+    }
+    section.querySelector("summary span").textContent = String(total);
+    list.innerHTML = rows.join("") || `<small>${t("Ingen treff. Søk eller vis andre enheter.","No matches. Search or show other devices.")}</small>`;
+  }
+  for (const section of sections) {
+    const search = section.querySelector("input[type=search]");
+    search.oninput = () => paint(section);
+    search.onkeydown = ev => { if (ev.key === "Enter") ev.preventDefault(); };
+    section.onchange = ev => {
+      const id = ev.target.dataset.guest;
+      if (!id) { if (ev.target.hasAttribute("data-all")) paint(section); return; }
+      if (ev.target.checked) draft.set(id,section.dataset.guests);
+      else draft.delete(id);
+      for (const s of sections) if (!s.hidden) paint(s);
+      const next = [...section.querySelectorAll("[data-guest]")].find(el => el.dataset.guest === id);
+      (next || search).focus({preventScroll:true});
+    };
+  }
+  return {
+    update(enabled) {
+      for (const section of sections) {
+        const active = enabled && !!links && form.elements[section.dataset.guests+"_host"].checked;
+        if (active && section.hidden) {
+          choices ??= guestChoices(tree,hostId,links);
+          paint(section);
+        }
+        section.hidden = !active;
+      }
+    },
+    changes() {
+      const patch = Object.create(null);
+      for (const id of new Set([...Object.keys(saved),...draft.keys()])) {
+        const kind = draft.get(id);
+        if (kind !== saved[id] && (!kind || form.elements[kind+"_host"].matches(":enabled:checked"))) {
+          patch[id] = kind || null;
+        }
+      }
+      return patch;
+    },
+  };
+}
+
+// Reparent on a display copy. The source tree keeps the measured port for
+// editing, unplugged hosts and removal of an assignment.
+function withGuests(tree, links) {
+  if (!links || !Object.keys(links).length) return tree;
+  const index = new Map();
+  function clone(node, parent) {
+    const copy = {...node};
+    index.set(copy.id,{node:copy,parent});
+    copy.children = (node.children || []).map(child => clone(child,copy));
+    return copy;
+  }
+  const root = clone(tree);
+  for (const [hostId,guests] of Object.entries(links)) {
+    const host = index.get(hostId)?.node;
+    if (!host || deviceType(host) !== "server") continue;
+    for (const [id,kind] of Object.entries(guests)) {
+      const entry = index.get(id);
+      if (!host[kind+"_host"] || !entry?.parent || !assignableGuest(entry.node,hostId)) continue;
+      const {node,parent} = entry;
+      parent.children = parent.children.filter(n => n !== node);
+      Object.assign(node,{parent:hostId,port:null,peer_port:null,speed:null,rack_unit:null,
+        link_type:"virt",guestKind:kind});
+      host.children.push(node);
+    }
+  }
+  return root;
+}
+
 function visibleTree(tree, opts) {
   let docker = 0, vms = 0;
   function visit(node) {
     const children = [];
     for (const child of node.children || []) {
+      if (!opts.show_docker && child.guestKind === "docker") {
+        docker++;
+        continue;
+      }
       if (!opts.show_virtual && vmMatch(child) && (child.link_type === "virt" || !child.children?.length)) {
         vms++;
         continue;
@@ -1352,9 +1585,13 @@ function visibleTree(tree, opts) {
           (item.link_type === "unknown" || item.discovery === "stale")) continue;
       children.push(item);
     }
-    return { ...node, children };
+    const copy = { ...node, children };
+    if (node.children?.some(c => c.link_type === "virt" && !c.manual_link && !c.guestKind)) {
+      copy.autoHost = true;
+    }
+    return copy;
   }
-  return { tree: visit(tree), docker, vms };
+  return { tree: visit(withGuests(tree,opts.guestLinks)), docker, vms };
 }
 
 function renderGraph(tree, opts) {
@@ -1463,9 +1700,26 @@ const STYLES = `
   .tg-editbar .tg-pin { display:flex; gap:8px; align-items:center; }
   .tg-editbar .tg-pin input { width:16px; height:16px; margin:0; accent-color:var(--accent); }
   .tg-editbar .tg-hosts { display:flex; flex-wrap:wrap; gap:8px; }
-  .tg-editbar .tg-entity { gap:6px; }
-  .tg-entity legend { color:var(--muted); font-size:12px; padding:0 0 6px; }
-  .tg-entity select { text-overflow:ellipsis; }
+  .tg-editbar [data-guests] { min-width:0; border:1px solid var(--edge); border-radius:9px; padding:10px; }
+  [data-guests] summary { cursor:pointer; font-weight:600; }
+  [data-guests] summary span { color:var(--accent); float:right; }
+  [data-guests] input[type=search] { margin:10px 0; }
+  [data-guests] [data-list] { max-height:215px; overflow:auto; margin-top:6px; }
+  .tg-editbar [data-list] label { padding:7px 0; border-top:1px solid var(--edge); overflow-wrap:anywhere; }
+  .tg-editbar [data-list] span { min-width:0; color:var(--primary-text-color,#eef3f8); font-size:13px; }
+  .tg-editbar [data-list] small { font-size:11px; }
+  .tg-editbar [data-list] input { flex:none; }
+  .tg-editbar :is(.tg-entity,.tg-bays) { gap:6px; }
+  :is(.tg-entity,.tg-bays) legend { color:var(--muted); font-size:12px; padding:0 0 6px; }
+  :is(.tg-entity,.tg-bays) select { text-overflow:ellipsis; }
+  .tg-slots { display:grid; grid-template-columns:repeat(auto-fit,minmax(36px,1fr)); gap:5px; }
+  .tg-editbar .tg-slots button { padding:0; height:36px; position:relative; font-variant-numeric:tabular-nums; }
+  .tg-slots button[data-linked]::after { content:""; position:absolute; bottom:3px; left:calc(50% - 6px);
+    width:12px; height:3px; border-radius:3px; background:var(--accent); }
+  .tg-slots button[aria-pressed=true] { border-color:var(--accent);
+    background:color-mix(in srgb,var(--accent) 20%,transparent); }
+  [data-bay][role=button] { cursor:pointer; }
+  [data-bay][role=button]:is(:hover,:focus-visible) > rect:first-of-type { stroke:#6ce4ff; }
   .tg-hosts legend { padding:0 0 6px; font-size:12px; color:var(--muted); }
   .tg-hosts .tg-pin { flex:1 0 auto; cursor:pointer; padding:9px 10px; color:inherit;
     border:1px solid var(--edge); border-radius:8px; font-size:13px; }
@@ -1585,6 +1839,8 @@ class TopographCard extends HTMLElement {
       this._unsub = await this._hass.connection.subscribeMessage((payload) => {
         this._tree = payload.tree;
         this._entityLinks = payload.entity_links;
+        this._bayLinks = payload.bay_links;
+        this._guestLinks = payload.guest_links;
         this._reservations = payload.reservations;
         this._summary = payload.summary;
         this._render();
@@ -1700,16 +1956,18 @@ class TopographCard extends HTMLElement {
     }
     const id = ev.target.closest("[data-id]")?.dataset.id;
     if (!id || this._drag || Date.now() < this._suppressClick) return;
-    if (this._editing()) return this._inspect(id);
+    const slot = Number(ev.target.closest("[data-bay]")?.dataset.bay);
+    if (this._editing()) return this._inspect(id,slot);
     if (this._config.tap_action !== "none") {
       const item = flatten(this._visibleTree, true).find(e => e.node.id === id);
+      const entityId = slot ? this._bayLinks?.[id]?.[slot] : item?.node.linkedEntity;
       if (item?.node.role === "Switch") {
         const dialog = this.shadowRoot.querySelector("dialog");
         dialog.innerHTML = switchDetails(item.node, item.parent, this._nb(), this._hass?.user?.is_admin !== false);
         dialog.showModal();
-      } else if (item?.node.linkedEntity && this._hass?.states?.[item.node.linkedEntity]) {
+      } else if (entityId && this._hass?.states?.[entityId]) {
         this.dispatchEvent(new CustomEvent("hass-more-info", {
-          detail:{entityId:item.node.linkedEntity}, bubbles:true, composed:true,
+          detail:{entityId}, bubbles:true, composed:true,
         }));
       }
       this.dispatchEvent(
@@ -1718,8 +1976,9 @@ class TopographCard extends HTMLElement {
     }
   }
 
-  _inspect(id) {
+  _inspect(id,slot) {
     if (this._item?.id === id && this._bar.querySelector("form")) {
+      if (slot) return this._bar.querySelector("form").bayEditor.focus(slot);
       this._bar.scrollIntoView({block:"nearest"});
       return;
     }
@@ -1756,7 +2015,7 @@ class TopographCard extends HTMLElement {
     const kindNames = [["eth","Ethernet"],["fiber","Fiber"],["wifi","Wi-Fi"],["virt","VM"]];
     const wired = parent && ["eth", "fiber"].includes(n.link_type);
     const detected = !n.manual_link && parent ? label(item.parent) : null;
-    const signal = [kindNames.find(([k])=>k===n.link_type)?.[1],
+    const signal = [n.guestKind === "docker" ? "Docker" : kindNames.find(([k])=>k===n.link_type)?.[1],
       n.link_type === "wifi" ? (n.band && n.band + " GHz") : n.port && "Port " + n.port,
       n.speed, seenLabel(n,this._nb())].filter(Boolean).join(" · ");
     this._bar.innerHTML = `<form>
@@ -1786,6 +2045,13 @@ class TopographCard extends HTMLElement {
         <legend>${t("Serverroller","Server roles")}</legend>
         ${HOST_ROLES.map(r => `<label class="tg-pin"><input type="checkbox" name="${r.key}" ${n[r.key] ? "checked" : ""}/>${t(r.nb,r.en)}</label>`).join("")}
       </fieldset>
+      ${n.autoHost ? `<small data-auto-host>${t("Virtuelle gjester er oppdaget på denne verten. Velg VM-vert for å se listen.","Virtual guests detected on this host. Select VM host to view them.")}</small>` : ""}
+      ${["vm","docker"].map(kind => `<details data-guests="${kind}" hidden>
+        <summary>${kind==="vm" ? t("Virtuelle maskiner","Virtual machines") : t("Docker-containere","Docker containers")} <span></span></summary>
+        <input type="search" autocomplete="off" aria-label="${t("Søk i alle enheter","Search all devices")}" placeholder="${t("Søk etter navn, IP eller MAC","Search by name, IP or MAC")}"/>
+        <label class="tg-pin"><input type="checkbox" data-all/>${t("Vis også andre enheter","Include other devices")}</label>
+        <div data-list></div>
+      </details>`).join("")}
       ${iconPicker(n,this._nb())}
       <label>${t("Rom eller plassering","Room or location")}<input name="location" maxlength="48" value="${esc(n.location)}"/></label>
       <fieldset class="tg-finish">
@@ -1814,11 +2080,19 @@ class TopographCard extends HTMLElement {
       <label>${t("Diskplasser på fronten","Front drive bays")}<input name="drive_bays" type="number" min="0" max="16" placeholder="8" value="${n.drive_bays ?? ""}"/>
         <small>${t("Velg 0 for en front uten diskskuffer. Tomt felt gir 8.","Enter 0 for a front without drive trays. Leave blank for 8.")}</small>
       </label>
+      <fieldset class="tg-bays" data-bay-picker hidden>
+        <legend></legend>
+        <div class="tg-slots" data-slots></div>
+        <input type="search" autocomplete="off" placeholder="${t("Søk etter navn eller entitets-ID","Search by name or entity ID")}" aria-label="${t("Søk etter diskentitet","Search drive entities")}"/>
+        <select></select>
+        <small>${t("Velg en diskplass og en entitet. En strek under nummeret viser en kobling.","Choose a slot and an entity. Underlined numbers have links.")}</small>
+      </fieldset>
       ${rackBox?.suggested ? `<label class="tg-pin"><input type="checkbox" name="pin"/>${t("Fest foreslått plassering","Pin suggested position")}</label>` : ""}
       </section>
       <section>
       <div class="tg-group-title">${t("Tilkobling","Connection")}</div>
-      <div class="tg-modes" role="group" ${targets.length ? "" : "hidden"} aria-label="${t("Tilkobling","Connection")}">
+      ${n.guestKind ? `<small>${t("Endre tildelingen på verten.","Change this assignment on the host.")}</small>` : ""}
+      <div class="tg-modes" role="group" ${targets.length && !n.guestKind ? "" : "hidden"} aria-label="${t("Tilkobling","Connection")}">
         <button type="button" data-mode="auto">${t("Automatisk","Automatic")}</button>
         <button type="button" data-mode="manual">${t("Manuell","Manual")}</button>
       </div>
@@ -1845,7 +2119,10 @@ class TopographCard extends HTMLElement {
     const form = this._bar.querySelector("form");
     const {finish, paint, vm, kind, unit, count, port, device_type: type} = form.elements;
     const {drive_bays: bays, location: room} = form.elements;
-    const entityField = form.querySelector(".tg-entity");
+    form.guests = guestEditor(form,this._tree,id,this._guestLinks,this._nb());
+    form.bayEditor = bayEditor(form.querySelector("[data-bay-picker]"), this._bayLinks?.[id] || {},
+      this._hass?.states || {},this._nb(),() => this._render(true));
+    const entityField = form.elements.linked_entity.closest("fieldset");
     const entity = form.elements.linked_entity;
     const search = entityField.querySelector("[data-filter]");
     const hint = entityField.querySelector("[data-entity-hint]");
@@ -1914,6 +2191,11 @@ class TopographCard extends HTMLElement {
       }
       show(form.querySelector(".tg-finish"), fields.color);
       show(form.querySelector(".tg-hosts"), fields.hosts);
+      const autoHostHint = form.querySelector("[data-auto-host]");
+      if (autoHostHint) show(autoHostHint,fields.hosts && !form.elements.vm_host.checked);
+      form.guests.update(fields.hosts);
+      const slots = bays.value === "" ? 8 : bays.valueAsNumber;
+      form.bayEditor.setCount(fields.bays && this._bayLinks && bays.validity.valid ? slots : 0);
       updateEntities(fields);
       show(form.querySelector(".tg-route"), !manual);
       show(form.querySelector("[data-manual]"), manual);
@@ -1927,7 +2209,11 @@ class TopographCard extends HTMLElement {
     picker.onchange = update;
     entity.onchange = update;
     type.onchange = update;
-    form.querySelector(".tg-hosts").onchange = update;
+    form.querySelector(".tg-hosts").onchange = ev => {
+      update();
+      const details = form.querySelector('[data-guests="'+ev.target.name.split("_")[0]+'"]');
+      if (details && ev.target.checked) details.open = true;
+    };
     for (const input of [room,bays,count]) input.oninput = update;
     form.elements.namedItem("name").oninput = update;
     form.querySelector("[data-mount]").onclick = () => {
@@ -1955,6 +2241,7 @@ class TopographCard extends HTMLElement {
     };
     this._initialRackUnit = shownUnit;
     update();
+    if (slot && form.bayEditor.active) return form.bayEditor.focus(slot);
     this._bar.scrollIntoView({ block: "nearest" });
   }
 
@@ -1963,6 +2250,8 @@ class TopographCard extends HTMLElement {
     const f = Object.fromEntries(new FormData(ev.target)),
       n = this._item;
     const patch = {};
+    const guests = ev.target.guests.changes();
+    if (Object.keys(guests).length) patch.guest_links = guests;
     if (f.linked_entity !== undefined && f.linked_entity !== ev.target.elements.linked_entity.dataset.original) {
       patch.linked_entity = f.linked_entity || null;
     }
@@ -1975,6 +2264,8 @@ class TopographCard extends HTMLElement {
     if (f.drive_bays !== undefined) {
       const bays = f.drive_bays === "" ? null : Number(f.drive_bays);
       if (bays !== (n.drive_bays ?? null)) patch.drive_bays = bays;
+      const edits = ev.target.bayEditor.changes();
+      if (Object.keys(edits).length) patch.bay_links = edits;
     }
     if (f.icon !== undefined && f.icon !== iconKey(n.icon)) patch.icon = f.icon || null;
     const unit = +f.unit || null, size = +f.size, count = +f.count || null;
@@ -2030,10 +2321,11 @@ class TopographCard extends HTMLElement {
     if (!group) return;
     const id = group.dataset.id;
     const box = this._boxes.find((b) => b.node.id === id);
-    if (!box) return;
+    if (!box || box.node.guestKind) return;
     ev.stopPropagation();
     ev.preventDefault();
-    this._drag = { id, box, pointer: ev.pointerId, x: ev.clientX, y: ev.clientY };
+    const slot = Number(ev.target.closest("[data-bay]")?.dataset.bay);
+    this._drag = { id, box, slot, pointer: ev.pointerId, x: ev.clientX, y: ev.clientY };
     this._wrap.setPointerCapture(ev.pointerId);
   }
 
@@ -2085,7 +2377,7 @@ class TopographCard extends HTMLElement {
     this._suppressClick = Date.now() + 250;
     this._render(true);
     if (cancel) return;
-    if (!d.moved) return this._inspect(d.id);
+    if (!d.moved) return this._inspect(d.id,d.slot);
     if (d.blocked) {
       this._notice.textContent = d.tooTall ?
         this._t("Enheten får ikke plass i racket.", "The device extends beyond the rack.") : this._t(
@@ -2164,15 +2456,28 @@ class TopographCard extends HTMLElement {
     }
     const cfg = { ...this._config, edit: this._editing(), expanded: this._expanded, nb: this._nb(),
       neighborsOpen: this._wrap.querySelector(".tg-neighbors")?.open };
-    const stamp = [this._tree, this._config, cfg.edit, this._hass?.language, this._entityLinks];
+    const rack = cfg.layout === "rack";
+    const form = this._bar.querySelector("form");
+    const fields = form?.elements;
+    cfg.guestLinks = this._guestLinks;
+    const stamp = [this._tree, this._config, cfg.edit, this._hass?.language, this._entityLinks, this._bayLinks, this._guestLinks];
+    if (rack && this._bayLinks) {
+      cfg.bayLinks = this._bayLinks;
+      cfg.bayStates = this._hass?.states;
+      if (cfg.edit && form?.bayEditor?.active) {
+        cfg.bayLinks = {...cfg.bayLinks,[this._item.id]:form.bayEditor.draft};
+        cfg.bayFocus = {id:this._item.id,slot:form.bayEditor.active};
+      }
+      for (const slots of Object.values(cfg.bayLinks)) {
+        for (const id of Object.values(slots)) stamp.push(cfg.bayStates?.[id]);
+      }
+    }
     for (const id of Object.values(this._entityLinks || {})) {
       const state = this._hass?.states?.[id];
       stamp.push(state ? state.attributes?.friendly_name || id : null);
     }
     if (!force && stamp.length === this._stamp?.length && stamp.every((v, i) => v === this._stamp[i])) return;
     this._stamp = stamp;
-    const rack = cfg.layout === "rack";
-    const fields = this._bar.querySelector("form")?.elements;
     if (rack && cfg.edit && fields?.icon) {
       cfg.iconPreview = {id:this._item.id, key:this._bar.querySelector(".tg-icons").dataset.preview};
     }

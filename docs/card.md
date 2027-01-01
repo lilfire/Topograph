@@ -74,11 +74,23 @@ The editor updates as you change the type or rename a device in automatic mode. 
 | Switches, routers and access points | **Faceplate color** and, for rack equipment, **Port count**. |
 | Servers | **Server roles**, **Faceplate color** and **Front drive bays** for rack servers (0–16). Enter 0 for a plain grille or leave the field blank for 8 trays. A connected port grid takes priority over drive bays. |
 
-Under **Server roles**, select **VM host**, **Docker host**, both or neither. The choices are available on and off the rack. The card shows the roles on the server front, in the device tooltip and in the switch client list. These labels do not discover or assign guests, change the VM filter or enable access to the host.
+### Assign guests to a server
+
+In **Edit rack**, select a server and enable **VM host**, **Docker host** or both. Open the corresponding list and check the guests that run on this server. Save once for both lists. The picker includes discovered devices hidden by the card filters. Search by name, IP or MAC, or select **Include other devices** to find an unclassified endpoint.
+
+Guests reported by a configured Proxmox source appear automatically under their host. An existing virtual cable also takes priority. A matching MAC pattern suggests a guest type, and **Same switch port** helps narrow down the candidates. Neither identifies the host by itself. Topograph has no Docker Engine inventory and can only list containers it sees on the network.
+
+To move a manual assignment, uncheck it on the old host and save before selecting the new host. Disabling a role suspends its assignments and keeps them for later. The measured port stays intact. Enable **Show virtual machines (VMs)** or **Show likely Docker containers** to see the corresponding virtual links. Assignments require the Topograph WebSocket subscription.
+
+### Link entities to drive bays
 
 The port and drive counts control the drawing only. Rack position and height appear once a device is placed in the rack.
 
 Each server tray is numbered from left to right, starting at the top. The layout uses up to four rows according to the server height. For example, a 4U server with eight bays shows two columns and four rows. The numbers identify positions in the drawing. They do not indicate installed disks, health or the controller's slot numbering.
+
+In **Edit rack**, tap a tray or select its number in the server editor. Choose any readable Home Assistant entity for that slot, such as a temperature sensor, and save. Underlined numbers have links. Choose **No link** to remove one. The association follows the server and slot number through moves and height changes. Reducing the tray count hides higher slots and preserves their links. Recheck the assignments after physically moving drives.
+
+In normal view, a linked tray shows its entity value where space allows or a small indicator on narrow trays. Tap the tray to open the entity details. Each user sees only links they can read.
 
 ### Link a Home Assistant entity
 

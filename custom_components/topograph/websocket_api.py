@@ -18,7 +18,7 @@ from homeassistant.helpers import config_validation as cv
 
 from .const import CONF_PLACEMENTS, DOMAIN, WAN_ID, WS_SET_PLACEMENT, WS_SUBSCRIBE
 from .coordinator import TopographCoordinator
-from .placements import entity_links, rack_reservations, update_placements
+from .placements import bay_links, entity_links, rack_reservations, update_placements
 
 _REGISTERED_KEY = f"{DOMAIN}_ws_registered"
 _DISPLAY_KEY = vol.Any(None, vol.All(str, vol.Match(r"^[a-z][a-z0-9-]{0,39}\Z")))
@@ -75,10 +75,21 @@ def _handle_subscribe(
     def _forward() -> None:
         payload = _payload(coordinator)
         if coordinator.data:
-            payload["entity_links"] = entity_links(
-                coordinator.placements, coordinator.data["index"],
-                lambda eid: connection.user.permissions.check_entity(eid, POLICY_READ),
-            )
+            def can_read(eid: str) -> bool:
+                return connection.user.permissions.check_entity(eid, POLICY_READ)
+
+            index = coordinator.data["index"]
+            payload["entity_links"] = entity_links(coordinator.placements, index, can_read)
+            payload["bay_links"] = bay_links(coordinator.placements, index, can_read)
+            payload["guest_links"] = {
+                key: {
+                    guest: kind for guest, kind in links.items()
+                    if connection.user.is_admin or guest in index
+                }
+                for key, saved in coordinator.placements.items()
+                if (links := saved.get("guest_links"))
+                and (connection.user.is_admin or key in index)
+            }
         if connection.user.is_admin and coordinator.data:
             payload["reservations"] = rack_reservations(
                 coordinator.placements, coordinator.data["index"]
@@ -126,7 +137,11 @@ def _resolve_coordinator(
         vol.Optional("device_type"): _DISPLAY_KEY,
         vol.Optional("vm_host"): vol.Any(None, bool),
         vol.Optional("docker_host"): vol.Any(None, bool),
+        vol.Optional("guest_links"): {str: vol.Any(None, vol.In(("vm", "docker")))},
         vol.Optional("drive_bays"): vol.Any(None, vol.All(int, vol.Range(min=0, max=16))),
+        vol.Optional("bay_links"): {
+            vol.In(tuple(str(i) for i in range(1, 17))): vol.Any(None, cv.entity_id)
+        },
         vol.Optional("location"): vol.Any(None, vol.All(str, vol.Length(min=1, max=48))),
         vol.Optional("linked_entity"): vol.Any(None, cv.entity_id),
         vol.Optional("port_count"): vol.Any(
@@ -165,9 +180,11 @@ def _handle_set_placement(
             msg["id"], websocket_api.ERR_NOT_FOUND, "Device unavailable"
         )
         return
-    if (linked := msg.get("linked_entity")) and (
-        not connection.user.permissions.check_entity(linked, POLICY_READ)
-        or hass.states.get(linked) is None
+    requested = [msg.get("linked_entity"), *msg.get("bay_links", {}).values()]
+    if any(
+        not connection.user.permissions.check_entity(eid, POLICY_READ)
+        or hass.states.get(eid) is None
+        for eid in requested if eid
     ):
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Entity unavailable")
         return
@@ -180,7 +197,7 @@ def _handle_set_placement(
     hass.config_entries.async_update_entry(
         entry, options={**entry.options, CONF_PLACEMENTS: placements}
     )
-    connection.send_result(msg["id"], {"placements": placements})
+    connection.send_result(msg["id"])
 
 
 def _resolve_entry(hass: HomeAssistant, entry_id: str | None) -> ConfigEntry | None:

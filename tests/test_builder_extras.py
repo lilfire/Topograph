@@ -34,6 +34,25 @@ def test_virtual_children_attach_to_host_by_id(tg, m):
     assert vm.link_type == "virt" and vm.mac == "de:ad:be:ef:00:01"
 
 
+def test_confirmed_guest_merges_with_switch_mac_under_discovered_host(tg, m):
+    mac = "00:00:5e:00:53:11"
+    switch = m.DriverResult(
+        device_id="sw", hosts=[m.HostEntry(mac=mac, port="3")],
+        leases=[m.LeaseEntry(mac=mac, ip="192.0.2.11", hostname="client")],
+    )
+    hv = m.DriverResult(
+        device_id="hv", provides_topology=False,
+        virtual=[m.VirtEntry(name="Guest", host_id="Compute", mac=mac)],
+    )
+    root = tg.builder.build_topology(
+        [switch, hv], observations=[m.Observation("192.0.2.10", "SSDP", name="Compute")]
+    )
+    guest, = [n for n in root.walk() if n.mac == mac]
+    assert guest.name == "Guest" and guest.ip == "192.0.2.11"
+    assert guest.link_type == "virt" and guest.port is None
+    assert _find(root, guest.parent).name == "Compute"
+
+
 def test_virtual_children_attach_by_name(tg, m):
     switch = m.DriverResult(
         device_id="sw", device_name="Switch",

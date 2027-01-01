@@ -12,6 +12,52 @@ def entity_links(placements, index, can_read):
     }
 
 
+def bay_links(placements, index, can_read):
+    """Filter each server's front-panel links independently of the sensor tree."""
+    result = {}
+    for key, saved in placements.items():
+        if key not in index or not saved.get("bay_links"):
+            continue
+        links = {
+            slot: eid for slot, eid in saved["bay_links"].items() if can_read(eid)
+        }
+        if links:
+            result[key] = links
+    return result
+
+
+def _update_guests(placements, index, host, current, changes):
+    """Keep ownership separate from measured switch ports and manual cabling."""
+    guests = dict(current.get("guest_links", {}))
+    occupied = {
+        guest
+        for owner, saved in placements.items() if owner != host
+        for guest in saved.get("guest_links", {})
+    }
+    for key, kind in changes.items():
+        if kind is None:
+            guests.pop(key, None)
+            continue
+        if key in occupied:
+            raise ValueError("Guest already assigned to another server")
+        node = index.get(key)
+        if (
+            key in (host, WAN_ID) or not node or node.children or node.pending
+            or node.manual_link or node.access_driver or node.link_type == "virt"
+            or node.role in ("Switch", "Router", "Access point")
+            or node.vm_host or node.docker_host or placements.get(key, {}).get("guest_links")
+            or host in occupied
+        ):
+            raise ValueError("Guest unavailable for assignment")
+        if kind not in ("vm", "docker") or not current.get(f"{kind}_host"):
+            raise ValueError("Enable the matching server role first")
+        guests[key] = kind
+    if guests:
+        current["guest_links"] = guests
+    else:
+        current.pop("guest_links", None)
+
+
 def rack_reservations(placements, index):
     """Return only the saved rack footprints needed by the admin editor."""
     return {
@@ -66,13 +112,29 @@ def update_placements(placements, index, msg):
         "name",
         "link",
     }
-    if not fields.intersection(msg):  # Legacy cards sent an empty patch to unplace.
+    if "bay_links" in msg:
+        # A patch touches only edited slots. Keep temporarily hidden bays on resize.
+        links = dict(current.get("bay_links", {}))
+        for slot, eid in msg["bay_links"].items():
+            if eid is None:
+                links.pop(slot, None)
+            else:
+                links[slot] = eid
+        if links:
+            current["bay_links"] = links
+        else:
+            current.pop("bay_links", None)
+    elif not fields.intersection(msg) and "guest_links" not in msg:
+        # Legacy cards sent an empty patch to unplace.
         current.pop("rack_unit", None)
     for key in fields.intersection(msg):
         if msg[key] is None:
             current.pop(key, None)
         else:
             current[key] = msg[key]
+
+    if "guest_links" in msg:
+        _update_guests(placements, index, node_id, current, msg["guest_links"])
 
     if link := msg.get("link"):
         parent = link["parent"]

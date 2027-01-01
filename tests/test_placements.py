@@ -59,6 +59,61 @@ def test_entity_links_are_filtered_and_stay_out_of_sensor_data(rack, tg):
     assert saved == original
 
 
+def test_disk_links_merge_per_slot_and_filter_read_access(rack, tg):
+    api, index, saved = rack
+    original = deepcopy(saved)
+    api.update_placements(saved, index, {
+        "node_id": "nas", "bay_links": {"1": "sensor.temp", "16": "binary_sensor.alert"},
+    })
+    old = saved.copy()
+    api.update_placements(saved, index, {
+        "node_id": "nas", "drive_bays": 0, "bay_links": {"1": "sensor.space"},
+    })
+    assert old["nas"]["bay_links"]["1"] == "sensor.temp"
+    assert api.bay_links(saved, index, lambda eid: eid.startswith("sensor.")) == {
+        "nas": {"1": "sensor.space"}
+    }
+    assert not api.bay_links(saved, {}, lambda _: True)
+    assert not api.bay_links(saved, index, lambda _: False)
+    api.update_placements(saved, index, {
+        "node_id": "nas", "drive_bays": 16, "bay_links": {"1": None},
+    })
+    assert saved["nas"]["bay_links"] == {"16": "binary_sensor.alert"}
+    assert saved["nas"]["rack_unit"] == 8
+    root = tg.models.Node(id="wan", children=[index["nas"]])
+    tg.builder.apply_overrides(root, None, None, saved)
+    assert "binary_sensor.alert" not in str(root.to_dict())
+    api.update_placements(saved, index, {
+        "node_id": "nas", "drive_bays": None, "bay_links": {"16": None},
+    })
+    assert saved == original
+
+
+def test_guest_assignments_keep_ports_unique_and_can_release_absent_guest(rack, tg):
+    api, index, saved = rack
+    index["vm"] = tg.models.Node(id="vm", port="4", parent="switch")
+    index["auto"] = tg.models.Node(id="auto", link_type="virt", parent="box")
+    api.update_placements(saved, index, {
+        "node_id": "nas", "vm_host": True, "docker_host": True,
+        "guest_links": {"vm": "vm", "container": "docker"},
+    })
+    assert saved["nas"]["rack_unit"] == 8
+    assert index["vm"].port == "4" and index["vm"].parent == "switch"
+    before = deepcopy(saved)
+    for host, guest in [("box", "vm"), ("nas", "nas"), ("nas", "auto"), ("nas", "missing")]:
+        with pytest.raises(ValueError):
+            api.update_placements(saved, index, {
+                "node_id": host, "vm_host": True, "guest_links": {guest: "vm"},
+            })
+        assert saved == before
+    with pytest.raises(ValueError):
+        api.update_placements(saved, index, {"node_id": "box", "guest_links": {"nas": "vm"}})
+    del index["vm"]
+    api.update_placements(saved, index, {"node_id": "nas", "guest_links": {"vm": None}})
+    assert saved["nas"]["guest_links"] == {"container": "docker"}
+    assert saved["nas"]["rack_unit"] == 8
+
+
 def test_server_roles_roundtrip_independently_of_placement_and_guest_flag(rack, tg):
     api, index, saved = rack
     original = deepcopy(saved)
