@@ -78,11 +78,31 @@ The editor updates as you change the type or rename a device in automatic mode. 
 
 In **Edit rack**, select a server and enable **VM host**, **Docker host** or both. Open the corresponding list and check the guests that run on this server. Save once for both lists. The picker includes discovered devices hidden by the card filters. Search by name, IP or MAC, or select **Include other devices** to find an unclassified endpoint.
 
-Guests reported by a configured Proxmox source appear automatically under their host. An existing virtual cable also takes priority. A matching MAC pattern suggests a guest type, and **Same switch port** helps narrow down the candidates. Neither identifies the host by itself. Topograph has no Docker Engine inventory and can only list containers it sees on the network.
+Guests reported by a configured Proxmox source appear automatically under their host. An existing virtual cable also takes priority. A matching MAC pattern suggests a guest type, and **Same switch port** helps narrow down the candidates. Neither identifies the host by itself. Topograph only displays guests you assigned or that were already discovered as virtual machines.
+
+**Read live container names directly from Docker** (optional, administrator only)
+
+Save the server as a Docker host, assign its containers and reopen **Docker containers → Docker access** in the rack editor. Topograph uses its own SSH client. Each server has a dedicated key pair. The private key stays in Home Assistant private storage. The account needs access to the Docker CLI and xargs with the -r option. No additional integration, agent or exposed Docker API is needed.
+
+**Set up with password**
+
+1. Open Home Assistant over HTTPS. Choose **Set up with password**, enter the SSH username and port and select **Get fingerprint**. Use a Linux account which already has permission to list and inspect containers without sudo. This method needs SSH password authentication and the SFTP subsystem for setup.
+2. Compare the SHA256 fingerprint with the one shown by the command in the editor, run on a trusted server console. Stop if it differs. Confirm a match to reveal the password field.
+3. Enter the password and select **Install and test key**. Topograph uses the password for one SSH login. It appends a restricted public key to the account's `~/.ssh/authorized_keys` and tests a fresh connection with the key alone. The password is not saved. A failed test rolls back the added line if the file has not otherwise changed. If the connection breaks during installation, check the file on the server.
+4. The approval expires after five minutes or one attempt. Existing connections keep their keys and do not require password setup.
+
+**Manual setup**
+
+1. Select **Manual setup**. Append the complete line shown in the editor to the server account's OpenSSH `authorized_keys` file. Keep the forced command and `restrict` prefix. Do not grant a new account unrestricted Docker access.
+2. Enter the SSH username, port and server public host key from a trusted channel, e.g. the contents of `/etc/ssh/ssh_host_ed25519_key.pub` on the server. Click **Verify and connect**.
+
+The SSH destination comes from the selected host. Topograph checks the pinned server key and queries running containers at most once per minute per host during normal polling. Only names, IPv4 addresses and MACs are requested. It matches assigned guests by unambiguous MAC on that host. Custom names win. Without access or a match, network information remains available. No container assignment is changed.
+
+To pause polling, disable the Docker host role. To revoke access, remove that public key line on the Docker server and choose **Disconnect** on the saved host. This discards the local key and connection settings for that host.
 
 To move a manual assignment, uncheck it on the old host and save before selecting the new host. Disabling a role suspends its assignments and keeps them for later. The measured port stays intact. Enable **Show virtual machines (VMs)** or **Show likely Docker containers** to see the corresponding virtual links. Assignments require the Topograph WebSocket subscription.
 
-The rack face shows counts and a compact list of guest names and IP addresses. Purple marks VMs and blue marks Docker containers. These stay visible when their separate cards are hidden. A 1U host shows counters only. Outside edit mode, select a counter for the full list of that type or tap the list on the faceplate for all guests.
+The rack face shows counts and a compact list of guest names and IP addresses. Purple marks VMs and blue marks Docker containers. These stay visible when their separate cards are hidden. A 1U host shows counters only. On taller servers, guests share a list with one row per name and address. If the list is empty, the drive bays use the full width of the chassis. Outside edit mode, select a counter for the full list of that type or tap the list on the faceplate for all guests. Search the list by name, IP or MAC. An unnamed container shows its IP on the panel and its MAC in the details.
 
 ### Link entities to drive bays
 

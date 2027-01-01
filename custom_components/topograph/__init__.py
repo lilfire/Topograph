@@ -80,10 +80,15 @@ def _history_store(hass: HomeAssistant, entry: ConfigEntry) -> Store:
     return Store(hass, 1, f"{DOMAIN}.ports.{entry.entry_id}", private=True, atomic_writes=True)
 
 
+def _docker_store(hass: HomeAssistant, entry: ConfigEntry) -> Store:
+    return Store(hass, 1, f"{DOMAIN}.docker.{entry.entry_id}", private=True, atomic_writes=True)
+
+
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Delete saved addresses when the local map is removed."""
     if entry.data[CONF_PLATFORM] == PLATFORM_LOCAL:
         await _history_store(hass, entry).async_remove()
+        await _docker_store(hass, entry).async_remove()
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -113,6 +118,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
     coordinator.map_node_id = entry.data.get("map_node_id")
     if platform == PLATFORM_LOCAL:
+        await coordinator.docker.async_load(_docker_store(hass, entry))
         days = options.get(CONF_HISTORY_DAYS, DEFAULT_HISTORY_DAYS)
         store = _history_store(hass, entry)
         if days:

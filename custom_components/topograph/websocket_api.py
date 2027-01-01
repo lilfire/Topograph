@@ -37,6 +37,7 @@ def async_register_websocket(hass: HomeAssistant) -> None:
     hass.data[_REGISTERED_KEY] = True
     websocket_api.async_register_command(hass, _handle_subscribe)
     websocket_api.async_register_command(hass, _handle_set_placement)
+    websocket_api.async_register_command(hass, _handle_docker_ssh)
 
 
 def _payload(coordinator: TopographCoordinator) -> dict[str, Any]:
@@ -214,3 +215,34 @@ def _resolve_entry(hass: HomeAssistant, entry_id: str | None) -> ConfigEntry | N
         ),
         None,
     )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "topograph/docker_ssh",
+        vol.Optional("entry_id"): str,
+        vol.Required("node_id"): str,
+        vol.Required("action"): vol.In(["prepare", "enable", "forget"]),
+        vol.Optional("username"): vol.All(str, vol.Length(max=64)),
+        vol.Optional("port"): vol.All(int, vol.Range(min=1, max=65535)),
+        vol.Optional("server_key"): vol.All(str, vol.Length(min=20, max=4096)),
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def _handle_docker_ssh(hass, connection, msg):
+    """Only a selected Docker host can be paired. No client-supplied SSH command or IP."""
+    coordinator = _resolve_coordinator(hass, msg.get("entry_id"))
+    host = (coordinator.data["index"].get(msg["node_id"])
+            if coordinator and coordinator.local and coordinator.data else None)
+    if not host or not host.docker_host:
+        connection.send_error(msg["id"], "not_found", "Select a Docker host first")
+        return
+    try:
+        result = await coordinator.docker.async_configure(hass, host, msg["action"], msg)
+    except Exception:  # noqa: BLE001 - Never expose SSH exception details to the client.
+        connection.send_error(msg["id"], "docker_ssh_failed", "Check host key, login and Docker access")
+        return
+    connection.send_result(msg["id"], result)
+    if msg["action"] != "prepare":
+        await coordinator.async_request_refresh()

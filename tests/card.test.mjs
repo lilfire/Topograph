@@ -18,7 +18,7 @@ const cardPath = path.join(
 const src = readFileSync(cardPath, "utf8");
 const patched =
   src +
-  "\n;globalThis.__tg = { renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails, visibleTree, hiddenReservations, editorFields, suggestedType, deviceType, typePicker, iconPicker, driveLayout, entityChoices, entityOptions, bindEntity, TopographCard, DEFAULTS };";
+  "\n;globalThis.__tg = { renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails, guestDetails, filterGuests, visibleTree, hiddenReservations, editorFields, suggestedType, deviceType, typePicker, iconPicker, driveLayout, entityChoices, entityOptions, bindEntity, TopographCard, DEFAULTS };";
 
 const sandbox = {
   HTMLElement: class {},
@@ -252,7 +252,7 @@ check("numbered trays fit every rack height and bay count without overlap", () =
       assert.equal(layout.length,count);
       for (const [i,slot] of layout.entries()) {
         assert.equal(slot.number,i+1);
-        assert.ok(slot.w>=26 && slot.h>=40 && slot.h<=80);
+        assert.ok(slot.w>=26 && slot.h>=40 && slot.h<=104);
         assert.ok(slot.x>=0 && slot.y>=0 && slot.x+slot.w<=w+1e-6 && slot.y+slot.h<=h+1e-6);
         for (const prior of layout.slice(0,i)) {
           assert.ok(slot.x>=prior.x+prior.w || slot.y>=prior.y+prior.h);
@@ -932,6 +932,35 @@ check("rack host lists assigned and detected guests even with both filters off",
   assert.equal(JSON.stringify(tree),before);
 });
 
+check("a host with no guests uses the full drive area and keeps its empty role in the header", () => {
+  const server={id:"store",device_type:"server",rack_unit:1,size_u:4,drive_bays:16};
+  const opts={...OPTS,rack_units:4,bayLinks:{store:{16:"sensor.capacity"}},
+    bayStates:{"sensor.capacity":{state:"128",attributes:{unit_of_measurement:"GB"}}}};
+  const render=()=>T.renderRack({id:"wan",children:[server]},opts);
+  const trays=svg=>svg.match(/<g data-bay="[0-9]+"[\s\S]*?<\/g>/g);
+  const plain=trays(render());
+  server.docker_host=true;
+  const svg=render();
+  assert.equal(plain.length,16);
+  assert.deepEqual(trays(svg),plain);
+  assert.ok(svg.includes(">128 GB</text>") && !svg.includes("data-host-list"));
+  assert.ok(svg.includes('data-host="docker_host"') && svg.includes("Docker host · 0"));
+  assert.equal((svg.match(/aria-haspopup="dialog"/g)||[]).length,1);
+});
+
+check("uneven inventories share the available rows and keep both roles visible", () => {
+  const server={id:"lab",device_type:"server",vm_host:true,docker_host:true,rack_unit:1,size_u:4,
+    hostGuests:Array.from({length:45},(_,i)=>({id:"g"+i,guestKind:i<3?"vm":"docker",
+      name:(i<3?"Machine ":"Service ")+i,ip:"192.0.2."+(i+1)}))};
+  const render=()=>T.renderRack({id:"wan",children:[server]},{...OPTS,rack_units:4});
+  const svg=render();
+  assert.ok(svg.includes(">Machine 2</text>") && svg.includes(">Service 8</text>"));
+  assert.ok(svg.includes(">192.0.2.9</text>") && svg.includes("+ 36 more"));
+  assert.ok(svg.includes("View all 45"));
+  server.size_u=2;
+  assert.ok(render().includes(">Service 3</text>") && render().includes(">Machine 0</text>"));
+});
+
 check("compact hosts show counters and dense lists fit the chassis", () => {
   const host={id:"lab",device_type:"server",vm_host:true,rack_unit:1,
     children:Array.from({length:25},(_,i)=>({id:"g"+i,link_type:"virt",name:"Lab "+i}))};
@@ -943,8 +972,31 @@ check("compact hosts show counters and dense lists fit the chassis", () => {
     assert.equal(svg.includes("data-host-list"),size_u>1);
     assert.equal(svg.includes("Lab 0"),size_u>1);
     assert.ok(!svg.includes("Lab 24") && !svg.includes("NaN"));
-    if (size_u===4) assert.ok(svg.includes("+ 18 more"));
+    if (size_u===4) assert.ok(svg.includes("+ 16 more"));
   }
+});
+
+check("guest lists keep roles separate, fall back to IP, and show MAC only in details", () => {
+  const mac="02:42:c0:00:02:41";
+  const host={id:"lab",device_type:"server",vm_host:true,docker_host:true,rack_unit:1,size_u:4,
+    hostGuests:[{id:"vm1",name:"Mail <VM>",guestKind:"vm"},
+      {id:"app",name:mac,mac,ip:"192.0.2.65",guestKind:"docker"},
+      {id:"web",name:"Web & API",ip:"192.0.2.99",guestKind:"docker"}]};
+  const svg=T.renderRack({id:"wan",children:[host]},{...OPTS,rack_units:4});
+  assert.ok(svg.includes("Web &amp; API") && svg.includes("Mail &lt;VM&gt;"));
+  assert.ok(svg.includes(">192.0.2.65</text>") && !svg.includes(">"+mac+"</text>"));
+  const html=T.guestDetails(host,"docker_host",true);
+  assert.ok(html.includes(mac) && html.includes('type="search"') && !html.includes("Mail"));
+  const rows=[{textContent:"Web & API"},{textContent:mac}];
+  const fields={output:{},p:{}};
+  const dialog={querySelectorAll:()=>rows,querySelector:key=>fields[key]};
+  T.filterGuests(dialog,"  WEB ");
+  assert.ok(!rows[0].hidden && rows[1].hidden && fields.p.hidden);
+  T.filterGuests(dialog,"nothing");
+  assert.equal(fields.output.textContent,"0 / 2");
+  assert.ok(!fields.p.hidden);
+  T.filterGuests(dialog,"");
+  assert.ok(rows.every(r=>!r.hidden));
 });
 
 check("automatic VM ownership and manual wiring take priority over old assignments", () => {

@@ -23,6 +23,7 @@ from .access import suggested_driver
 from .builder import build_topology
 from .const import DOMAIN, EVENT_TOPOLOGY_CHANGED, WAN_ID
 from .discovery.base import TopographDriver
+from .discovery.docker import DockerInventory
 from .discovery.local import LocalDiscovery
 from .history import PortHistory
 from .models import DriverResult, Node
@@ -61,6 +62,7 @@ class TopographCoordinator(DataUpdateCoordinator[TopographData]):
             update_interval=timedelta(seconds=poll_interval),
         )
         self._drivers = drivers
+        self.docker = DockerInventory()
         self.local: LocalDiscovery | None = None
         self.history: PortHistory | None = None
         self.results: list[DriverResult] = [
@@ -107,7 +109,9 @@ class TopographCoordinator(DataUpdateCoordinator[TopographData]):
         changes = self._apply_stale(root)
         if self.history:
             self.history.apply(root, results, self.placements)
+        index = {node.id: node for node in root.walk()}
         if self.local:
+            await self.docker.async_apply(index, self.placements)
             managed = {r.device_ip for r in results}
             for node in root.walk():
                 node.access_driver = suggested_driver(node) if node.ip not in managed else None
@@ -121,7 +125,7 @@ class TopographCoordinator(DataUpdateCoordinator[TopographData]):
             tree=root.to_dict(),
             summary=summary,
             changes=changes,
-            index={node.id: node for node in root.walk()},
+            index=index,
         )
 
     async def _safe_fetch(self, driver: TopographDriver) -> list[DriverResult]:

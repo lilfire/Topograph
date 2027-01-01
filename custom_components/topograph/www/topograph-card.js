@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.33";
+const CARD_VERSION = "0.8.37";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -1149,8 +1149,8 @@ function driveLayout(count, units, width, height) {
   const gap = 5;
   const columns = Math.ceil(count / Math.min(units, 4));
   const rows = Math.ceil(count / columns);
-  const w = Math.min(300, (width - (columns - 1) * gap) / columns);
-  const h = Math.min(80, Math.max(40, w * .34), (height - (rows - 1) * gap) / rows);
+  const w = Math.min(400, (width - (columns - 1) * gap) / columns);
+  const h = Math.min(104, (height - (rows - 1) * gap) / rows);
   const top = (height - rows * h - (rows - 1) * gap) / 2;
   return Array.from({length:count}, (_,i) => {
     const row = Math.floor(i / columns), col = i % columns;
@@ -1176,6 +1176,7 @@ function driveTray({x,y,w,h,number}, opts, serverId) {
   const font = w >= 140 ? 16 : 12;
   const ventX = compact ? 4 : 32, ventY = compact ? 21 : 6;
   const ink = state && !["unknown","unavailable"].includes(state.state) ? "#6ce4ff" : "#abb5bd";
+  const valueFont = w >= 180 ? 15 : 12;
   const showValue = id && !compact && h >= 26 && w-ventX-latch >= 54;
   return `<g data-bay="${number}" transform="translate(${x} ${y})"${interactive ?
     ` role="button" tabindex="0" aria-haspopup="dialog" aria-label="${esc(title)}"` : ""}>
@@ -1186,9 +1187,9 @@ function driveTray({x,y,w,h,number}, opts, serverId) {
       rx="2" fill="url(#tg-vent)" stroke="#11171e"/>
     <text x="${compact ? w/2 : 16}" y="${compact ? 15 : h/2+font*.35}" text-anchor="middle"
       font-family="monospace" font-size="${font}" font-weight="600" fill="${id ? ink : "#d7e2ec"}">${tag}</text>
-    ${showValue ? `<rect x="${ventX}" y="${h/2-9}" width="${w-ventX-latch-4}" height="18" rx="3" fill="#101a22"/>
-      <text x="${(ventX+w-latch-4)/2}" y="${h/2+4}" text-anchor="middle" font-size="12" font-family="monospace"
-        fill="${ink}">${clipped(value,Math.floor((w-ventX-latch-8)/8))}</text>` :
+    ${showValue ? `<rect x="${ventX}" y="${h/2-11}" width="${w-ventX-latch-4}" height="22" rx="3" fill="#101a22"/>
+      <text x="${(ventX+w-latch-4)/2}" y="${h/2+5}" text-anchor="middle" font-size="${valueFont}" font-family="monospace"
+        fill="${ink}">${clipped(value,Math.floor((w-ventX-latch-8)/(valueFont*.64)))}</text>` :
       id ? `<circle cx="${w-7}" cy="7" r="3" fill="${ink}"/>` : ""}
     ${compact ? "" : `<rect x="${w-latch}" y="4" width="${latch-4}" height="${h-8}" rx="3" fill="#151c24" stroke="#4d5966"/>
       <circle cx="${w-latch/2-2}" cy="${h/2}" r="${latch/4}" stroke="#687787" fill="#303b46"/>
@@ -1196,90 +1197,145 @@ function driveTray({x,y,w,h,number}, opts, serverId) {
   </g>`;
 }
 
-function hostInventory(node) {
+function hostInventory(node, nb = false) {
   const guests = node.hostGuests ?? (node.children || []).filter(c => c.link_type === "virt");
   return HOST_ROLES.filter(role => node[role.key] ||
     (role.kind === "vm" && node.autoHost && node.vm_host == null)).map(role => {
     const items = guests.filter(g => (g.guestKind || "vm") === role.kind)
-      .map(g => ({...g, label:g.name || g.ip || g.last_ip || g.mac || g.id}))
-      .sort((a,b) => a.label.localeCompare(b.label,undefined,{numeric:true}));
+      .map(g => {
+        const raw = g.name || "";
+        const named = raw && ![g.id,g.ip,g.last_ip,g.mac].includes(raw) && !/^(?:[\da-f]{2}[:-]){5}[\da-f]{2}$/i.test(raw);
+        const label = named ? raw : g.ip || g.last_ip ||
+          (role.kind === "docker" ? (nb ? "Ukjent container" : "Unnamed container") : "VM");
+        return {...g, label, named:!!named};
+      })
+      .sort((a,b) => Number(b.named)-Number(a.named) || a.label.localeCompare(b.label,undefined,{numeric:true}));
     return {...role,items};
   });
 }
 
 function guestDetails(node, key, nb) {
   const t = (no,en) => nb ? no : en;
-  const fields = [t("Navn","Name"),"Type","IP","MAC","Status"];
+  const fields = [t("Navn","Name"),"Type","IP","Status","MAC"];
   const states = {up:t("Aktiv","Online"),down:t("Frakoblet","Offline"),warn:t("Sist sett","Last seen")};
-  const rows = hostInventory(node).filter(r => !key || r.key === key).flatMap(r => r.items.map(g => {
+  const roles = hostInventory(node,nb).filter(r => !key || r.key === key);
+  const rows = roles.flatMap(r => r.items.map(g => {
     const status = g.missing ? t("Ikke sett","Not seen") : seenLabel(g,nb) || states[g.status];
-    return "<tr>" + [g.label,r.kind === "vm" ? "VM" : "Docker",addressLabel(g,nb),g.mac,status]
-      .map(v => "<td>" + esc(v || "—") + "</td>").join("") + "</tr>";
+    const cells = [g.named ? g.label : "—",r.kind === "vm" ? "VM" : "Docker",addressLabel(g,nb),status,g.mac || g.id];
+    return `<tr><td><i style="background:${r.color}"></i>${esc(cells[0])}</td>` +
+      cells.slice(1).map(v => "<td>" + esc(v || "—") + "</td>").join("") + "</tr>";
   }));
+  const title = key === "docker_host" ? "Docker" : key === "vm_host" ? "VM" : t("Alle gjester","All guests");
+  const search = t("Søk etter navn, IP eller MAC","Search by name, IP or MAC");
   return `<form method="dialog"><button>${t("Lukk","Close")}</button></form>
-    <h3 id="tg-switch-title">${esc(node.name || node.ip || node.id)} · ${rows.length}
-      ${rows.length === 1 ? t("gjest","guest") : t("gjester","guests")}</h3>
-    <div><table><thead><tr>${fields.map(f=>`<th>${f}</th>`).join("")}</tr></thead>
-    <tbody>${rows.join("")}</tbody></table></div>`;
+    <h3 id="tg-switch-title">${esc(node.name || node.ip || node.id)} · ${title}</h3>
+    <label class="tg-find"><input type="search" aria-label="${search}" placeholder="${search}" autofocus>
+      <output aria-live="polite">${rows.length} / ${rows.length}</output></label>
+    <div><table class="tg-inventory"><thead><tr>${fields.map(f=>`<th>${f}</th>`).join("")}</tr></thead>
+    <tbody>${rows.join("")}</tbody></table>
+    <p hidden>${t("Ingen treff","No matches")}</p></div>`;
 }
 
-// The identity, counters and guest list share the space to the left of the trays.
-function hostPanel(node, h, opts) {
-  const roles = hostInventory(node);
-  const compact = (node.size_u || 1) === 1 && roles.length > 0;
-  const guests = roles.flatMap(r => r.items.map(g => ({...g,color:r.color})));
-  const capacity = compact ? 0 : Math.max(0,Math.floor((h-130)/26));
-  const rows = Math.min(capacity,guests.length);
-  const mid = (h - rows*26)/2;
-  const action = opts.edit || opts.tap_action === "none" ? "" : ' role="button" tabindex="0" aria-haspopup="dialog"';
+function filterGuests(dialog, query) {
+  const rows = dialog.querySelectorAll("tbody tr");
+  let count = 0;
+  const needle = query.toLowerCase().trim();
+  for (const row of rows) {
+    row.hidden = !row.textContent.toLowerCase().includes(needle);
+    if (!row.hidden) count++;
+  }
+  dialog.querySelector("output").textContent = count + " / " + rows.length;
+  dialog.querySelector("p").hidden = !!count;
+}
+
+// Keep the hardware header independent of the guest list and storage area.
+const HOST_BADGE_WIDTH = 166;
+function hostPanel(roles, w, h, panelWidth, compact, opts) {
+  const enabled = !opts.edit && opts.tap_action !== "none";
+  const action = title => enabled ? ` role="button" tabindex="0" aria-haspopup="dialog" aria-label="${esc(title)}"` : "";
   const badges = roles.map((r,i) => {
-    const x = compact ? 215 : 49 + i * 140;
-    const y = compact ? mid - 10 + (i - (roles.length-1)/2) * 24 : mid - 60;
-    const width = compact ? 106 : 131;
+    const width = compact ? 106 : HOST_BADGE_WIDTH;
+    const x = compact ? 215 : w-48-(roles.length-i)*width-(roles.length-i-1)*10;
+    const y = compact ? h/2-10+(i-(roles.length-1)/2)*25 : 15;
     const label = opts.nb ? r.nb : r.en;
-    return `<g data-host="${r.key}" transform="translate(${x} ${y})"${r.items.length ? action : ""}>
-      <title>${label} · ${r.items.length}</title>
-      <rect width="${width}" height="21" rx="5" fill="#131b26" stroke="${r.color}" stroke-opacity=".65"/>
-      <g font-family="Arial,sans-serif" font-size="${compact ? 11 : 13}" font-weight="600" fill="${r.color}">
-        <text x="8" y="15">${label}</text><text x="${width-8}" y="15" text-anchor="end">${r.items.length}</text>
+    const title = label+" · "+r.items.length;
+    const icon = r.kind === "docker" ? "M1 6l8-4 8 4-8 4zM1 6v9l8 4 8-4V6M9 10v9" :
+      "M1 3h16v11H1zM9 14v4M5 18h8";
+    const ink = r.items.length ? r.color : "#abb9c6";
+    return `<g data-host="${r.key}" transform="translate(${x} ${y})"${r.items.length ? action(title) : ""}>
+      <title>${title}</title>
+      <rect width="${width}" height="${compact?21:32}" rx="5" fill="#121b25" stroke="${ink}" stroke-opacity=".42"/>
+      ${compact?"":`<path transform="translate(9 6)" d="${icon}" fill="none" stroke="${ink}" stroke-linejoin="round" stroke-width="1.6"/>`}
+      <g font-family="Arial,sans-serif" font-size="${compact?11:14}" font-weight="600" fill="${ink}">
+        <text x="${compact?7:34}" y="${compact?15:21}">${label}</text>
+        <text x="${width-(compact?7:20)}" y="${compact?15:21}" text-anchor="end">${r.items.length}</text>
+        ${!compact && enabled && r.items.length ? `<path d="M${width-13} 12l4 4-4 4" fill="none" stroke="${ink}" stroke-width="1.6"/>` : ""}
       </g></g>`;
   }).join("");
-  const shown = guests.length > rows && rows > 1 ? rows-1 : rows;
-  const more = guests.length-shown;
-  const list = rows ? `<g data-host-list="" transform="translate(49 ${mid+59})"${action}>
-    ${guests.slice(0,shown).map((g,i) => {
+  if (!panelWidth) return badges;
+
+  // Share row capacity between roles. Reserve a row for each non-empty role
+  // before allocating the remaining space to the larger inventories.
+  const active = roles.filter(r=>r.items.length);
+  const total = active.reduce((sum,r)=>sum+r.items.length,0);
+  const available = h-74;
+  const capacity = Math.floor((available-8)/26);
+  const rows = total > capacity ? Math.max(1,capacity-1) : total;
+  let remaining = rows;
+  const visible = active.flatMap((role,i)=>{
+    const count = Math.min(role.items.length,Math.max(0,remaining-(active.length-i-1)));
+    remaining -= count;
+    return role.items.slice(0,count).map(g=>({g,role}));
+  });
+  const more = total - rows;
+  const step = Math.min(35,(available-8-(more?26:0))/rows);
+  const height = rows*step+8+(more?26:0);
+  const footer = (opts.nb ? "Vis alle " : "View all ") + total;
+  return badges + `<g data-host-list="" transform="translate(48 ${62+(available-height)/2})"${action(footer)}
+    font-family="Arial,sans-serif" font-size="15" fill="#eef4ff">
+    <rect width="${panelWidth}" height="${height}" rx="5" fill="#101820" stroke="#42515d"/>
+    ${visible.map(({g,role},i)=>{
       const ip = g.missing ? (opts.nb ? "Ikke sett" : "Not seen") : g.ip || "";
-      const right = more && rows === 1 ? "+" + more : ip === g.label ? "" : ip;
-      return `<g transform="translate(0 ${i*26})">
-        <title>${esc([g.label,ip,g.mac].filter(Boolean).join(" · "))}</title>
-        <rect width="271" height="24" rx="4" fill="#151d27"/>
-        <rect x="6" y="5" width="3" height="14" rx="1.5" fill="${g.color}"/>
-        <svg x="16" width="${right ? 134 : 246}" height="24" overflow="hidden">
-          <text y="16.5" font-family="Arial,sans-serif" font-size="13" font-weight="600"
-            fill="${g.color}">${clipped(g.label,right ? 18 : 28)}</text>
+      const showIp = ip && ip!==g.label;
+      const labelW = panelWidth - (showIp ? 190 : 52);
+      const vm = role.kind==="vm";
+      return `<g transform="translate(0 ${4+i*step})">
+        <title>${esc([...new Set([g.label,ip,g.mac].filter(Boolean))].join(" · "))}</title>
+        ${i ? `<path d="M12 0H${panelWidth-12}" stroke="${visible[i-1].role===role?"#202d38":"#495869"}"/>` : ""}
+        <path transform="translate(13 ${step/2-8})" fill="none" stroke="${role.color}" stroke-width="1.6" stroke-linejoin="round"
+          d="${vm?"M1 1h15v11H1zM8 12v3m-4 0h8":"M1 4l7-3 7 3-7 4zM1 4v8l7 4 7-4V4M8 8v8"}"/>
+        <svg x="42" width="${labelW}" height="${step}" overflow="hidden">
+          <text y="${step/2+5}" font-weight="600">${clipped(g.label,Math.floor(labelW/8.5))}</text>
         </svg>
-        <text x="263" y="16.5" text-anchor="end" font-family="monospace" font-size="12"
-          fill="#c1cfdd">${clipped(right,15)}</text>
+        ${showIp ? `<text x="${panelWidth-14}" y="${step/2+5}" text-anchor="end" font-family="monospace"
+          font-size="14" fill="#a9bdcf">${clipped(ip,15)}</text>` : ""}
       </g>`;
     }).join("")}
-    ${more && rows>1 ? `<text x="16" y="${shown*26+17}" font-size="13" font-family="Arial,sans-serif"
-       fill="${faceInk(faceColor(node,opts)) || "#c1cfdd"}">+ ${more} ${opts.nb ? "til" : "more"}</text>` : ""}
-  </g>` : "";
-  return {mid,compact,html:badges+list};
+    ${more ? `<path d="M12 ${height-29}H${panelWidth-12}" stroke="#354351"/>
+      <text x="14" y="${height-10}" font-size="14" fill="#aec1d3">+ ${more} ${opts.nb?"til":"more"}</text>
+      ${enabled ? `<text x="${panelWidth-14}" y="${height-10}" text-anchor="end" font-weight="600" fill="#82dcff">${footer}  ›</text>` : ""}` : ""}
+  </g>`;
 }
 
 function serverFace(box, opts, detail, color) {
-  // Work in chassis coordinates. The extra space in a rack row belongs to cables.
   const {node, w, inset} = box;
   const finish = faceColor(node, opts);
   const h = box.h - 2 * inset;
-  const {mid,compact,html} = hostPanel(node,h,opts);
-  const grilleX = 334, grilleW = w - grilleX - 54;
   const units = node.size_u || 1;
   const bays = Number.isInteger(node.drive_bays) && node.drive_bays >= 0 && node.drive_bays <= 16
     ? node.drive_bays : 8;
-  const trays = driveLayout(bays,units,grilleW,h-20).map(slot => driveTray(slot,opts,node.id)).join("");
+  const roles = hostInventory(node,opts.nb);
+  const compact = units === 1;
+  const mid = compact ? h/2 : 31;
+  const panelWidth = !compact && roles.some(r=>r.items.length) ? (bays ? 394 : w-96) : 0;
+  const trayX = compact ? 334 : panelWidth ? 48+panelWidth+14 : 48;
+  const trayY = compact ? 10 : 62;
+  const html = hostPanel(roles,w,h,panelWidth,compact,opts);
+  const trays = bays ? driveLayout(bays,units,w-trayX-48,h-trayY-10)
+    .map(slot => driveTray(slot,opts,node.id)).join("") : "";
   const caption = opts.nb ? (bays === 1 ? "diskplass" : "diskplasser") : (bays === 1 ? "drive bay" : "drive bays");
+  const specX = w-48-roles.length*(HOST_BADGE_WIDTH+10)-(roles.length?10:0);
+  const labelWidth = compact ? (roles.length ? 126 : 240) : specX-230;
   const ears = [0,1].map(side => {
     const x = side ? w - 18 : 18;
     return `<g transform="translate(${x} 0)">
@@ -1288,15 +1344,16 @@ function serverFace(box, opts, detail, color) {
       ${box.cableSides?.has(side) ? `<rect x="-9" y="${h/2-8}" width="18" height="16" rx="2" stroke="${color}" stroke-width="2" fill="#0a1017"/>` : ""}
     </g>`;
   }).join("");
+  const grilleX = compact ? trayX-4 : 42;
   return `<svg class="tg-server" y="${box.y + inset}" width="${w}" height="${h}" overflow="hidden">
     <rect x="1" y="1" width="${w-2}" height="${h-2}" rx="5" fill="${finish || "url(#tg-dark)"}" stroke="${color}" stroke-opacity=".65" stroke-width="1.5" stroke-dasharray="${box.suggested ? "6 4" : "none"}"/>
     ${ears}
-    <rect x="${grilleX-4}" y="6" width="${grilleW+8}" height="${h-12}" rx="4" fill="url(#tg-mesh)" stroke="#414b55"/>
-    <g transform="translate(${grilleX} 10)">${trays}</g>
-    ${units > 1 ? `<text x="85" y="${mid+49}" font-family="Arial,sans-serif" font-size="13"
+    <rect x="${grilleX}" y="${trayY-4}" width="${w-grilleX-42}" height="${h-trayY-2}" rx="4" fill="url(#tg-mesh)" stroke="#414b55"/>
+    <g transform="translate(${trayX} ${trayY})">${trays}</g>
+    ${!compact ? `<text x="${specX}" y="36" text-anchor="end" font-family="Arial,sans-serif" font-size="14"
        fill="${faceInk(finish) || "#aec1d3"}">${units}U${bays ? ` · ${bays} ${caption}` : ""}</text>` : ""}
     ${rackIcon(node, 49, mid - 12, faceInk(finish), opts)}
-    ${rackLabels(node, 84, mid, compact ? 126 : grilleX-94, opts, false, detail, true)}
+    ${rackLabels(node, 84, mid, labelWidth, opts, false, detail, true)}
     ${html}
   </svg>`;
 }
@@ -1517,7 +1574,7 @@ function guestChoices(tree, hostId, links) {
     const guess = detected || vmMatch(node) || node.device_type === "vm" ? "vm" :
       node.is_vm == null && dockerMatch(node,parent.children) ? "docker" : null;
     const shared = !!node.port && parent === host?.parent && node.port === host.node.port;
-    const name = node.name || node.ip || node.mac || id;
+    const name = node.name === node.mac && node.ip ? node.ip : node.name || node.ip || node.mac || id;
     const detail = [node.ip || node.last_ip,node.mac].filter(v => v && v !== name).join(" · ");
     const other = owner && owner !== hostId ? entries.find(e => e.node.id === owner)?.node.name || owner : null;
     choices.set(id,{id,name,detail,guess,shared,detected,manual:node.manual_link,other});
@@ -1526,6 +1583,111 @@ function guestChoices(tree, hostId, links) {
     if (!choices.has(id)) choices.set(id,{id,name:id,missing:true});
   }
   return [...choices.values()].sort((a,b) => Number(!!b.shared)-Number(!!a.shared) || a.name.localeCompare(b.name));
+}
+
+function setupDockerLogin(ssh, hass, node, entryId, t) {
+  const get = query => ssh.querySelector(query);
+  const auto = get("[data-auto]"), manual = get("section"), status = get("[role=status]");
+  const user = get("[data-login]"), port = get("[data-ssh-port]");
+  const verify = get("[data-verify]"), confirm = get("[data-confirm]");
+  const auth = get("[data-auth]"), password = get("[data-password]");
+  const messages = {
+    connected:t("Verten er allerede tilkoblet. Den eksisterende nøkkelen er beholdt.","Already connected. The current key was kept."),
+    auth:t("SSH avviste innloggingen. Kontroller brukernavn og passord eller bruk manuelt oppsett.","SSH rejected the login. Check your credentials or use manual setup."),
+    username:t("Kontroller SSH-brukernavnet.","Check the SSH username."),
+    expired:t("Hent fingeravtrykket på nytt.","Get the fingerprint again."),
+    host_changed:t("Verten er endret. Kontroller serveren før du prøver igjen.","The host changed. Check the server before retrying."),
+    docker_access:t("Brukeren må kunne kjøre Docker og xargs uten sudo.","This account needs access to Docker and xargs without sudo."),
+    sftp:t("Kunne ikke skrive nøkkelen via SFTP. Sjekk tilgang eller bruk manuelt oppsett.","Unable to write the key via SFTP. Check permissions or use manual setup."),
+    unsafe_file:t("Kontroller .ssh og authorized_keys på serveren.","Check .ssh and authorized_keys on the server."),
+    key_conflict:t("Nøkkelen finnes med andre rettigheter. Kontroller authorized_keys.","Key already present with different permissions. Check authorized_keys."),
+    verify:t("Nøkkeltesten feilet. Kontroller SSH- og Docker-tilgangen.","Key verification failed. Check SSH and Docker access."),
+    check_keys:t("Kontroller authorized_keys på serveren. Endringen kunne ikke bekreftes.","Check authorized_keys on the server. The change could not be verified."),
+    save:t("Kunne ikke lagre tilkoblingen.","Could not save the connection.")
+  };
+  let challenge, generation = 0;
+  function reset() {
+    generation++;
+    challenge = null;
+    password.value = "";
+    verify.hidden = auth.hidden = true;
+    confirm.checked = false;
+  }
+  user.oninput = port.oninput = reset;
+  confirm.onchange = () => {
+    auth.hidden = !confirm.checked;
+    if (!confirm.checked) password.value = "";
+    else password.focus();
+  };
+  for (const details of [ssh, ssh.closest("[data-guests]")]) {
+    details.addEventListener("toggle", () => { if (!details.open) reset(); });
+  }
+  ssh.addEventListener("keydown", ev => {
+    if (ev.key === "Enter" && ev.target.tagName === "INPUT") ev.preventDefault();
+  });
+  return async action => {
+    if (action === "prepare") {
+      auto.hidden = true;
+      reset();
+      return false;
+    }
+    if (!["password","probe","install"].includes(action)) return false;
+    manual.hidden = true;
+    if (!window.isSecureContext) {
+      status.textContent = t("Åpne Home Assistant via HTTPS for å bruke passord, eller velg manuelt oppsett.","Open Home Assistant over HTTPS to use a password, or use manual setup.");
+      return true;
+    }
+    if (action === "password") {
+      reset();
+      auto.hidden = false;
+      status.textContent = "";
+      user.focus();
+      return true;
+    }
+    const data = {action,node_id:node.id};
+    if (entryId) data.entry_id = entryId;
+    if (action === "probe") {
+      reset();
+      data.username = user.value.trim();
+      data.port = Number(port.value);
+      if (!data.username || !Number.isInteger(data.port) || data.port < 1 || data.port > 65535) {
+        status.textContent = t("Kontroller brukernavn og port.","Check username and port.");
+        return true;
+      }
+    } else {
+      if (!challenge || !confirm.checked || !password.value) {
+        status.textContent = t("Bekreft fingeravtrykket og skriv inn passordet.","Verify the fingerprint and enter your password.");
+        return true;
+      }
+      Object.assign(data,{challenge,confirmed:true,password:password.value});
+      reset();
+    }
+    const request = generation;
+    user.disabled = port.disabled = true;
+    try {
+      const result = await hass.callApi("POST","topograph/docker_setup",data);
+      if (request !== generation) return true;
+      if (result.error) {
+        status.textContent = messages[result.error] || t("Kontroller SSH-adresse og port.","Check the SSH host and port.");
+      } else if (action === "probe") {
+        challenge = result.challenge;
+        get("[data-target]").textContent = data.username+"@"+result.ip+" · "+data.port;
+        get("[data-fingerprint]").textContent = result.algorithm+" · "+result.fingerprint;
+        const keyType = ({"ssh-ed25519":"ed25519","ssh-rsa":"rsa"})[result.algorithm] ||
+          (result.algorithm.startsWith("ecdsa-") ? "ecdsa" : "*");
+        get("[data-how]").textContent = "ssh-keygen -lf /etc/ssh/ssh_host_"+keyType+"_key.pub";
+        status.textContent = "";
+        verify.hidden = false;
+      } else {
+        auto.hidden = true;
+        status.textContent = t("Tilkoblet","Connected")+" · "+result.endpoints+" IPv4";
+      }
+    } finally {
+      delete data.password;
+      user.disabled = port.disabled = false;
+    }
+    return true;
+  };
 }
 
 function guestEditor(form, tree, hostId, links, nb, refresh) {
@@ -1710,6 +1872,13 @@ const STYLES = `
   dialog::backdrop { background:#0009; }
   dialog h3 { margin:4px 0 14px; overflow-wrap:anywhere; }
   dialog form { float:right; margin-left:12px; }
+  .tg-find { display:flex; align-items:center; gap:12px; clear:both; padding-top:6px; }
+  .tg-find input { flex:1; min-width:0; max-width:none; padding:10px 12px; }
+  .tg-find output { font-size:14px; font-variant-numeric:tabular-nums; }
+  .tg-inventory td:first-child { font-weight:600; }
+  .tg-inventory td:nth-child(3), .tg-inventory td:last-child { font:13px monospace; }
+  .tg-inventory i { display:inline-block; width:8px; height:8px; margin-right:9px; border-radius:50%; }
+  .tg-inventory tbody tr:hover { background:var(--secondary-background-color,#262e35); }
   dialog.tg-release { width:min(430px,80vw); overflow-wrap:anywhere; }
   .tg-release form { display:flex; gap:8px; }
   .tg-release button[value="confirm"] { background:var(--primary-color,#007da5); color:var(--text-primary-color,#fff); }
@@ -1775,6 +1944,21 @@ const STYLES = `
   .tg-editbar .tg-pin input { width:16px; height:16px; margin:0; accent-color:var(--accent); }
   .tg-editbar .tg-hosts { display:flex; flex-wrap:wrap; gap:8px; }
   .tg-editbar [data-guests] { min-width:0; border:1px solid var(--edge); border-radius:9px; padding:10px; }
+  .tg-ssh { margin:10px 0; }
+  .tg-ssh small { display:block; margin:8px 0; }
+  .tg-ssh label { margin:10px 0; }
+  .tg-ssh strong { display:block; margin-bottom:8px; overflow-wrap:anywhere; }
+  .tg-ssh input[type=password] { margin:2px 0; }
+  .tg-ssh [data-auto] { padding:0 0 10px; border-bottom:1px solid var(--edge); }
+  .tg-ssh .tg-login { display:grid; grid-template-columns:minmax(0,1fr) 72px; gap:10px; }
+  .tg-ssh input:not([type=checkbox]) { display:block; width:100%; box-sizing:border-box; max-width:none; }
+  .tg-ssh code { display:block; padding:8px; border-radius:6px; font-size:12px; overflow-wrap:anywhere; background:var(--secondary-background-color,#262e35); }
+  .tg-ssh button { margin:5px 4px 5px 0; }
+  .tg-ssh [data-verify] { padding:10px 0; }
+  .tg-ssh [data-ssh=install] { background:var(--primary-color,#007da5); color:var(--text-primary-color,#fff); }
+  .tg-ssh[data-busy] button { pointer-events:none; opacity:.6; }
+  .tg-ssh textarea { display:block; box-sizing:border-box; width:100%; padding:6px; color:inherit;
+    font:12px monospace; background:var(--secondary-background-color,#262e35); border:1px solid var(--edge); }
   [data-guests] summary { cursor:pointer; font-weight:600; }
   [data-guests] summary span { color:var(--accent); float:right; }
   [data-guests] input[type=search] { margin:10px 0; }
@@ -2040,6 +2224,7 @@ class TopographCard extends HTMLElement {
       if (host && item) {
         const dialog = this.shadowRoot.querySelector("dialog");
         dialog.innerHTML = guestDetails(item.node, host.dataset.host, this._nb());
+        dialog.querySelector("input").oninput = ev => filterGuests(dialog,ev.target.value);
         dialog.showModal();
       } else if (item?.node.role === "Switch") {
         const dialog = this.shadowRoot.querySelector("dialog");
@@ -2128,6 +2313,46 @@ class TopographCard extends HTMLElement {
       ${n.autoHost ? `<small data-auto-host>${t("Virtuelle gjester er oppdaget på denne verten. Velg VM-vert for å se listen.","Virtual guests detected on this host. Select VM host to view them.")}</small>` : ""}
       ${["vm","docker"].map(kind => `<details data-guests="${kind}" hidden>
         <summary>${kind==="vm" ? t("Virtuelle maskiner","Virtual machines") : t("Docker-containere","Docker containers")} <span></span></summary>
+        ${kind==="docker" && this._hass?.user?.is_admin ? (n.docker_host ?
+          `<details class="tg-ssh">
+            <summary>${t("Docker-tilgang","Docker access")}</summary>
+            <small>${t("Direkte SSH til valgt vert","Direct SSH to selected host")} · ${esc(n.ip || "—")}</small>
+            <button type="button" data-ssh="password">${t("Sett opp med passord","Set up with password")}</button>
+            <div data-auto hidden>
+              <small>${t("Passordet brukes én gang for å legge inn en begrenset nøkkel. Det lagres ikke.","Use your password once to install a restricted key. It is not stored.")}</small>
+              <div class="tg-login">
+                <label>${t("SSH-bruker","SSH user")}<input data-login autocomplete="off" maxlength="64"></label>
+                <label>${t("Port","Port")}<input data-ssh-port inputmode="numeric" value="22" maxlength="5"></label>
+              </div>
+              <button type="button" data-ssh="probe">${t("Hent fingeravtrykk","Get fingerprint")}</button>
+              <div data-verify hidden>
+                <strong data-target></strong>
+                <code data-fingerprint></code>
+                <small>${t("Sammenlign med fingeravtrykket fra serverens konsoll.","Compare this with the fingerprint on the server console.")}</small>
+                <code data-how></code>
+                <label class="tg-pin"><input type="checkbox" data-confirm/>${t("Fingeravtrykket stemmer","Fingerprint matches")}</label>
+                <div data-auth hidden>
+                  <label>${t("SSH-passord","SSH password")}<input type="password" data-password autocomplete="off" maxlength="4096"></label>
+                  <button type="button" data-ssh="install">${t("Installer og test nøkkel","Install and test key")}</button>
+                </div>
+              </div>
+            </div>
+            <button type="button" data-ssh="prepare">${t("Manuelt oppsett","Manual setup")}</button>
+            <section hidden>
+              <label>${t("Legg hele linjen i authorized_keys på serveren.","Add this entire line to authorized_keys on the server.")}
+                <textarea readonly rows="4" data-key></textarea>
+              </label>
+              <label>${t("Brukernavn","Username")}<input data-user autocomplete="off" maxlength="64"></label>
+              <label>${t("SSH-port","SSH port")}<input data-port inputmode="numeric" maxlength="5"></label>
+              <label>${t("Serverens offentlige SSH-nøkkel","Server SSH public host key")}
+                <textarea data-pin rows="3" spellcheck="false" placeholder="ssh-ed25519 …"></textarea>
+              </label>
+              <small>${t("Hent den fra serveren, f.eks. /etc/ssh/ssh_host_ed25519_key.pub. Bruk aldri en privat nøkkel.","Read it on the server, e.g. /etc/ssh/ssh_host_ed25519_key.pub. Never enter a private key.")}</small>
+              <button type="button" data-ssh="enable">${t("Bekreft og koble til","Verify and connect")}</button>
+              <button type="button" data-ssh="forget">${t("Koble fra","Disconnect")}</button>
+            </section>
+            <small role="status"></small>
+          </details>` : `<small>${t("Lagre Docker-verten først for å konfigurere SSH.","Save the Docker host first to configure SSH.")}</small>`) : ""}
         <input type="search" autocomplete="off" aria-label="${t("Søk i alle enheter","Search all devices")}" placeholder="${t("Søk etter navn, IP eller MAC","Search by name, IP or MAC")}"/>
         <label class="tg-pin"><input type="checkbox" data-all/>${t("Vis også andre enheter","Include other devices")}</label>
         <div data-list></div>
@@ -2199,6 +2424,48 @@ class TopographCard extends HTMLElement {
     const form = this._bar.querySelector("form");
     const {finish, paint, vm, kind, unit, count, port, device_type: type} = form.elements;
     const {drive_bays: bays, location: room} = form.elements;
+    const ssh = form.querySelector(".tg-ssh");
+    const login = ssh && setupDockerLogin(ssh,this._hass,n,this._config.entry_id,t);
+    if (ssh) ssh.onclick = async ev => {
+      const action = ev.target.dataset.ssh;
+      if (!action || ssh.dataset.busy) return;
+      const msg = {type:"topograph/docker_ssh", node_id:id, action};
+      if (this._config.entry_id) msg.entry_id = this._config.entry_id;
+      const status = ssh.querySelector("[role=status]");
+      const user = ssh.querySelector("[data-user]"), port = ssh.querySelector("[data-port]");
+      const key = ssh.querySelector("[data-key]"), pin = ssh.querySelector("[data-pin]");
+      if (action === "enable") {
+        Object.assign(msg,{username:user.value.trim(),port:Number(port.value),server_key:pin.value.trim()});
+        if (!msg.username || !Number.isInteger(msg.port) || msg.port<1 || msg.port>65535 ||
+            !/^(ssh-|ecdsa-)/.test(msg.server_key)) {
+          status.textContent = t("Kontroller brukernavn, port og offentlig vertsnøkkel.","Check username, port and public host key.");
+          return;
+        }
+      }
+      if (action === "forget" && !window.confirm(t("Slette den lokale nøkkelen for denne verten? Fjern også linjen i authorized_keys på serveren.","Delete this host's local key? Also remove the authorized_keys line on the server."))) return;
+      ssh.dataset.busy = "true";
+      status.textContent = t("Venter…","Please wait…");
+      try {
+        if (await login(action)) return;
+        const answer = await this._hass.connection.sendMessagePromise(msg);
+        if (action === "prepare") {
+          ssh.querySelector("section").hidden = false;
+          key.value = answer.authorized_key;
+          user.value = answer.username;
+          port.value = answer.port;
+          key.select();
+          status.textContent = answer.enabled ? t("Tilkoblet","Connected") : "";
+        } else {
+          ssh.querySelector("section").hidden = true;
+          key.value = pin.value = "";
+          status.textContent = answer.enabled ? t("Tilkoblet","Connected") + " · " + answer.endpoints + " IPv4" : t("Koblet fra","Disconnected");
+        }
+      } catch {
+        status.textContent = t("Kontroller SSH-tilgang, vertsnøkkel og Docker-rettigheter.","Check SSH access, host key and Docker permissions.");
+      } finally {
+        delete ssh.dataset.busy;
+      }
+    };
     form.guests = guestEditor(form,this._tree,id,this._guestLinks,this._nb(),() => this._render(true));
     form.bayEditor = bayEditor(form.querySelector("[data-bay-picker]"), this._bayLinks?.[id] || {},
       this._hass?.states || {},this._nb(),() => this._render(true));
