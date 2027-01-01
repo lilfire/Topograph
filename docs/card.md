@@ -36,7 +36,7 @@ A yellow dashed cable marks the last measured connection during the grace period
 | `layout` | `topology` | `rack` \| `topology`. |
 | `cable_style` | `alternating` | `alternating` (2 colours by lane), `per-device`, or `status`. |
 | `cable_colors` | `["#38d6ff","#ff6ab0"]` | Colours for `alternating`. |
-| `rack_units` | `8` | Minimum number of rack units. |
+| `rack_units` | `8` | Exact rack height in U (1–60). |
 | `auto_rack` | `true` | Preview suggested slots for network hardware and file servers. |
 | `multiline_labels` | `true` | Wrap name/IP onto separate lines instead of shrinking. |
 | `show_ports` | `true` | Draw the port grid on switches. |
@@ -70,5 +70,7 @@ The Docker filter matches leaf devices whose MAC is `02:42` followed by the four
 Keeping *status* and *identity* on different visual channels is what makes a dense rack followable.
 
 ## Editor
+
+**Rack height (U)** sets the exact number of rows on this card. A device must fit completely inside the rack. Reducing the height leaves saved positions intact and shows out-of-range devices at the sides. Increasing it restores those positions. Side columns can extend above or below the rack.
 
 In **Rack**, select **Edit rack** as an administrator. Dashed borders mark suggested positions. Drag a device to a free slot to save its position, or outside the rack to remove it. Conflicting saved positions appear at the sides. Select a device to change its height, port count, name, or upstream connection. A white ring indicates a manual connection. Choose **Automatic** to restore discovery. Local announcements alone cannot determine switch ports.

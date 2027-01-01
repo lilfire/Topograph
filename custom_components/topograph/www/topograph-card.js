@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.11";
+const CARD_VERSION = "0.8.12";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -400,6 +400,11 @@ function portGrid(box, entries) {
   }
 }
 
+function rackUnits(value) {
+  const n = Math.floor(Number(value ?? DEFAULTS.rack_units));
+  return Number.isFinite(n) ? Math.max(1, Math.min(60, n)) : DEFAULTS.rack_units;
+}
+
 function computeRack(tree, opts) {
   const unlocated = [];
   const entries = flatten(tree, opts.show_virtual).filter(({node, parent}) => {
@@ -413,25 +418,21 @@ function computeRack(tree, opts) {
     cables = [];
   const pos = new Map(),
     occupied = new Set(),
-    conflicts = new Set();
-  const rack = { x: 0, y: 0, w: RACK_W, totalU: 8 };
+    conflicts = new Set(),
+    overflow = new Set();
+  const rack = { x: 0, y: 0, w: RACK_W, totalU: rackUnits(opts.rack_units) };
+  const fits = (u, size) => u >= 1 && u + size - 1 <= rack.totalU;
+  const free = (u, size) => !Array.from({length:size}, (_,i) => u+i).some(j => occupied.has(j));
   const placed = entries
     .filter((e) => Number.isInteger(e.node.rack_unit))
     .sort((a, b) => a.node.rack_unit - b.node.rack_unit || a.node.id.localeCompare(b.node.id));
-  for (const { node } of placed) {
-    const u = node.rack_unit,
-      size = Math.min(60, Math.max(1, node.size_u || 1));
-    const end = u + size - 1;
-    if (u < 1 || end > 60 || Array.from({ length: size }, (_, j) => j + u).some((j) => occupied.has(j))) {
-      conflicts.add(node.id);
-      continue;
-    }
-    for (let j = u; j <= end; j++) occupied.add(j);
-    rack.totalU = Math.max(rack.totalU, end);
+  function place(node, u, size, suggested) {
+    for (let j = u; j < u + size; j++) occupied.add(j);
     const y = (u - 1) * U_H;
     const box = {
       node,
       rack: true,
+      suggested,
       x: 0,
       y,
       w: RACK_W,
@@ -442,6 +443,12 @@ function computeRack(tree, opts) {
     portGrid(box, entries);
     pos.set(node.id, box);
     rackBoxes.push(box);
+  }
+  for (const { node } of placed) {
+    const u = node.rack_unit, size = Math.max(1, node.size_u || 1);
+    if (!fits(u, size)) overflow.add(node.id);
+    else if (!free(u, size)) conflicts.add(node.id);
+    else place(node, u, size, false);
   }
   // A suggested row is only a preview. Never persist a guessed physical position.
   if (opts.auto_rack) {
@@ -462,26 +469,8 @@ function computeRack(tree, opts) {
     for (const node of candidates) {
       const size = Math.max(1, node.size_u || 1);
       let u = 1;
-      while (u + size <= 61 && Array.from({ length: size }, (_, i) => u + i).some((i) => occupied.has(i)))
-        u++;
-      if (u + size > 61) break;
-      for (let i = u; i < u + size; i++) occupied.add(i);
-      rack.totalU = Math.max(rack.totalU, u + size - 1);
-      const y = (u - 1) * U_H;
-      const box = {
-        node,
-        rack: true,
-        suggested: true,
-        x: 0,
-        y,
-        w: RACK_W,
-        h: size * U_H,
-        cy: y + (size * U_H) / 2,
-        ports: Object.create(null),
-      };
-      portGrid(box, entries);
-      pos.set(node.id, box);
-      rackBoxes.push(box);
+      while (fits(u, size) && !free(u, size)) u++;
+      if (fits(u, size)) place(node, u, size, true);
     }
   }
   // Reserve one track per occupied socket, independently in each quadrant.
@@ -539,7 +528,7 @@ function computeRack(tree, opts) {
     heights[side] += group.height;
   }
   for (const [cell, groups] of [...socketGroups].sort(([a],[b]) => a.exitY - b.exitY || a.x - b.x)) {
-    if (!cell.inferred && groups.length >= 5 && groups.every(g => !g.kids.length && !g.node.manual_link)) {
+    if (!cell.inferred && groups.length >= 5 && groups.every(g => !g.kids.length && !g.node.manual_link && !g.node.rack_unit)) {
       const key = groups[0].node.parent + "/" + cell.label;
       const openByDefault = groups.length <= 8 && groups.every(g => g.node.discovery === "resolved");
       const expanded = openByDefault !== Boolean(opts.expanded?.has(key));
@@ -549,7 +538,7 @@ function computeRack(tree, opts) {
       if (!expanded) continue;
     }
     for (const group of groups) {
-      if (groups.length > 1 && !group.kids.length) {
+      if (groups.length > 1 && !group.kids.length && !group.node.rack_unit) {
         group.h = 40;
         group.height = 45;
       }
@@ -557,8 +546,7 @@ function computeRack(tree, opts) {
     }
   }
   for (const group of other) append(group, heights[0] <= heights[1] ? 0 : 1);
-  rack.totalU = Math.min(60, Math.max(rack.totalU, opts.rack_units || 0,
-    Math.ceil(Math.max(...heights) * 0.72 / pitch)));
+  // Side columns may extend beyond the rails. Only the SVG bounds grow.
   rack.h = rack.totalU * pitch;
   const gap = Math.max(125, RAIL + 55 + 7 * (socketGroups.size + rackBoxes.length + other.length));
   function put(group, side, top, depth) {
@@ -571,7 +559,7 @@ function computeRack(tree, opts) {
       if (!group.expanded) for (const g of group.groups) pos.set(g.node.id, group);
       return;
     }
-    const box = { node, x, y: cy - h / 2, w, h, cy, side, conflict: conflicts.has(node.id) };
+    const box = { node, x, y: cy - h / 2, w, h, cy, side, conflict: conflicts.has(node.id), overflow: overflow.has(node.id) };
     pos.set(node.id, box);
     flankBoxes.push(box);
     for (const kid of kids) {
@@ -683,7 +671,7 @@ function computeRack(tree, opts) {
     bbox.minY = Math.min(bbox.minY, box.cy - 28 - pad);
     bbox.maxY = Math.max(bbox.maxY, box.cy + 28 + pad);
   }
-  return { rack, rackBoxes, flankBoxes, cables, bbox, conflicts, bundles, unlocated };
+  return { rack, rackBoxes, flankBoxes, cables, bbox, conflicts, overflow, bundles, unlocated };
 }
 
 function clipped(value, limit) {
@@ -792,11 +780,14 @@ function rackBoxMarkup(box, opts) {
 
 function flankCardMarkup(b, opts) {
   const n = b.node,
-    stroke = b.conflict ? "#ffc442" : STATUS_COLOR[n.status] || STATUS_FALLBACK;
+    stroke = b.conflict || b.overflow ? "#ffc442" : STATUS_COLOR[n.status] || STATUS_FALLBACK;
+  const detail = b.overflow ? "U" + n.rack_unit + (opts.nb ? " · utenfor rack" : " · outside rack") :
+    b.conflict ? "U" + n.rack_unit + (opts.nb ? " · konflikt" : " · conflict") :
+    n.access_driver ? "● " + n.access_driver + " · login" : "";
   return `<g class="tg-node" data-id="${esc(n.id)}">${deviceTitle(n)}
     <rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="8" fill="#191d23" stroke="${stroke}" stroke-width="1.6"/>
     ${rackIcon(n, b.x + 10, b.cy - 12)}
-    ${rackLabels(b.h < 50 ? {...n, port:null, speed:null, band:null, link_type:null} : n, b.x + 43, b.cy, b.w - 48, opts, false, b.conflict ? "U" + n.rack_unit + " · conflict" : n.access_driver ? "● " + n.access_driver + " · login" : "")}</g>`;
+    ${rackLabels(b.h < 50 ? {...n, port:null, speed:null, band:null, link_type:null} : n, b.x + 43, b.cy, b.w - 48, opts, false, detail)}</g>`;
 }
 
 function renderRack(tree, opts, layout = computeRack(tree, opts)) {
@@ -1205,7 +1196,7 @@ class TopographCard extends HTMLElement {
           <option value="yes" ${n.is_vm === true ? "selected" : ""}>${t("Virtuell maskin (VM)", "Virtual machine (VM)")}</option>
           <option value="no" ${n.is_vm === false ? "selected" : ""}>${t("Fysisk enhet", "Physical device")}</option>
         </select></label>` : ""}
-      <label>${t("Plass (U)", "Rack U")}<input name="unit" type="number" min="1" max="60" placeholder="—" value="${n.rack_unit || ""}"/></label>
+      <label>${t("Plass (U)", "Rack U")}<input name="unit" type="number" min="1" max="${Math.max(this._layout.rack.totalU, n.rack_unit || 0)}" placeholder="—" value="${n.rack_unit || ""}"/></label>
       <label>${t("Høyde (U)", "Height (U)")}<input name="size" type="number" min="1" max="60" value="${n.size_u || 1}"/></label>
       <label>${t("Antall porter", "Port count")}<input name="count" type="number" min="1" max="96" placeholder="Auto" value="${n.port_count || ""}"/></label>
       <label>${t("Koblet til", "Connected to")}<select name="parent">
@@ -1234,6 +1225,15 @@ class TopographCard extends HTMLElement {
     const f = Object.fromEntries(new FormData(ev.target)),
       n = this._item;
     const patch = { rack_unit: +f.unit || null, size_u: +f.size, port_count: +f.count || null };
+    if (patch.rack_unit && patch.rack_unit + patch.size_u - 1 > this._layout.rack.totalU) {
+      if (patch.rack_unit !== n.rack_unit || patch.size_u !== (n.size_u || 1)) {
+        this._notice.textContent = this._t("Enheten får ikke plass i racket.", "The device extends beyond the rack.");
+        return;
+      }
+      // A smaller view should still allow unrelated edits to a saved device.
+      delete patch.rack_unit;
+      delete patch.size_u;
+    }
     if (patch.rack_unit) patch.rack_hidden = null;
     if (f.vm !== undefined) {
       const vm = f.vm ? f.vm === "yes" : null;
@@ -1280,9 +1280,10 @@ class TopographCard extends HTMLElement {
     const unit = Math.floor(p.y / pitch) + 1;
     const inside = p.x >= 0 && p.x <= RACK_W && unit >= 1 && unit <= this._layout.rack.totalU;
     d.unit = inside ? unit : null;
+    d.tooTall = inside && unit + size - 1 > this._layout.rack.totalU;
     d.blocked =
       inside &&
-      (unit + size - 1 > 60 ||
+      (d.tooTall ||
         this._layout.rackBoxes.some(
           (b) =>
             b.node.id !== d.id &&
@@ -1291,7 +1292,7 @@ class TopographCard extends HTMLElement {
             unit + size > b.node.rack_unit,
         ));
     const color = d.blocked ? "#ff725f" : "#40d9ba";
-    const text = d.blocked
+    const text = d.tooTall ? this._t("For høy", "Too tall") : d.blocked
       ? this._t("Opptatt", "Occupied")
       : inside
         ? "U" + unit
@@ -1317,12 +1318,14 @@ class TopographCard extends HTMLElement {
     if (cancel) return;
     if (!d.moved) return this._inspect(d.id);
     if (d.blocked) {
-      this._notice.textContent = this._t(
+      this._notice.textContent = d.tooTall ?
+        this._t("Enheten får ikke plass i racket.", "The device extends beyond the rack.") : this._t(
         "Plassen er opptatt. Velg en ledig rad.",
         "Occupied. Choose a free row.",
       );
       return;
     }
+    if (!d.box.rack && d.unit === null) return;
     if (d.box.suggested || d.unit !== (d.box.node.rack_unit || null))
       this._sendPlacement(d.id, { rack_unit: d.unit, rack_hidden: d.unit ? null : true });
   }
@@ -1383,6 +1386,11 @@ class TopographCard extends HTMLElement {
     this._boxes = rack ? [...this._layout.rackBoxes, ...this._layout.flankBoxes,
       ...unlocated.map(node => ({node}))] : [];
     const conflicts = this._layout?.conflicts.size;
+    const overflow = this._layout?.overflow.size;
+    const outside = overflow ? t(
+      "Lagrede plasseringer utenfor racket vises på siden. Øk rackhøyden eller flytt enhetene.",
+      "Saved positions outside the rack appear at the side. Increase the rack height or move the devices.",
+    ) : "";
     const hint = conflicts
       ? t(
           "Flere enheter har samme plass. Flytt de gule kortene til ledige rader.",
@@ -1400,6 +1408,7 @@ class TopographCard extends HTMLElement {
       ? t("Stiplet ramme viser foreslått plassering.", "Dashed borders indicate suggested positions.")
       : "";
     this._wrap.innerHTML =
+      (outside ? '<div class="tg-hint">' + outside + "</div>" : "") +
       (extra ? '<div class="tg-hint">' + extra + "</div>" : "") +
       (hint ? `<div class="tg-hint">${hint}</div>` : "") +
       (rack ? renderRack(tree, cfg, this._layout) : renderTopology(tree, cfg));
@@ -1427,13 +1436,13 @@ class TopographCard extends HTMLElement {
 // Visual config editor (layout + options + edit toggle).
 // ---------------------------------------------------------------------------
 const BOOL_OPTS = [
-  ["edit", "Edit mode (drag devices onto the rack)"],
-  ["auto_rack", "Suggest rack positions for network equipment and servers"],
-  ["show_legend", "Show legend"],
-  ["show_ports", "Show port grid (rack)"],
+  ["edit", "Edit mode (drag devices onto the rack)", "Redigeringsmodus (dra enheter inn i racket)"],
+  ["auto_rack", "Suggest rack positions for network equipment and servers", "Foreslå plassering for nettverksutstyr og servere"],
+  ["show_legend", "Show legend", "Vis tegnforklaring"],
+  ["show_ports", "Show port grid (rack)", "Vis porter i racket"],
   ["show_docker", "Show likely Docker containers", "Vis antatte Docker-containere"],
   ["show_virtual", "Show virtual machines (VMs)", "Vis virtuelle maskiner (VM)"],
-  ["multiline_labels", "Multi-line labels"],
+  ["multiline_labels", "Multi-line labels", "Vis etiketter over flere linjer"],
 ];
 
 class TopographCardEditor extends HTMLElement {
@@ -1468,6 +1477,7 @@ class TopographCardEditor extends HTMLElement {
   _render() {
     const c = { ...DEFAULTS, ...this._config };
     const norwegian = /^(nb|nn|no)/.test(this._hass?.language || "");
+    const t = (no,en) => norwegian ? no : en;
     const bools = BOOL_OPTS.map(
       ([key, label, nb]) => `
       <div class="row">
@@ -1478,27 +1488,29 @@ class TopographCardEditor extends HTMLElement {
     this.shadowRoot.innerHTML = `
       <style>${EDITOR_STYLES}</style>
       <div class="row">
-        <label>Layout</label>
-        <select data-key="layout">
+        <label for="tg-layout">${t("Visning","Layout")}</label>
+        <select id="tg-layout" data-key="layout">
           <option value="rack" ${c.layout === "rack" ? "selected" : ""}>Rack</option>
-          <option value="topology" ${c.layout === "topology" ? "selected" : ""}>Topology</option>
+          <option value="topology" ${c.layout === "topology" ? "selected" : ""}>${t("Topologi","Topology")}</option>
         </select>
       </div>
       <div class="row">
-        <label>Cable style</label>
-        <select data-key="cable_style">
-          ${["alternating", "per-device", "status"]
-            .map((v) => `<option value="${v}" ${c.cable_style === v ? "selected" : ""}>${v}</option>`)
+        <label for="tg-style">${t("Kabelfarge","Cable style")}</label>
+        <select id="tg-style" data-key="cable_style">
+          ${[["alternating",t("Vekslende","Alternating")], ["per-device",t("Per enhet","Per device")], ["status","Status"]]
+            .map(([v,label]) => `<option value="${v}" ${c.cable_style === v ? "selected" : ""}>${label}</option>`)
             .join("")}
         </select>
       </div>
-      <div class="row"><label>Minimum rack units</label>
-        <input type="number" min="1" max="60" value="${Number(c.rack_units) || 8}" /></div>
+      <div class="row"><label for="tg-units">${t("Rackhøyde (U)", "Rack height (U)")}</label>
+        <input id="tg-units" type="number" min="1" max="60" value="${rackUnits(c.rack_units)}" /></div>
       ${bools}
-      <div class="hint">Drag-to-place works in the rack layout with Edit mode on. Placements are saved to the integration and survive restarts.</div>`;
+      <div class="hint">${t("Rackhøyden angir antall rader. Enheter som ikke får plass, vises ved siden av racket. Lagrede plasseringer beholdes.", "Rack height sets the exact row count. Devices that do not fit appear beside the rack. Saved positions are kept.")}</div>`;
 
     this.shadowRoot.querySelector('input[type="number"]').addEventListener("change", (e) => {
-      this._emit({ rack_units: Math.max(1, Math.min(60, Math.floor(+e.target.value))) });
+      const units = rackUnits(e.target.value || DEFAULTS.rack_units);
+      e.target.value = units;
+      this._emit({ rack_units: units });
     });
     this.shadowRoot.querySelectorAll("select[data-key]").forEach((el) => {
       el.addEventListener("change", () => this._emit({ [el.dataset.key]: el.value }));

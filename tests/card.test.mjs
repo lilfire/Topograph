@@ -128,16 +128,53 @@ const rackTree = {
 };
 
 check("rack placement + port cells + PoE", () => {
-  const L = T.computeRack(rackTree, { ...OPTS, layout: "rack" });
+  const opts = { ...OPTS, layout: "rack", rack_units: 11 };
+  const L = T.computeRack(rackTree, opts);
   assert.equal(L.rackBoxes.length, 2); // core + server
   const server = L.rackBoxes.find((b) => b.node.id === "server");
   assert.equal(server.h / L.rack.h * L.rack.totalU, 4);
   const core = L.rackBoxes.find((b) => b.node.id === "core");
   assert.ok(core.ports["ap"]);
-  assert.ok(L.rack.totalU >= 11);
-  const svg = T.renderRack(rackTree, { ...OPTS, layout: "rack" });
+  assert.equal(L.rack.totalU, 11);
+  const svg = T.renderRack(rackTree, opts);
   assert.ok(/<circle[^>]*#ffd32a/.test(svg)); // PoE dot
   assert.ok(tagsBalanced(svg, "svg") && tagsBalanced(svg, "g"));
+});
+
+check("rack height is exact, with reversible saved positions and tall side columns", () => {
+  const storage = {id:"storage",rack_unit:5,link_type:"eth",port:"2"};
+  const clients = Array.from({length:32},(_,i)=>({id:"c"+i,link_type:"eth",port:String(i+3)}));
+  const tree = {id:"wan",children:[{id:"sw",rack_unit:1,children:[storage,...clients]}]};
+  for (const rack_units of [4,5,1,60,4]) {
+    const opts = {...OPTS, rack_units, auto_rack:true, nb:true};
+    const layout = T.computeRack(tree,opts);
+    assert.equal(layout.rack.totalU,rack_units);
+    assert.equal(layout.rack.h,rack_units*layout.rack.pitch);
+    assert.equal(layout.overflow.has("storage"),rack_units<5);
+    assert.equal(layout.conflicts.size,0);
+    assert.equal(layout.rackBoxes.length,rack_units<5 ? 1 : 2);
+    assert.equal(layout.cables.length,33);
+    assert.equal(storage.rack_unit,5);
+    const svg=T.renderRack(tree,opts,layout);
+    assert.ok(svg.includes('data-totalu="'+rack_units+'"'));
+    assert.equal(svg.includes("U5 · utenfor rack"),rack_units<5);
+    assert.equal((svg.match(/data-id="storage"/g)||[]).length,1);
+  }
+});
+
+check("suggestions only fill available rows, skipping oversized devices", () => {
+  const tree={id:"wan", children:[
+    {id:"base",rack_unit:1,size_u:3}, {id:"large",role:"Switch",size_u:2},
+    {id:"small",role:"Router"}, {id:"extra",role:"File server"},
+    {id:"partial",rack_unit:4,size_u:2},
+  ]};
+  const layout=T.computeRack(tree,{...OPTS,auto_rack:true,rack_units:4});
+  assert.equal(layout.rackBoxes.map(b=>b.node.id).join(","),"base,small");
+  assert.equal(layout.flankBoxes.length,3);
+  assert.ok(layout.overflow.has("partial"));
+  assert.equal(layout.rackBoxes[1].y,layout.rack.pitch*3);
+  assert.equal(T.computeRack(tree,{...OPTS,rack_units:100}).rack.totalU,60);
+  assert.equal(T.computeRack(tree,{...OPTS,rack_units:0}).rack.totalU,1);
 });
 
 check("empty rack degrades to flanks", () => {
