@@ -365,6 +365,22 @@ check("only passive Docker prefix matches with changed addresses are hidden", ()
   }
 });
 
+check("a changed Docker address on a switch needs matching peers on the same port", () => {
+  const endpoint = {id:"cached",parent:"sw",port:"7",link_type:"eth",observed_via:["Router ARP"],
+    mac:"02:42:c0:00:02:0c",ip:"192.0.2.21"};
+  const peers = [1,2].map(i => ({...endpoint,id:"p"+i,ip:"192.0.2."+i,mac:"02:42:c0:00:02:0"+i}));
+  function visible(changes, others, opts={}) {
+    const tree = {id:"sw",children:[{...endpoint,...changes},...others]};
+    return T.visibleTree(tree,opts).tree.children.some(c => c.id==="cached");
+  }
+  assert.ok(!visible({},peers));
+  assert.ok(visible({},peers,{show_docker:true}));
+  assert.ok(visible({},[peers[0],{...peers[1],port:"8"}]));
+  assert.ok(visible({},[peers[0],peers[0]]));
+  for (const attrs of [{manual_link:true},{name:"Storage"},{rack_unit:2},{is_vm:false},
+    {observed_via:["mDNS"]},{mac:"02:00:c0:00:02:0c"}]) assert.ok(visible(attrs,peers));
+});
+
 check("advertised switch shows all downstream addresses without inventing sockets", () => {
   const children = Array.from({length:13}, (_,i) => ({
     id:"host"+i, name:"Office <"+i+">", ip:"192.0.2."+(10+i), mac:"00:00:5e:00:53:"+(10+i),

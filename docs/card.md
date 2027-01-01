@@ -49,7 +49,7 @@ The **Show virtual machines (VMs)** option is independent of Docker. Starting in
 
 To correct a classification, enable **Show virtual machines (VMs)** to reveal hidden guests, then use **Edit rack → select a device → Device type**. Choose **Physical device**, **Virtual machine (VM)** or **Automatic**. The override is saved with the device and preserves the detected port. Visibility is controlled separately on each card.
 
-The Docker filter matches leaf devices whose MAC is `02:42` followed by the four bytes of their IPv4 address. For an unplaced address seen only in passive address tables, the first three matching IPv4 bytes also qualify. Explicitly wired devices and management suggestions remain available. This is a heuristic. Containers with other MAC formats stay visible. Turn on **Show likely Docker containers** in the visual editor to restore hidden devices. The filter is local to each card. It leaves sensor data, placements, and discovery intact.
+The Docker filter matches leaf devices whose MAC is `02:42` followed by the four bytes of their IPv4 address. For an unplaced address seen only in passive address tables, the first three matching IPv4 bytes also qualify. On a measured Ethernet port, a changed last byte also qualifies if the endpoint is unnamed, unplaced, only has passive address data and at least two distinct exact Docker matches share its port and prefix. Explicitly wired devices and management suggestions remain available. This is a heuristic. Containers with other MAC formats stay visible. Turn on **Show likely Docker containers** in the visual editor to restore hidden devices. The filter is local to each card. It leaves sensor data, placements, and discovery intact.
 
 ## Readability features
 

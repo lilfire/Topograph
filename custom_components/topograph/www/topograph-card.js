@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.10";
+const CARD_VERSION = "0.8.11";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -858,17 +858,31 @@ function renderRack(tree, opts, layout = computeRack(tree, opts)) {
 
 // Docker often embeds the four IPv4 octets after 02:42. Never filter by
 // subnet alone, and never remove a parent with visible downstream devices.
-function dockerMatch(node) {
+function dockerMatch(node, peers) {
   const octets = String(node.ip || "").split(".");
   if (octets.length !== 4 || !octets.every((v) => /^\d{1,3}$/.test(v) && Number(v) <= 255)) return false;
   const encoded = octets.map((v) => Number(v).toString(16).padStart(2, "0")).join(":");
   const mac = String(node.mac || "").toLowerCase().replaceAll("-", ":");
   if (mac === "02:42:" + encoded) return true;
   // A cached address may have changed since the container was created.
-  // Require the encoded network prefix and passive-only evidence.
-  return (!node.parent || node.parent === "wan") && node.link_type === "unknown" && !node.port && !node.rack_unit &&
-    node.observed_via?.length > 0 && node.observed_via.every(v => ["ARP", "Router ARP", "Lease"].includes(v)) &&
-    mac.startsWith("02:42:" + encoded.slice(0, 9)) && mac.length === 17;
+  const prefix = "02:42:" + encoded.slice(0, 9);
+  if (!mac.startsWith(prefix) || !/^[0-9a-f]{2}$/.test(mac.slice(prefix.length)) ||
+      node.rack_unit || !node.observed_via?.length ||
+      !node.observed_via.every(v => ["ARP", "Router ARP", "Lease"].includes(v))) return false;
+  if ((!node.parent || node.parent === "wan") && node.link_type === "unknown" && !node.port) return true;
+  // For a measured port require multiple exact Docker matches on that very
+  // port and prefix. Never infer a container from a shared jack alone.
+  if (!peers || !node.port || node.link_type !== "eth" || node.role ||
+      (node.name && node.name !== node.mac && node.name !== node.ip)) return false;
+  const matches = new Set();
+  for (const peer of peers) {
+    if (peer === node || peer.port !== node.port || peer.link_type !== "eth" ||
+        peer.is_vm != null || peer.manual_link || peer.access_driver || peer.children?.length) continue;
+    const other = String(peer.mac || "").toLowerCase().replaceAll("-", ":");
+    if (other !== mac && other.startsWith(prefix) && dockerMatch(peer)) matches.add(other);
+    if (matches.size >= 2) return true;
+  }
+  return false;
 }
 
 // Switch forwarding tables report VM NICs as Ethernet. Use known virtual
@@ -897,7 +911,7 @@ function visibleTree(tree, opts) {
       }
       const item = visit(child);
       if (!opts.show_docker && item.is_vm == null && item.link_type !== "virt" &&
-          !item.children.length && !item.manual_link && !item.access_driver && dockerMatch(item)) {
+          !item.children.length && !item.manual_link && !item.access_driver && dockerMatch(item, node.children)) {
         docker++;
         continue;
       }
