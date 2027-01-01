@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.52";
+const CARD_VERSION = "0.8.53";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -182,8 +182,43 @@ function esc(value) {
   );
 }
 
+// WAN terminates a cable. Only synthetic internet markers use this shape.
+function isWanEnd(node) {
+  return node.portMarker && node.device_type === "cloud";
+}
+
+function wanEndpoint(node, opts, x, y, right, width) {
+  const sign = right ? 1 : -1;
+  const port = /^\d+$/.test(node.port) ? "Port " + node.port : node.port;
+  const details = [port, node.speed].filter(Boolean).join(" · ");
+  const title = [node.name, node.model, details].filter(Boolean).join(" · ");
+  const action = opts.editCables ? portAction(node.parent, node.port, title) : ` role="img" aria-label="${esc(title)}"`;
+  const status = STATUS_COLOR[node.status] || STATUS_FALLBACK;
+  const down = node.status === "down";
+  const ink = down ? "#9aa9b8" : "#53d9ff";
+  const lines = opts.multiline_labels && details;
+  const textWidth = width - 62;
+  return `<g class="tg-wan-end" data-endpoint="${esc(node.id)}" transform="translate(${x} ${y})"${action}>
+    <title>${esc(title)}</title>
+    <path d="M${right ? -26 : 26-width} -21h${width}v42h-${width}z" fill="transparent"/>
+    <path class="tg-cloud" d="M-14 14a12 12 0 0 1-1-24A16 16 0 0 1 15-7a10.5 10.5 0 0 1 0 21Z"
+      stroke="${ink}" stroke-width="2" fill="${down ? "#242c36" : "#12374b"}" stroke-linejoin="round"/>
+    <g fill="none" stroke="${ink}" stroke-width="1.4">
+      <circle r="9" cy="-1"/><ellipse rx="4" ry="9" cy="-1"/><path d="M-9-1H9"/>
+    </g>
+    <circle cx="${sign*17}" cy="12" r="5.5" fill="${status}" stroke="#151c24" stroke-width="2"/>
+    ${down ? `<path d="M${sign*17-2.5} 12h5" stroke="#fff" stroke-width="1.7"/>` : ""}
+    <svg x="${right ? 36 : -36-textWidth}" y="-20" width="${textWidth}" height="40" overflow="hidden">
+    <g transform="translate(${right ? 0 : textWidth} 20)" text-anchor="${right ? "start" : "end"}" font-family="Arial,sans-serif">
+      <text y="${lines ? -3 : 5}" font-size="15" font-weight="700" fill="var(--primary-text-color,#eff7ff)">${clipped(node.name,Math.floor(textWidth/9))}</text>
+      ${lines ? `<text y="13" font-size="12" fill="var(--secondary-text-color,#b1c6d9)">${clipped(details,Math.floor(textWidth/7))}</text>` : ""}
+    </g></svg>
+  </g>`;
+}
+
 function nodeMarkup(entry, opts) {
   const { node, x, y } = entry;
+  if (isWanEnd(node)) return wanEndpoint(node,opts,x,y,x>=0,NODE_W);
   const border = STATUS_COLOR[node.status] || STATUS_FALLBACK;
   const faded = node.discovery === "stale" ? ' opacity="0.55"' : "";
   const left = x - NODE_W / 2;
@@ -1578,6 +1613,9 @@ function rackBoxMarkup(box, opts, preview = false) {
 }
 
 function flankCardMarkup(b, opts) {
+  if (isWanEnd(b.node)) {
+    return wanEndpoint(b.node,opts,b.side ? b.x+25 : b.x+b.w-25,b.cy,b.side,b.w);
+  }
   const finish = faceColor(b.node, opts);
   const n = b.node,
     stroke = b.conflict || b.overflow ? "#ffc442" : STATUS_COLOR[n.status] || STATUS_FALLBACK;
@@ -1661,12 +1699,13 @@ function renderRack(tree, opts, layout = computeRack(tree, opts)) {
       const interactive = opts.editCables && editableCable(wire);
       const title = cableEnds(wire,opts.nb).filter(Boolean).join(" · ");
       const action = interactive ? ` data-wire="${index}" role="button" tabindex="0" aria-haspopup="dialog" aria-label="${opts.nb ? "Rediger kabel" : "Edit cable"} · ${esc(title)}"` : "";
+      const plugs = isWanEnd(node) ? [points[0]] : [points[0], points.at(-1)];
       return `<g class="tg-wire" data-from="${esc(parent.id)}" data-to="${esc(node.id)}" data-members="${esc(linkIds.join(" "))}"${action}>
       ${fan}
       <title>${esc([parent.name, node.port, label, mediumLabel(cableMedium(node),opts.nb), node.manual_link && !linkIds.length ? "Manual" : ""].filter(Boolean).join(" · "))}</title>
       <polyline points="${line}" stroke="#11151b" stroke-width="${s.width+2}" fill="none"/>
       <polyline points="${line}" stroke="${esc(s.color)}" stroke-width="${Math.max(2.2,s.width)}" fill="none" stroke-linejoin="round" stroke-dasharray="${s.dash || "none"}"/>
-      ${[points[0], points[points.length - 1]].map(([x, y]) => `<rect x="${x - 4}" y="${y - 4}" width="8" height="8" fill="${esc(s.color)}" stroke="#11151b"/>`).join("")}
+      ${plugs.map(([x, y]) => `<rect x="${x - 4}" y="${y - 4}" width="8" height="8" fill="${esc(s.color)}" stroke="#11151b"/>`).join("")}
       ${node.manual_link ? `<circle cx="${points[0][0]}" cy="${points[0][1]}" r="7" fill="none" stroke="white" stroke-width="1.6"/>` : ""}
       ${interactive ? `<path class="tg-hit" d="M${points.map(p=>p.join(",")).join(" L")} ${paths}" vector-effect="non-scaling-stroke"/>` : ""}</g>`;
     })
@@ -2215,6 +2254,8 @@ const STYLES = `
   .tg-wrap.rack { background: #191c20; color: #c1d0dc; border-radius: 9px; }
   .tg-edit [data-id] { touch-action: none; user-select: none; -webkit-user-select: none; }
   .tg-cables { pointer-events:none; }
+  .tg-elevation .tg-wan-end { --primary-text-color:#eff7ff; --secondary-text-color:#b1c6d9; }
+  .tg-wan-end:is(:hover,:focus-visible) .tg-cloud { stroke:#c1f3ff; fill:#18526a; }
   [data-jack] { cursor:pointer; }
   g[data-jack]:is(:hover,:focus-visible) > rect:first-of-type { stroke:#65e8ff; stroke-width:2.5; }
   .tg-wan { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0; }
@@ -2646,7 +2687,7 @@ class TopographCard extends HTMLElement {
       this._wrap.addEventListener(event, (ev) => this._finish(ev, true));
     }
     this._wrap.addEventListener("pointerover", (ev) => {
-      const id = ev.target.closest("[data-id]")?.dataset.id;
+      const id = ev.target.closest("[data-endpoint]")?.dataset.endpoint || ev.target.closest("[data-id]")?.dataset.id;
       const socket = ev.target.closest("[data-socket]")?.dataset.socket;
       const target = socket ? socket.split(" ") : null;
       if ((!id && !target) || this._drag) return;
@@ -2658,7 +2699,7 @@ class TopographCard extends HTMLElement {
     });
     this._wrap.addEventListener("pointerout", (ev) => {
       if (ev.target.closest("[data-wire]") && !this._wireEditor.open) this._highlightCable(null);
-      if (ev.target.closest("[data-id], [data-bundle]"))
+      if (ev.target.closest("[data-id], [data-bundle], [data-endpoint]"))
         for (const wire of this._wrap.querySelectorAll(".tg-wire")) wire.style.opacity = "";
     });
     this._built = true;

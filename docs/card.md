@@ -36,7 +36,7 @@ Select a port or an internet badge below the rack. Administrators can also use *
 - **Internet (WAN)** marks the physical connection and lets you name it. Repeat on another port for a backup line.
 - **Local network (LAN)** suppresses automatic WAN detection on this port.
 
-The cloud marks a WAN port without a mapped peer. When a device already occupies the port, its cable stays in place and the badge identifies the WAN port. **Egress** indicates where the router sends traffic when the provider cable may be elsewhere. A traced VLAN can have an egress on the router and a WAN port on a switch.
+The cable ends at a standalone cloud when a WAN port has no mapped peer. The dot indicates status and the label shows the connection name, port and available speed. In the rack, select the cloud to edit the port or the line to edit the cable. When a device already occupies the port, its cable stays in place and the badge identifies the WAN port. **Egress** indicates where the router sends traffic when the provider cable may be elsewhere. A traced VLAN can have an egress on the router and a WAN port on a switch.
 
 **Link up** and **Link down** describe the physical port. **Active route** is routing evidence when link state is unavailable. These indicators do not test internet access or guarantee failover. A live jack with no identified device can show **Unknown device**. These markers are excluded from device counts and history.
 

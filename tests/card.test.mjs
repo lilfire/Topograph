@@ -1422,6 +1422,29 @@ check("WAN and live jacks are map annotations, not extra discovered devices", ()
   assert.doesNotMatch(T.switchDetails(node,tree,true,true),/Ukjent enhet|Backup/);
 });
 
+check("WAN ends use a standalone cloud with a port action in the rack and no device actions", () => {
+  const router = {id:"r",name:"Router",role:"Router",rack_unit:1,port_count:8,
+    ports:{ether1:{up:true,wan:"route",speed:"1Gbps"},8:{up:false,wan:"manual",name:"DSL <B>"}},
+    children:[{id:"client",port:"ether2",name:"Laptop",link_type:"eth"}]};
+  const opts = {...OPTS,nb:true,rack_units:2};
+  const {tree} = T.visibleTree({id:"wan",children:[router]},opts);
+  const rack = T.renderRack(tree,{...opts,editCables:true});
+  const graph = T.renderTopology(tree,opts);
+  for (const svg of [rack,graph]) {
+    assert.equal(svg.match(/class="tg-wan-end"/g).length,2);
+    assert.doesNotMatch(svg,/data-id=":port:/);
+    assert.match(svg,/data-id="client"/);
+    assert.match(svg,/ether1 · 1G/);
+    assert.match(svg,/DSL &lt;B&gt;/);
+    assert.match(svg,/Port 8/);
+    assert.match(svg,/Link nede/);
+  }
+  assert.match(rack,/class="tg-wan-end"[^>]+data-jack="ether1"[^>]+role="button"/);
+  assert.match(rack,/data-to=":port:r\/ether1"[^>]+data-wire=/);
+  assert.doesNotMatch(graph,/data-jack=/);
+  assert.doesNotMatch(T.renderRack(tree,opts),/data-jack=/);
+});
+
 check("a known peer keeps its one cable and a WAN badge names the physical ingress", () => {
   const sw = {id:"edge",ports:{"17":{wan:"gateway",name:"ISP <test>",up:true,vlan:70}},
     children:[{id:"terminal",link_type:"eth",port:"17"}]};
