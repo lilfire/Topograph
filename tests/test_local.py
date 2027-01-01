@@ -63,6 +63,20 @@ def test_lease_only_does_not_imply_an_active_connection(tg):
     assert tablet.name == "Tablet" and tablet.status is None and tablet.port is None
 
 
+def test_router_arp_is_passive_and_bound_lease_wins(tg):
+    m = tg.models
+    mac = "00:00:5e:00:53:01"
+    cache = m.DriverResult("sw", leases=[m.LeaseEntry(mac, "192.0.2.3", via="Router ARP")])
+    dhcp = m.DriverResult("gw", leases=[m.LeaseEntry(mac, "192.0.2.4", "Tablet")])
+    root = tg.builder.build_topology([cache], observations=[])
+    [device] = [n for n in root.walk() if n.mac == mac]
+    assert device.observed_via == ["Router ARP"] and device.status is None
+    for results in ([cache, dhcp], [dhcp, cache]):
+        root = tg.builder.build_topology(results, observations=[])
+        [device] = [n for n in root.walk() if n.mac == mac]
+        assert device.ip == "192.0.2.4" and device.name == "Tablet"
+
+
 def test_expiration_and_unload(tg, monkeypatch):
     async def run():
         hass = SimpleNamespace(

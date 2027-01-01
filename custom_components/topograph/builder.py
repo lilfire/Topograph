@@ -40,9 +40,14 @@ def build_topology(
 
     # Merge DHCP leases across all sources: MAC -> (ip, hostname).
     leases: dict[str, tuple[str, str | None]] = {}
+    lease_sources: dict[str, str] = {}
     for result in results:
         for lease in result.leases:
-            leases.setdefault(lease.mac, (lease.ip, lease.hostname))
+            if lease.mac not in leases or (
+                lease_sources[lease.mac] == "Router ARP" and lease.via != "Router ARP"
+            ):
+                leases[lease.mac] = (lease.ip, lease.hostname)
+                lease_sources[lease.mac] = lease.via
 
     # One node per source device, keyed by id and (lower-cased) name so
     # neighbour records can resolve either way.
@@ -192,7 +197,7 @@ def build_topology(
 
     if observations is not None:
         lease_hints = [
-            Observation(ip, "Lease", mac=mac, name=name)
+            Observation(ip, lease_sources[mac], mac=mac, name=name)
             for mac, (ip, name) in leases.items()
             if ip
         ]
@@ -230,7 +235,7 @@ def _add_sightings(root: Node, observations: list[Observation]) -> None:
         if item.via not in node.observed_via:
             node.observed_via.append(item.via)
         # Cached neighbors and a configured route do not prove availability.
-        if node.discovery == "inferred" and item.via not in ("ARP", "Route", "Lease", "Neighbor"):
+        if node.discovery == "inferred" and item.via not in ("ARP", "Router ARP", "Route", "Lease", "Neighbor"):
             node.status = "up"
     for node in root.children:
         if node.discovery == "inferred":

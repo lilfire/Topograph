@@ -20,6 +20,19 @@ def test_controller_radio_ownership_and_band(tg):
     assert mt._wifi_band({"band": "5ghz-ac"}) == "5"
 
 
+def test_only_bound_leases_use_live_address(tg):
+    driver = tg.mikrotik.MikroTikDriver(None, {"host": "192.0.2.1", "username": "test"})
+    sample = {"mac-address": "00:00:5e:00:53:01", "address": "192.0.2.3"}
+    leases = driver._read_leases([
+        dict(sample, status="waiting"),
+        dict(sample, status="bound", disabled="true"),
+        dict(sample, status="offered"),
+        {**sample, "status": "bound", "active-address": "192.0.2.5",
+         "active-mac-address": "00:00:5e:00:53:05"},
+    ])
+    assert [(l.mac, l.ip) for l in leases] == [("00:00:5e:00:53:05", "192.0.2.5")]
+
+
 def _reply(*words):
     # The fixture only needs short (<128 byte) words.
     return b"".join(bytes([len(w)]) + w for w in words) + b"\x00"

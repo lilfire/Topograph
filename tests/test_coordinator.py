@@ -69,3 +69,51 @@ def test_whole_subtree_greyed_then_orphan_dropped(make):
     present = {n.id for n in root.walk()}
     assert "src" not in present and "X" not in present
     assert "src" in changes["removed"] and "X" in changes["removed"]
+
+
+@pytest.mark.parametrize("link,port", [("eth", "ether8"), ("wifi", "radio1")])
+def test_cached_address_does_not_renew_last_port(make, tg, link, port):
+    factory, tree, Node = make
+    c = factory(300)
+    root = tree("X")
+    client = root.children[0].children[0]
+    client.mac = "00:00:5e:00:53:11"
+    client.port, client.link_type, client.discovery = port, link, "resolved"
+    c._apply_stale(root)
+    last_link = c._last_seen["X"]
+
+    def snapshot():
+        root = tree()
+        root.children.append(Node(id="X", parent="wan", mac=client.mac, link_type="unknown",
+                                  discovery="inferred", observed_via=["Lease"]))
+        return root
+
+    for _ in range(2):
+        new = snapshot()
+        assert c._apply_stale(new)["stale"] == ["X"]
+        [x] = [n for n in new.walk() if n.id == "X"]
+        assert (x.parent, x.link_type, x.port, x.status) == ("src", link, port, "warn")
+        assert c._last_seen["X"] == last_link
+        assert c._summarise(new, [])["online"] == 0
+
+    c._last_seen["X"] -= 301
+    new = snapshot()
+    assert not c._apply_stale(new)["stale"]
+    [x] = [n for n in new.walk() if n.id == "X"]
+    assert x.parent == "wan" and x.port is None and x.status is None
+
+
+def test_new_link_and_manual_cable_win_over_last_port(make):
+    factory, tree, _ = make
+    c = factory(300)
+    for port, manual in [("ether1", False), ("ether2", False), ("ether3", True)]:
+        root = tree("X")
+        n = root.children[0].children[0]
+        n.mac, n.port, n.link_type = "00:00:5e:00:53:10", port, "eth"
+        n.manual_link = manual
+        assert not c._apply_stale(root)["stale"]
+        assert c._cache["X"].port == port
+    root = tree()
+    root.children.append(type(n)(id="X", mac=n.mac, parent="wan", link_type="unknown"))
+    assert not c._apply_stale(root)["stale"]
+    assert root.children[-1].port is None

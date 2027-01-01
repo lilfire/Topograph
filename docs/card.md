@@ -19,6 +19,12 @@ A free graph: router centred, nodes auto-laid-out, edges coloured by link type. 
 
 Both layouts read the **same dataset** — switching is one config key.
 
+## Connection status
+
+Devices seen only in address tables or announcements are listed under **Connection unknown** below the map. The list expands automatically when there are no mapped devices. In rack edit mode you can drag a device from this list or select it to add a manual cable. Explicit rack positions remain visible.
+
+A yellow dashed cable marks the last measured connection during the grace period (five minutes by default). A cached address cannot extend that period. New port or radio data replaces the old connection immediately. Home Assistant connectivity sensors report unknown when evidence is insufficient to tell whether the device is online.
+
 ## Options
 
 | Option | Default | Description |
@@ -36,7 +42,7 @@ Both layouts read the **same dataset** — switching is one config key.
 | `show_legend` | `true` | Link-type + status legend. |
 | `tap_action` | more-info | Per-node action. |
 
-The Docker filter matches leaf devices whose MAC is `02:42` followed by the four bytes of their IPv4 address. This is a heuristic. Containers with other MAC formats stay visible. Turn on **Show likely Docker containers** in the visual editor to restore hidden devices. The filter is local to each card. It leaves sensor data, placements, and discovery intact.
+The Docker filter matches leaf devices whose MAC is `02:42` followed by the four bytes of their IPv4 address. For an unplaced address seen only in passive address tables, the first three matching IPv4 bytes also qualify. Explicitly wired devices and management suggestions remain available. This is a heuristic. Containers with other MAC formats stay visible. Turn on **Show likely Docker containers** in the visual editor to restore hidden devices. The filter is local to each card. It leaves sensor data, placements, and discovery intact.
 
 ## Readability features
 

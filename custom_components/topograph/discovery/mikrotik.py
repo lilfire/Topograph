@@ -203,9 +203,17 @@ class MikroTikDriver(TopographDriver):
             )
             leased = {lease.mac for lease in result.leases}
             for row in await poll.read("ip", "arp"):
+                if (
+                    _truthy(row.get("disabled"))
+                    or row.get("status") in ("failed", "incomplete")
+                    or ("complete" in row and not _truthy(row["complete"]))
+                ):
+                    continue
                 mac = normalize_mac(row.get("mac-address"))
-                if mac and mac not in leased and row.get("address"):
-                    result.leases.append(LeaseEntry(mac=mac, ip=str(row["address"])))
+                if mac and mac != "00:00:00:00:00:00" and mac not in leased and row.get("address"):
+                    result.leases.append(
+                        LeaseEntry(mac=mac, ip=str(row["address"]), via="Router ARP")
+                    )
                     leased.add(mac)
 
             result.neighbors = self._read_neighbors(
@@ -273,9 +281,11 @@ class MikroTikDriver(TopographDriver):
     def _read_leases(self, rows: list[dict]) -> list[LeaseEntry]:
         leases: list[LeaseEntry] = []
         for row in rows:
-            mac = normalize_mac(row.get("mac-address"))
-            ip = row.get("address")
-            if not mac or not ip:
+            if _truthy(row.get("disabled")) or row.get("status", "bound") != "bound":
+                continue
+            mac = normalize_mac(row.get("active-mac-address") or row.get("mac-address"))
+            ip = row.get("active-address") or row.get("address")
+            if not mac or mac == "00:00:00:00:00:00" or not ip or ip == "0.0.0.0":
                 continue
             hostname = row.get("host-name") or row.get("comment") or None
             leases.append(LeaseEntry(mac=mac, ip=str(ip), hostname=hostname))

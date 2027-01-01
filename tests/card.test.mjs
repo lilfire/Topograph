@@ -252,4 +252,41 @@ check("shared SFP port expands without duplicating a cable or mixing copper bank
   assert.equal(expanded.cables[0].members.length,12);
 });
 
+check("unlocated clients stay off the rack, manual and placed nodes stay visible", () => {
+  const pending = {id:"pending",name:"Cached phone",observed_via:["Lease"],link_type:"unknown"};
+  const ssdp = {id:"ssdp",name:"Media",observed_via:["SSDP"],status:"up",link_type:"unknown"};
+  const tree = {id:"wan",children:[pending,ssdp,{...pending,id:"placed",rack_unit:2},
+    {id:"src",rack_unit:1,children:[{id:"manual",manual_link:true,port:"ether3",link_type:"eth"}]}]};
+  const opts = {...OPTS,layout:"rack",nb:true};
+  const layout = T.computeRack(tree,opts);
+  assert.equal(layout.unlocated.length,2);
+  assert.equal(layout.rackBoxes.length,2);
+  assert.equal(layout.flankBoxes.length,1);
+  assert.equal(layout.cables.length,1);
+  const html = T.renderGraph(tree,opts);
+  assert.ok(!html.split('<details')[0].includes('data-id="pending"'));
+  assert.ok(html.includes('Uten kjent tilkobling · 2') && html.includes("Annonsert") && html.includes("Ubekreftet"));
+  assert.ok(!html.includes('class="tg-neighbors" open'));
+  assert.ok(T.renderGraph({id:"wan",children:[pending]},opts).includes('class="tg-neighbors" open'));
+});
+
+check("only passive Docker prefix matches with changed addresses are hidden", () => {
+  const item = {id:"cached",ip:"192.0.2.21",mac:"02:42:c0:00:02:18",link_type:"unknown",observed_via:["Router ARP"]};
+  const tree = {id:"wan",children:[item,{...item,id:"other",mac:"02:42:c0:00:03:18"},
+    {...item,id:"announced",observed_via:["mDNS"]},{...item,id:"fixed",rack_unit:3}]};
+  for (const layout of ["rack","topology"]) {
+    const html = T.renderGraph(tree,{...OPTS,layout});
+    assert.ok(!html.includes('data-id="cached"'));
+    for (const id of ["other","announced","fixed"]) assert.ok(html.includes('data-id="'+id+'"'));
+    assert.ok(T.renderGraph(tree,{...OPTS,layout,show_docker:true}).includes('data-id="cached"'));
+  }
+});
+
+check("last measured port is visibly historical", () => {
+  const child={id:"phone",name:"Phone",port:"ether3",discovery:"stale",status:"warn",link_type:"eth"};
+  const tree={id:"wan",children:[{id:"src",rack_unit:1,children:[child]}]};
+  const html=T.renderRack(tree,{...OPTS,nb:true});
+  assert.ok(html.includes("Sist sett") && html.includes('stroke-dasharray="3 5"'));
+});
+
 console.log(`card.test.mjs: ${tests} checks passed`);

@@ -42,6 +42,7 @@ class LeaseEntry:
     mac: str
     ip: str
     hostname: str | None = None
+    via: str = "Lease"
 
 
 @dataclass(slots=True)

@@ -22,7 +22,8 @@ def suggested_driver(node: Node) -> str | None:
     if (
         not node.role
         and node.mac
-        and {"ARP", "Lease"}.issubset(node.observed_via)
+        and "ARP" in node.observed_via
+        and ("Lease" in node.observed_via or "Router ARP" in node.observed_via)
         and lookup_vendor(node.mac) == "MikroTik"
     ):
         return "mikrotik"

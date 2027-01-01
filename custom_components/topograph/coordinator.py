@@ -176,6 +176,38 @@ class TopographCoordinator(DataUpdateCoordinator[TopographData]):
         # Anything still pending couldn't be placed (parent gone) -> expire it.
         expired.extend(node.id for node in pending)
 
+        # A router may retain an address after the bridge or radio stops
+        # reporting the client. Keep the last measured link for the original
+        # grace window only. A cached address must never restart that clock.
+        for hint in list(root.children):
+            if (
+                hint.link_type != "unknown"
+                or hint.status is not None
+                or not hint.mac
+                or hint.manual_link
+                or hint.children
+            ):
+                continue
+            last = self._cache.get(hint.id)
+            if (
+                not last
+                or last.mac != hint.mac
+                or last.manual_link
+                or not last.port
+                or last.link_type not in ("eth", "fiber", "wifi")
+                or last.status != "up"
+                or last.parent in (None, WAN_ID)
+                or last.parent not in index
+                or now - self._last_seen[hint.id] > self._grace_period
+            ):
+                continue
+            root.children.remove(hint)
+            hint.parent, hint.port = last.parent, last.port
+            hint.peer_port, hint.link_type, hint.band = last.peer_port, last.link_type, last.band
+            hint.discovery, hint.status = "stale", "warn"
+            index[last.parent].children.append(hint)
+            revived.append(hint.id)
+
         # Update bookkeeping for the next cycle.
         for node_id in expired:
             self._last_seen.pop(node_id, None)

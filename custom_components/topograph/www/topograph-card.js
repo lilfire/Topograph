@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.5";
+const CARD_VERSION = "0.8.6";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -131,6 +131,8 @@ function computeLayout(tree, opts) {
 // Pure render: layout + options -> SVG markup string.
 // ---------------------------------------------------------------------------
 function edgeStyle(child, childIndex, opts) {
+  if (child.discovery === "stale" && child.status === "warn")
+    return { color: STATUS_COLOR.warn, width: 2, dash: "3 5" };
   const preset = LINK_STYLE[child.link_type];
   // Base width/dash come from the link type; colour depends on cable_style.
   const base = preset || { color: "#5f6b7a", width: 2, dash: "" };
@@ -238,7 +240,7 @@ function renderTopology(tree, opts) {
     const keep = new Set(pending);
     const connected = (tree.children || []).filter((node) => !keep.has(node));
     const graph = connected.length ? renderTopology({ ...tree, children: connected }, opts) : "";
-    return graph + renderNeighbors(pending);
+    return graph + renderNeighbors(pending, opts, !connected.length);
   }
   if (tree.id === "wan" && !tree.children?.length) {
     return '<div class="tg-empty">Listening for local network announcements…</div>';
@@ -260,25 +262,34 @@ function renderTopology(tree, opts) {
 }
 
 // Draw only known connections. Show LAN sightings without inventing a cable.
-function renderNeighbors(devices) {
+function renderNeighbors(devices, opts, standalone = false) {
+  if (!devices.length) return "";
+  const t = (nb, en) => opts.nb ? nb : en;
   const order = ["Router", "Switch", "Access point"];
   const rank = (n) => (order.includes(n.role) ? order.indexOf(n.role) : order.length);
-  const cards = devices
-    .sort((a, b) => rank(a) - rank(b) || String(a.name).localeCompare(String(b.name)))
+  const cards = [...devices]
+    .sort((a, b) => Number(b.status === "up") - Number(a.status === "up") ||
+      rank(a) - rank(b) || String(a.name).localeCompare(String(b.name)))
     .map((node) => {
       const details = [...new Set([node.vendor, node.model].filter((v) => v && v !== node.name))];
-      const sources = (node.observed_via || []).join(" · ");
-      const state = node.discovery === "stale" ? "Stale" : node.status === "up" ? "Seen" : "Cached";
+      const sources = (node.observed_via || []).map(v => v === "Router ARP" ?
+        t("ARP fra ruter", "Router ARP") : v === "Lease" ? t("Adressetabell", "Address table") : v).join(" · ");
+      const state = node.discovery === "stale" ? t("Tidligere sett", "Previously seen") :
+        node.status === "up" ? t("Annonsert", "Announced") :
+        node.status === "down" ? t("Frakoblet", "Offline") : t("Ubekreftet", "Unconfirmed");
       return `<div data-id="${esc(node.id)}" class="tg-node tg-neighbor">
-      <div class="tg-meta"><span>${esc(node.role || "Device")}</span><span>${state}</span></div>
-      <strong>${esc(node.name || node.ip)}</strong>
-      <div>${esc(node.ip)}</div><div>${esc(node.mac)}</div>
+      <div class="tg-meta"><span>${esc(node.role || t("Enhet", "Device"))}</span><span>${state}</span></div>
+      <strong>${esc(node.name || node.ip || node.mac)}</strong>
+      <div>${esc(node.name === node.ip ? "" : node.ip)}</div><div>${esc(node.mac)}</div>
       <div>${esc(details.join(" · "))}</div>
       <small>${esc(sources)}</small>
     </div>`;
     });
-  return `<section class="tg-neighbors"><h3>Local network · ${devices.length} with unknown port</h3>
-    <div class="tg-grid">${cards.join("")}</div></section>`;
+  return `<details class="tg-neighbors" ${(opts.neighborsOpen ?? standalone) ? "open" : ""}>
+    <summary>${t("Uten kjent tilkobling", "Connection unknown")} · ${devices.length}</summary>
+    <div class="tg-hint">${t("Ingen port eller Wi-Fi-tilkobling er bekreftet. En lagret adresse sier ikke om enheten er på.",
+      "No port or Wi-Fi association has been confirmed. A cached address does not establish whether a device is online.")}</div>
+    <div class="tg-grid">${cards.join("")}</div></details>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -366,7 +377,13 @@ function portGrid(box, entries) {
 }
 
 function computeRack(tree, opts) {
-  const entries = flatten(tree, opts.show_virtual);
+  const unlocated = [];
+  const entries = flatten(tree, opts.show_virtual).filter(({node, parent}) => {
+    if (parent !== tree || node.link_type !== "unknown" || node.children?.length ||
+        node.rack_unit || node.manual_link) return true;
+    unlocated.push(node);
+    return false;
+  });
   const rackBoxes = [],
     flankBoxes = [],
     cables = [];
@@ -571,6 +588,7 @@ function computeRack(tree, opts) {
     const outlet = a.ports?.[node.id];
     const shared = a.rack && !b.rack && socketGroups.get(outlet);
     if (shared && handled.has(outlet)) continue;
+    if (shared && node.discovery === "stale" && shared.some(g => g.node.discovery !== "stale")) continue;
     if (shared) handled.add(outlet);
     const members = shared?.length > 1 && !b.cell ? shared.map(g => pos.get(g.node.id)) : null;
     const destY = members ? (members[0].cy + members.at(-1).cy) / 2 : b.cy;
@@ -606,7 +624,7 @@ function computeRack(tree, opts) {
     bbox.minY = Math.min(bbox.minY, box.cy - 28 - pad);
     bbox.maxY = Math.max(bbox.maxY, box.cy + 28 + pad);
   }
-  return { rack, rackBoxes, flankBoxes, cables, bbox, conflicts, bundles };
+  return { rack, rackBoxes, flankBoxes, cables, bbox, conflicts, bundles, unlocated };
 }
 
 function clipped(value, limit) {
@@ -633,7 +651,9 @@ function rackIcon(node, x, y) {
 function rackLabels(node, x, y, width, opts, light = false, detail = "") {
   const name = (light && node.model && /^(switch|router)$/i.test(node.name) ? node.model : node.name) || node.ip || node.id;
   const sub = [node.ip, node.model, node.mac, node.vendor].find((t) => t && t !== name);
-  const text = detail || (node.link_type === "wifi" ? (node.band ? node.band + " GHz" : "Wi-Fi") :
+  const text = detail || (node.discovery === "stale" && node.status === "warn" ?
+    [opts.nb ? "Sist sett" : "Last seen", node.port].filter(Boolean).join(" · ") :
+    node.link_type === "wifi" ? (node.band ? node.band + " GHz" : "Wi-Fi") :
     [node.port, node.speed].filter(Boolean).join(" · "));
   const lines = opts.multiline_labels ? [name, sub, text].filter(Boolean) : [name];
   return (
@@ -660,10 +680,11 @@ function rackBoxMarkup(box, opts) {
     .map((c) => {
       const lit = c.links.length > 0;
       const label = c.short;
-      const stroke = lit ? STATUS_COLOR[c.links[0].status] || "#47c37e" : "#52606d";
+      const active = c.links.some(n => n.status === "up");
+      const stroke = active ? STATUS_COLOR.up : lit ? STATUS_COLOR[c.links[0].status] || STATUS_FALLBACK : "#52606d";
       return `<g data-socket="${esc(c.links.map(n => n.id).join(" "))}"><title>${esc(c.label)} ${esc(c.links.map((n) => n.name || n.ip).join(", "))}</title>
       <rect x="${c.x - c.width / 2}" y="${c.y - 8}" width="${c.width}" height="16" rx="1" fill="#17202b" stroke="${stroke}" stroke-width="${lit ? 2 : 1}"/>
-      <path d="M${c.x - 4} ${c.y - 5}h8" stroke="${lit ? "#63ee8a" : "#525c64"}" stroke-width="2"/>
+      <path d="M${c.x - 4} ${c.y - 5}h8" stroke="${active ? "#63ee8a" : "#525c64"}" stroke-width="2"/>
       <text x="${c.x}" y="${c.y + (c.bottom ? 17 : -10)}" fill="#162632" font-size="9" text-anchor="middle">${esc(label)}</text>
       ${c.links.some((n) => n.poe) ? `<circle cx="${c.x + 6}" cy="${c.y - 6}" r="2.5" fill="#ffd32a"/>` : ""}</g>`;
     })
@@ -691,6 +712,9 @@ function flankCardMarkup(b, opts) {
 
 function renderRack(tree, opts, layout = computeRack(tree, opts)) {
   const { rack: r, rackBoxes, flankBoxes, cables, bbox, bundles } = layout;
+  const empty = !rackBoxes.length && !flankBoxes.length;
+  const neighbors = renderNeighbors(layout.unlocated, opts, empty);
+  if (empty && neighbors && !opts.edit) return neighbors;
   const width = bbox.maxX - bbox.minX,
     height = bbox.maxY - bbox.minY;
   const rows = Array.from(
@@ -737,7 +761,7 @@ function renderRack(tree, opts, layout = computeRack(tree, opts)) {
       </g>`).join("")}
     ${flankBoxes.map((b) => flankCardMarkup(b, opts)).join("")}
     <g class="tg-guide" pointer-events="none"></g>
-  </svg>`;
+  </svg>${neighbors}`;
 }
 
 // Docker often embeds the four IPv4 octets after 02:42. Never filter by
@@ -746,12 +770,13 @@ function dockerMatch(node) {
   const octets = String(node.ip || "").split(".");
   if (octets.length !== 4 || !octets.every((v) => /^\d{1,3}$/.test(v) && Number(v) <= 255)) return false;
   const encoded = octets.map((v) => Number(v).toString(16).padStart(2, "0")).join(":");
-  return (
-    String(node.mac || "")
-      .toLowerCase()
-      .replaceAll("-", ":") ===
-    "02:42:" + encoded
-  );
+  const mac = String(node.mac || "").toLowerCase().replaceAll("-", ":");
+  if (mac === "02:42:" + encoded) return true;
+  // A cached address may have changed since the container was created.
+  // Require the encoded network prefix and passive-only evidence.
+  return node.link_type === "unknown" && !node.port && !node.rack_unit &&
+    node.observed_via?.length > 0 && node.observed_via.every(v => ["ARP", "Router ARP", "Lease"].includes(v)) &&
+    mac.startsWith("02:42:" + encoded.slice(0, 9)) && mac.length === 17;
 }
 
 function visibleTree(tree, opts) {
@@ -761,7 +786,7 @@ function visibleTree(tree, opts) {
     for (const child of node.children || []) {
       if (opts.show_virtual === false && child.link_type === "virt") continue;
       const item = visit(child);
-      if (!opts.show_docker && !item.children.length && !item.access_driver && dockerMatch(item)) {
+      if (!opts.show_docker && !item.children.length && !item.manual_link && !item.access_driver && dockerMatch(item)) {
         docker++;
         continue;
       }
@@ -782,7 +807,8 @@ const STYLES = `
   ha-card { padding: 8px 8px 4px; overflow: hidden; }
   .tg-wrap { width: 100%; }
   .tg-neighbors { padding: 6px; }
-  .tg-neighbors h3 { font-size: 15px; font-weight: 500; margin: 4px 0 12px; }
+  .tg-neighbors summary { font-size: 14px; cursor: pointer; padding: 8px 4px; }
+  .tg-neighbors .tg-hint { padding: 0 4px 12px; }
   .tg-grid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit,minmax(min(175px,100%),1fr)); }
   .tg-neighbor { border: 1px solid var(--divider-color,#80808055); border-radius: 10px;
     padding: 10px 12px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
@@ -1167,7 +1193,8 @@ class TopographCard extends HTMLElement {
       this._wrap.textContent = this._t("Venter på nettverkskart…", "Waiting for topology…");
       return;
     }
-    const cfg = { ...this._config, edit: this._editing(), expanded: this._expanded, nb: this._nb() };
+    const cfg = { ...this._config, edit: this._editing(), expanded: this._expanded, nb: this._nb(),
+      neighborsOpen: this._wrap.querySelector(".tg-neighbors")?.open };
     const stamp = [this._tree, this._config, cfg.edit, this._hass?.language];
     if (!force && stamp.every((v, i) => v === this._stamp?.[i])) return;
     this._stamp = stamp;
@@ -1177,7 +1204,10 @@ class TopographCard extends HTMLElement {
     this._visibleTree = tree;
     const all = flatten(tree, true).map((e) => e.node);
     const pending = all.filter((n) => n.access_driver);
-    this._head.innerHTML = `<span>${all.length} ${t("enheter", "devices")} · ${all.filter((n) => n.status === "up").length} ${t("aktive", "online")} · ${all.filter((n) => n.port && n.link_type !== "wifi").length} ${t("med port", "with port")}${docker ? ` · ${docker} ${docker === 1 ? t("mulig Docker-container skjult", "likely Docker container hidden") : t("mulige Docker-containere skjult", "likely Docker containers hidden")}` : ""}</span>
+    this._layout = rack ? computeRack(tree, cfg) : null;
+    const unlocated = this._layout?.unlocated ?? tree.children.filter(n => n.link_type === "unknown" && !n.children.length);
+    const mapped = all.filter(n => !unlocated.includes(n));
+    this._head.innerHTML = `<span>${mapped.length} ${t("på kartet", "on map")} · ${mapped.filter((n) => n.status === "up").length} ${t("aktive", "online")} · ${mapped.filter((n) => n.port && ["eth","fiber"].includes(n.link_type) && n.discovery !== "stale").length} ${t("med port", "with port")}${unlocated.length ? ` · ${unlocated.length} ${t("uten kjent tilkobling", "connection unknown")}` : ""}${docker ? ` · ${docker} ${docker === 1 ? t("mulig Docker-container skjult", "likely Docker container hidden") : t("mulige Docker-containere skjult", "likely Docker containers hidden")}` : ""}</span>
       ${rack && this._hass?.user?.is_admin !== false ? `<button data-toggle>${cfg.edit ? t("Ferdig", "Done") : t("Rediger rack", "Edit rack")}</button>` : ""}`;
     const access = this.shadowRoot.querySelector(".tg-access");
     if (this._hass?.user?.is_admin !== false && pending.length) {
@@ -1187,8 +1217,8 @@ class TopographCard extends HTMLElement {
         <a href="/config/integrations">${t("Gi lesetilgang under Oppdaget i Home Assistant", "Grant read access under Discovered in Home Assistant")}</a></details>`;
     } else access.replaceChildren();
     if (!rack) this._bar.replaceChildren();
-    this._layout = rack ? computeRack(tree, cfg) : null;
-    this._boxes = rack ? [...this._layout.rackBoxes, ...this._layout.flankBoxes] : [];
+    this._boxes = rack ? [...this._layout.rackBoxes, ...this._layout.flankBoxes,
+      ...unlocated.map(node => ({node}))] : [];
     const conflicts = this._layout?.conflicts.size;
     const hint = conflicts
       ? t(
@@ -1215,6 +1245,7 @@ class TopographCard extends HTMLElement {
         ? [
             ["#2ed573", t("Aktiv", "Online")],
             ["#ff4757", t("Frakoblet", "Offline")],
+            [STATUS_COLOR.warn, t("Sist sett", "Last seen")],
             ["#8394a8", t("Ukjent", "Unknown")],
             ["#ff9f43", "Fiber"],
             ["#5ac8fa", "Wi-Fi"],

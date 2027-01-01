@@ -93,7 +93,9 @@ class TopographConnectivity(CoordinatorEntity[TopographCoordinator], BinarySenso
     @property
     def is_on(self) -> bool | None:
         node = self._node
-        return node.status == "up" if node else None
+        if node is None or node.status not in ("up", "down"):
+            return None
+        return node.status == "up"
 
     @property
     def device_info(self) -> DeviceInfo:
