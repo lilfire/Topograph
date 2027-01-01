@@ -29,6 +29,8 @@ The topology view groups devices with unknown physical links separately. A manag
 9. **Publish** — update sensor attribute + push over WebSocket.
 10. **Card re-renders** automatically.
 
+RouterOS reports the current MAC addresses of its Ethernet interfaces and local bridge entries. Topograph matches those exact addresses to the managed source. It does not infer ownership from adjacent MAC numbers. Both the short grace period and saved port history skip those addresses and wired clients on known inter-switch links. A fresh measurement on an access port can still place a client there, including on a port shared by several devices.
+
 ## What each data source gives you
 
 | Table | Source example | Provides |

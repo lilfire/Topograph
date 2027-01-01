@@ -172,6 +172,13 @@ class TopographCoordinator(DataUpdateCoordinator[TopographData]):
             if cached and (cached.ip in ips or cached.mac in macs):
                 expired.append(node_id)
                 continue
+            if (
+                cached and not cached.manual_link and cached.discovery != "manual"
+                and cached.role not in ("Router", "Switch", "Access point")
+                and root.excludes_client(cached.mac, cached.parent, cached.port, cached.link_type)
+            ):
+                expired.append(node_id)
+                continue
             if now - self._last_seen[node_id] <= self._grace_period:
                 if cached := self._cache.get(node_id):
                     pending.append(cached)
@@ -220,6 +227,7 @@ class TopographCoordinator(DataUpdateCoordinator[TopographData]):
                 or last.status != "up"
                 or last.parent in (None, WAN_ID)
                 or last.parent not in index
+                or root.excludes_client(last.mac, last.parent, last.port, last.link_type)
                 or now - self._last_seen[hint.id] > self._grace_period
             ):
                 continue

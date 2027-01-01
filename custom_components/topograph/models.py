@@ -105,6 +105,8 @@ class DriverResult:
     # Identity is known while the first background poll is still in flight.
     pending: bool = False
     sampled_at: int | None = None
+    # Current, locally owned interface addresses, never learned client MACs.
+    interface_macs: set[str] = field(default_factory=set)
 
 
 # --------------------------------------------------------------------------- #
@@ -169,6 +171,18 @@ class Node:
     name_from_vendor: bool = False
     product: str | None = None
     children: list[Node] = field(default_factory=list)
+    # Internal evidence on the root only. Both cache layers use the same
+    # exclusions as the builder. Do not publish these in the sensor attributes.
+    source_macs: frozenset[str] = frozenset()
+    uplinks: frozenset[tuple[str, str]] = frozenset()
+
+    def excludes_client(
+        self, mac: str | None, parent: str | None, port: str | None, link_type: str | None
+    ) -> bool:
+        """Reject cached infrastructure aliases and wired transit sightings."""
+        return mac in self.source_macs or (
+            link_type in ("eth", "fiber") and (parent, port) in self.uplinks
+        )
 
     def to_dict(self) -> dict[str, Any]:
         """Serialise to the JSON shape the sensor attribute and card expect.

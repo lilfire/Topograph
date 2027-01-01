@@ -128,6 +128,56 @@ def test_no_false_attachment_on_reused_ip_or_active_announcement(tg, history):
     assert history.records[MAC]["last_seen"] == stamp
 
 
+@pytest.mark.parametrize("arp", [True, False])
+def test_known_uplink_blocks_grace_and_port_history_on_both_ends(tg, history, arp):
+    m = tg.models
+    coord = tg.coordinator.TopographCoordinator(None, [], poll_interval=30, grace_period=300)
+    now = int(time.time())
+    other = "00:00:5e:00:53:09"
+    # The transit ports initially look like client ports during partial setup.
+    core = m.DriverResult("core", port_count=48, hosts=[m.HostEntry(other, "sfp2")], sampled_at=now)
+    edge = m.DriverResult("edge", hosts=[m.HostEntry(MAC, "25")], sampled_at=now)
+    rows = [core, edge]
+    root = tg.builder.build_topology(rows, observations=[])
+    coord._apply_stale(root)
+    history.apply(root, rows, {})
+    assert set(history.records) == {MAC, other}
+    core.neighbors = [m.NeighborEntry("sfp2", "edge", "25")]
+    observations = [m.Observation(IP, "Router ARP", mac=MAC)] if arp else []
+    for _ in range(2):
+        root = tg.builder.build_topology(rows, observations=observations)
+        assert not coord._apply_stale(root)["stale"]
+        history.apply(root, rows, {})
+        [child] = root.children[0].children
+        assert (child.id, child.port, child.peer_port) == ("edge", "sfp2", "25")
+        assert not child.children
+        assert not any(n.mac in (MAC, other) and n.port for n in root.walk())
+    # A fresh access-port measurement must take priority over the old row.
+    edge.hosts = [m.HostEntry(MAC, "9")]
+    root = tg.builder.build_topology(rows, observations=[])
+    history.apply(root, rows, {})
+    assert history.records[MAC]["port"] == "9"
+    assert next(n for n in root.walk() if n.mac == MAC).status == "up"
+
+
+def test_interface_macs_do_not_return_as_clients_on_unrelated_ports(tg, history):
+    m = tg.models
+    now = int(time.time())
+    old = _sample(tg, history, now-100, "3")
+    coord = tg.coordinator.TopographCoordinator(None, [], poll_interval=30, grace_period=300)
+    coord._apply_stale(old)
+    other = "00:00:5e:00:53:09"
+    edge = m.DriverResult("edge", hosts=[m.HostEntry(other, "3")], sampled_at=now)
+    core = m.DriverResult("core", interface_macs={MAC})
+    for observations in ([], [m.Observation(IP, "ARP", mac=MAC)]):
+        root = tg.builder.build_topology([edge, core], observations=observations)
+        coord._apply_stale(root)
+        history.apply(root, [edge, core], {})
+        assert [n.mac for n in root.walk() if n.mac] == [other]
+        assert "source_macs" not in root.to_dict() and "uplinks" not in root.to_dict()
+        assert not root.excludes_client(other, "edge", "3", "eth")
+
+
 def test_address_alone_never_creates_port_history(tg, history):
     hint = tg.models.Observation(IP, "ARP", mac=MAC)
     root = _sample(tg, history, int(time.time()), observations=[hint])

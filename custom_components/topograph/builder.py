@@ -80,6 +80,18 @@ def build_topology(
                 if by_name.setdefault(key, node.id) != node.id:
                     by_name[key] = ""
 
+    # An adjacent switch can learn a port MAC instead of the management MAC.
+    # Keep ambiguous aliases out of neighbour resolution, but never draw an
+    # address reported as local by the hardware as a separate client.
+    interface_macs = set()
+    for result in results:
+        if result.device_id not in sources:
+            continue
+        for mac in result.interface_macs:
+            interface_macs.add(mac)
+            if by_name.setdefault(mac, result.device_id) != result.device_id:
+                by_name[mac] = ""
+
     # Resolve management MACs before matching the switch forwarding tables.
     for item in [*(observations or []), *hints, *(lease for r in results for lease in r.leases)]:
         sid = by_name.get(item.ip)
@@ -110,12 +122,14 @@ def build_topology(
             source.role = "Switch"
 
     uplink_ports = _nest_sources(results, sources, by_name, root)
+    root.uplinks = frozenset((sid, port) for sid, ports in uplink_ports.items() for port in ports)
 
     # Filter out traffic learned via inter-switch links at either end.
-    placed = {node.mac for node in sources.values() if node.mac}
+    placed = {node.mac for node in sources.values() if node.mac} | interface_macs
     source_ips = {node.ip for node in sources.values() if node.ip}
-    placed.update(item.mac for item in [*(observations or []), *hints] if item.ip in source_ips)
+    placed.update(item.mac for item in [*(observations or []), *hints] if item.mac and item.ip in source_ips)
     placed.update(mac for mac, (ip, _) in leases.items() if ip in source_ips)
+    root.source_macs = frozenset(placed)
     wireless = {entry.mac for result in results for entry in result.wifi}
 
     # Prefer a dedicated access port to a port carrying many MACs, and
@@ -421,6 +435,8 @@ def _add_sightings(root: Node, observations: list[Observation]) -> None:
     # Resolve hardware IDs before processing less specific IP-only adverts.
     for item in sorted(observations, key=lambda o: o.mac is None):
         node = by_mac.get(item.mac) or by_ip.get(item.ip)
+        if node is None and item.mac in root.source_macs:
+            continue
         if node is None:
             node = Node(
                 id=_node_id(item.mac, item.ip), ip=item.ip, parent=root.id,

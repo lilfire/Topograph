@@ -71,12 +71,21 @@ def test_independent_routeros_commands(tg, monkeypatch):
                         return
                     if command == "/interface/bridge/host/print":
                         writer.write(
+                            _reply(b"!re", b"=mac-address=00:00:5E:00:53:AA", b"=local=true", b"=on-interface=bridge")
+                        )
+                        writer.write(
                             _reply(
                                 b"!re",
                                 b"=mac-address=00:00:5E:00:53:01",
                                 b"=on-interface=ether48",
                             )
                         )
+                    elif command == "/interface/ethernet/print":
+                        writer.write(_reply(
+                            b"!re", b"=name=sfp1", b"=mac-address=00:00:5E:00:53:AB",
+                            b"=orig-mac-address=00:00:5E:00:53:AC",
+                        ))
+                        writer.write(_reply(b"!re", b"=name=ether1", b"=mac-address=00:00:00:00:00:00"))
                     elif command == "/ip/arp/print":
                         writer.write(
                             _reply(
@@ -119,7 +128,9 @@ def test_independent_routeros_commands(tg, monkeypatch):
             assert sessions[2][1] == "/ip/arp/print"
             assert sessions[3][1] == "/system/resource/print"
             assert result.reachable and result.device_model == "Lab switch"
-            assert result.hosts[0].port == "ether48"
+            assert [h.port for h in result.hosts] == ["ether48"]
+            assert result.interface_macs == {"00:00:5e:00:53:aa", "00:00:5e:00:53:ab"}
+            assert result.port_count == 1
             assert result.leases[0].ip == "192.0.2.40"
             assert result.wifi[0].ap_id == "wlan1"
             calls.clear()

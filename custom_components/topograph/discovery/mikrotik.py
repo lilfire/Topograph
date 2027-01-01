@@ -18,19 +18,19 @@ import asyncio
 import logging
 import re
 import ssl
+from collections.abc import Iterable, Iterator
 from time import monotonic
 
+from homeassistant.core import HomeAssistant
 from librouteros import AsyncApi, async_connect, async_plain
 from librouteros.exceptions import LibRouterosError, MultiTrapError, TrapError
-
-from homeassistant.core import HomeAssistant
 
 from ..const import (
     CONF_HOST,
     CONF_PASSWORD,
     CONF_PORT,
-    CONF_USERNAME,
     CONF_USE_TLS,
+    CONF_USERNAME,
     DEFAULT_MIKROTIK_PORT,
     DEFAULT_MIKROTIK_TLS_PORT,
 )
@@ -201,9 +201,9 @@ class MikroTikDriver(TopographDriver):
         result = DriverResult(device_id=_device_id(self._host), device_ip=self._host)
         poll = _Poll(self)
         try:
-            result.hosts = self._read_hosts(
-                await poll.read("interface", "bridge", "host")
-            )
+            bridge = await poll.read("interface", "bridge", "host")
+            result.hosts = self._read_hosts(bridge)
+            result.interface_macs.update(_interface_macs(row for row in bridge if _truthy(row.get("local"))))
             result.leases = self._read_leases(
                 await poll.read("ip", "dhcp-server", "lease")
             )
@@ -226,6 +226,7 @@ class MikroTikDriver(TopographDriver):
                 await poll.read("ip", "neighbor"), result
             )
             ethernet = await poll.read("interface", "ethernet")
+            result.interface_macs.update(_interface_macs(ethernet))
             result.port_count = (
                 sum(
                     str(row.get("default-name") or row.get("name")).startswith("ether")
@@ -366,6 +367,14 @@ class MikroTikDriver(TopographDriver):
                 )
             )
         return neighbors
+
+
+def _interface_macs(rows: Iterable[dict]) -> Iterator[str]:
+    """Use the active MAC, never the factory address or an inferred range."""
+    for row in rows:
+        mac = normalize_mac(row.get("mac-address"))
+        if mac and mac != "00:00:00:00:00:00" and not int(mac[:2], 16) & 1:
+            yield mac
 
 
 def _truthy(value: object) -> bool:

@@ -490,6 +490,31 @@ def test_manual_cable_reset_and_cycle_protection(tg):
     assert item.port == "ether1" and item.parent == "lab" and not item.manual_link
 
 
+def test_port_mac_identifies_the_peer_and_keeps_shared_access_clients(tg):
+    m = tg.models
+    port_mac = "00:00:5e:00:53:40"
+    clients = ["00:00:5e:00:53:41", "00:00:5e:00:53:42"]
+    core = m.DriverResult("core", device_mac="00:00:5e:00:53:43", port_count=48,
+                          interface_macs={port_mac}, neighbors=[m.NeighborEntry("sfp1", "edge")])
+    edge = m.DriverResult("edge", hosts=[m.HostEntry(port_mac, "25"),
+                                         *(m.HostEntry(mac, "4") for mac in clients)])
+    for sources in ([core, edge], [edge, core]):
+        root = tg.builder.build_topology(sources, observations=[])
+        [switch] = root.children
+        [peer] = switch.children
+        assert (peer.id, peer.port, peer.peer_port) == ("edge", "sfp1", "25")
+        assert [(n.mac, n.port) for n in peer.children] == [(mac, "4") for mac in clients]
+
+
+def test_ip_only_announcements_survive_source_without_mac(tg):
+    m = tg.models
+    source = m.DriverResult("edge", device_ip="192.0.2.1")
+    hints = [m.Observation("192.0.2.1", "Route"), m.Observation("192.0.2.2", "mDNS", name="Test")]
+    tree = tg.builder.build_topology([source], observations=hints)
+    assert not tree.source_macs
+    assert tree.children[1].name == "Test"
+
+
 def test_reciprocal_uplinks_exclude_both_transit_ports(tg):
     m = tg.models
     mac = "00:00:5e:00:53:02"

@@ -65,6 +65,7 @@ class DriverResult:
     wifi: list[WifiEntry] = field(default_factory=list)
     neighbors: list[NeighborEntry] = field(default_factory=list)
     reachable: bool = True
+    interface_macs: set[str] = field(default_factory=set)  # locally owned MACs only
 
 
 class TopographDriver:

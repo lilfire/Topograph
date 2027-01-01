@@ -73,6 +73,8 @@ class PortHistory:
                 del self.records[mac]
                 changed = True
                 continue
+            if root.excludes_client(mac, row["parent"], row["port"], row.get("link_type")):
+                continue
             ip = row.get("ip")
             ip_seen = row.get("ip_seen", row["last_seen"])
             if ip and (
