@@ -18,7 +18,7 @@ const cardPath = path.join(
 const src = readFileSync(cardPath, "utf8");
 const patched =
   src +
-  "\n;globalThis.__tg = { renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails };";
+  "\n;globalThis.__tg = { renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails, visibleTree, DEFAULTS };";
 
 const sandbox = {
   HTMLElement: class {},
@@ -207,6 +207,45 @@ check("Docker filter applies to both layouts, independent of virtual machines", 
     assert.ok(T.renderGraph(tree,{...OPTS,layout,show_docker:true}).includes("AutoContainer"));
   }
   assert.equal(tree.children.length,3);
+});
+
+check("hide VM NICs before counting and routing a shared switch port", () => {
+  const client = {parent:"edge", port:"7", link_type:"eth", discovery:"resolved"};
+  const host = {...client, id:"host", name:"Storage", mac:"02:00:c0:00:02:01"};
+  const children = [host, ...["52:54:00","00:0C:29","00:15:5D","08:00:27"].map((oui,i) =>
+    ({...client, id:"vm"+i, mac:oui+":00:00:0"+i, name:"Guest"+i})),
+    {...client,id:"docker",mac:"02:42:c0:00:02:07",ip:"192.0.2.7"}];
+  const tree = {id:"wan",children:[{id:"edge",role:"Switch",rack_unit:1,children}]};
+  for (const layout of ["rack","topology"]) {
+    const opts = {...T.DEFAULTS, layout};
+    const {tree:view,vms,docker} = T.visibleTree(tree,opts);
+    assert.equal(vms,4);
+    assert.equal(docker,1);
+    assert.equal(view.children[0].children.length,1);
+    const html = T.renderGraph(tree,opts);
+    assert.ok(html.includes('data-id="host"') && !html.includes('data-id="vm0"'));
+    assert.ok(!html.includes('data-bundle='));
+    if (layout==="rack") assert.equal(T.computeRack(view,opts).cables.length,1);
+    const guests = T.renderGraph(tree,{...opts,show_virtual:true});
+    assert.ok(guests.includes('data-id="vm0"') && !guests.includes('data-id="docker"'));
+    const containers = T.renderGraph(tree,{...opts,show_docker:true});
+    assert.ok(containers.includes('data-id="docker"') && !containers.includes('data-id="vm0"'));
+  }
+  assert.equal(children.length,6);
+});
+
+check("VM overrides and protected devices survive automatic filtering", () => {
+  const vm = {mac:"52-54-00-00-00-01",link_type:"eth"};
+  const tree = {id:"wan",children:[
+    {...vm,id:"physical",is_vm:false}, {...vm,id:"manual",manual_link:true},
+    {...vm,id:"infra",role:"Switch"}, {...vm,id:"managed",access_driver:"snmp"},
+    {...vm,id:"parent",children:[{id:"guest",link_type:"virt"}]},
+    {id:"override",is_vm:true}, {id:"ordinary",name:"QEMU/KVM"},
+  ]};
+  const view = T.visibleTree(tree,T.DEFAULTS);
+  assert.equal(view.vms,2);
+  assert.equal(view.tree.children.map(n=>n.id).join(","),"physical,manual,infra,managed,parent,ordinary");
+  assert.equal(T.visibleTree(tree,{show_virtual:true}).vms,0);
 });
 
 check("four port quadrants, no lane reuse, independent of discovery order", () => {

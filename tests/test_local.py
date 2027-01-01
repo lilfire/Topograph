@@ -74,6 +74,17 @@ def test_snmp_switch_identifies_itself_even_with_a_different_lldp_mac(tg):
     assert (edge.parent, edge.peer_port, edge.children[0].port) == ("core", "51", "7")
 
 
+def test_virtual_override_preserves_measured_port(tg):
+    m = tg.models
+    result = m.DriverResult("edge", hosts=[m.HostEntry("00:00:5e:00:53:04", "7")])
+    for flag in (True, False, None):
+        placement = {"00005e005304": {"is_vm": flag}}
+        root = tg.builder.build_topology([result], placements=placement)
+        [node] = root.children[0].children
+        assert node.to_dict().get("is_vm") is flag
+        assert node.link_type == "eth" and node.port == "7" and node.parent == "edge"
+
+
 def test_multiple_switches_do_not_claim_each_others_clients(tg):
     m = tg.models
     macs = [f"00:00:5e:00:53:0{i}" for i in range(1, 4)]

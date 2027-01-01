@@ -41,9 +41,13 @@ A yellow dashed cable marks the last measured connection during the grace period
 | `multiline_labels` | `true` | Wrap name/IP onto separate lines instead of shrinking. |
 | `show_ports` | `true` | Draw the port grid on switches. |
 | `show_docker` | `false` | Show likely Docker endpoints in both layouts. |
-| `show_virtual` | `true` | Draw VM/container children. |
+| `show_virtual` | `false` | Show likely VM network interfaces and explicit virtual children. |
 | `show_legend` | `true` | Link-type + status legend. |
 | `tap_action` | more-info | Per-node action. |
+
+The **Show virtual machines (VMs)** option is independent of Docker. Starting in 0.8.10, the card hides virtual children and likely VM interfaces by default. It recognizes common QEMU/KVM, VMware, Hyper-V, VirtualBox and Xen MAC prefixes on leaf devices. The switch port alone never identifies a VM. Explicit cables, managed infrastructure and parent devices are protected from automatic MAC filtering.
+
+To correct a classification, enable **Show virtual machines (VMs)** to reveal hidden guests, then use **Edit rack → select a device → Device type**. Choose **Physical device**, **Virtual machine (VM)** or **Automatic**. The override is saved with the device and preserves the detected port. Visibility is controlled separately on each card.
 
 The Docker filter matches leaf devices whose MAC is `02:42` followed by the four bytes of their IPv4 address. For an unplaced address seen only in passive address tables, the first three matching IPv4 bytes also qualify. Explicitly wired devices and management suggestions remain available. This is a heuristic. Containers with other MAC formats stay visible. Turn on **Show likely Docker containers** in the visual editor to restore hidden devices. The filter is local to each card. It leaves sensor data, placements, and discovery intact.
 

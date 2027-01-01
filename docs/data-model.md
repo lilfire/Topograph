@@ -23,6 +23,7 @@ Everything resolves to a single **topology tree** of nodes. The root is the WAN/
 | `status` | driver | `up` \| `down` \| `warn`. |
 | `discovery` | builder | `resolved` \| `inferred` \| `manual` \| `stale`. |
 | `pending` | driver | Present and true while the first background poll is running. The configured source keeps its identity and has no availability status yet. |
+| `is_vm` | placement | Optional boolean overriding VM detection on an endpoint. Omit for automatic detection. |
 | `rack_unit` | **override** | Top U-row the device occupies (physical, manual). |
 | `size_u` | **override** | Chassis height in U (1 for a switch, 4 for a server). |
 | `image` | override / bundled | Logo/faceplate key or URL. |

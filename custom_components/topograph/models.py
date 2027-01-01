@@ -150,6 +150,7 @@ class Node:
     port_count: int | None = None
     manual_link: bool = False
     rack_hidden: bool = False
+    is_vm: bool | None = None
     access_driver: str | None = None
     pending: bool = False
     image: str | None = None
@@ -180,6 +181,7 @@ class Node:
             "discovery",
             "role",
             "rack_unit",
+            "is_vm",
             "size_u",
             "port_count",
             "access_driver",

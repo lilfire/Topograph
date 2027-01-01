@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.9";
+const CARD_VERSION = "0.8.10";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -20,7 +20,7 @@ const DEFAULTS = Object.freeze({
   cable_colors: ["#38d6ff", "#ff6ab0"],
   show_legend: true,
   multiline_labels: true,
-  show_virtual: true,
+  show_virtual: false,
   show_docker: false,
   show_ports: true,
   rack_units: 8,
@@ -871,14 +871,33 @@ function dockerMatch(node) {
     mac.startsWith("02:42:" + encoded.slice(0, 9)) && mac.length === 17;
 }
 
+// Switch forwarding tables report VM NICs as Ethernet. Use known virtual
+// NIC prefixes, never a shared switch port, hostname or local bit alone.
+const VM_PREFIXES = new Set([
+  "525400", "000c29", "005056", "001c14", "000569", "00155d", "080027", "00163e",
+]);
+
+function vmMatch(node) {
+  if (node.link_type === "virt") return true;
+  if (node.is_vm != null) return node.is_vm;
+  if (node.manual_link || node.access_driver || node.pending || node.children?.length ||
+      ["Switch", "Router", "Access point"].includes(node.role)) return false;
+  const mac = String(node.mac || "").replace(/[:.-]/g, "").toLowerCase();
+  return /^[0-9a-f]{12}$/.test(mac) && VM_PREFIXES.has(mac.slice(0, 6));
+}
+
 function visibleTree(tree, opts) {
-  let docker = 0;
+  let docker = 0, vms = 0;
   function visit(node) {
     const children = [];
     for (const child of node.children || []) {
-      if (opts.show_virtual === false && child.link_type === "virt") continue;
+      if (!opts.show_virtual && vmMatch(child) && (child.link_type === "virt" || !child.children?.length)) {
+        vms++;
+        continue;
+      }
       const item = visit(child);
-      if (!opts.show_docker && !item.children.length && !item.manual_link && !item.access_driver && dockerMatch(item)) {
+      if (!opts.show_docker && item.is_vm == null && item.link_type !== "virt" &&
+          !item.children.length && !item.manual_link && !item.access_driver && dockerMatch(item)) {
         docker++;
         continue;
       }
@@ -886,7 +905,7 @@ function visibleTree(tree, opts) {
     }
     return { ...node, children };
   }
-  return { tree: visit(tree), docker };
+  return { tree: visit(tree), docker, vms };
 }
 
 function renderGraph(tree, opts) {
@@ -1166,6 +1185,12 @@ class TopographCard extends HTMLElement {
     this._bar.innerHTML = `<form>
       <strong>${esc(label(n))}</strong>
       <label>${t("Navn", "Name")}<input name="name" maxlength="96" value="${esc(n.name)}"/></label>
+      ${!n.children?.length && n.link_type !== "virt" && !n.access_driver && !n.pending && !["Switch", "Router", "Access point"].includes(n.role) ?
+        `<label>${t("Enhetstype", "Device type")}<select name="vm">
+          <option value="">${t("Automatisk", "Automatic")}${vmMatch({...n,is_vm:null}) ? " (VM)" : ""}</option>
+          <option value="yes" ${n.is_vm === true ? "selected" : ""}>${t("Virtuell maskin (VM)", "Virtual machine (VM)")}</option>
+          <option value="no" ${n.is_vm === false ? "selected" : ""}>${t("Fysisk enhet", "Physical device")}</option>
+        </select></label>` : ""}
       <label>${t("Plass (U)", "Rack U")}<input name="unit" type="number" min="1" max="60" placeholder="—" value="${n.rack_unit || ""}"/></label>
       <label>${t("Høyde (U)", "Height (U)")}<input name="size" type="number" min="1" max="60" value="${n.size_u || 1}"/></label>
       <label>${t("Antall porter", "Port count")}<input name="count" type="number" min="1" max="96" placeholder="Auto" value="${n.port_count || ""}"/></label>
@@ -1196,6 +1221,10 @@ class TopographCard extends HTMLElement {
       n = this._item;
     const patch = { rack_unit: +f.unit || null, size_u: +f.size, port_count: +f.count || null };
     if (patch.rack_unit) patch.rack_hidden = null;
+    if (f.vm !== undefined) {
+      const vm = f.vm ? f.vm === "yes" : null;
+      if (vm !== (n.is_vm ?? null)) patch.is_vm = vm;
+    }
     if (f.name.trim() !== (n.name || "")) patch.name = f.name.trim() || null;
     if (f.parent) {
       if (!f.port.trim() && ["eth", "fiber"].includes(f.kind)) {
@@ -1311,7 +1340,7 @@ class TopographCard extends HTMLElement {
     this._stamp = stamp;
     const rack = cfg.layout === "rack";
     const t = (no, en) => this._t(no, en);
-    const { tree, docker } = visibleTree(this._tree, cfg);
+    const { tree, docker, vms } = visibleTree(this._tree, cfg);
     this._visibleTree = tree;
     const all = flatten(tree, true).map((e) => e.node);
     const waiting = all.filter(n => n.pending).map(n => n.model || n.name || n.ip || n.id);
@@ -1324,6 +1353,8 @@ class TopographCard extends HTMLElement {
     const mapped = all.filter(n => !unlocated.includes(n));
     this._head.innerHTML = `<span>${mapped.length} ${t("på kartet", "on map")} · ${mapped.filter((n) => n.status === "up").length} ${t("aktive", "online")} · ${mapped.filter((n) => n.port && ["eth","fiber"].includes(n.link_type) && n.discovery !== "stale").length} ${t("med port", "with port")}${unlocated.length ? ` · ${unlocated.length} ${t("uten kjent tilkobling", "connection unknown")}` : ""}${docker ? ` · ${docker} ${docker === 1 ? t("mulig Docker-container skjult", "likely Docker container hidden") : t("mulige Docker-containere skjult", "likely Docker containers hidden")}` : ""}</span>
       ${rack && this._hass?.user?.is_admin !== false ? `<button data-toggle>${cfg.edit ? t("Ferdig", "Done") : t("Rediger rack", "Edit rack")}</button>` : ""}`;
+    if (vms) this._head.querySelector("span").append(" · " + vms + " " +
+      (vms === 1 ? t("VM skjult", "VM hidden") : t("VM-er skjult", "VMs hidden")));
     const access = this.shadowRoot.querySelector(".tg-access");
     if (this._hass?.user?.is_admin !== false && pending.length) {
       const open = access.querySelector("details")?.open;
@@ -1387,7 +1418,7 @@ const BOOL_OPTS = [
   ["show_legend", "Show legend"],
   ["show_ports", "Show port grid (rack)"],
   ["show_docker", "Show likely Docker containers", "Vis antatte Docker-containere"],
-  ["show_virtual", "Show virtual (VM/container) children", "Vis virtuelle underenheter (VM/container)"],
+  ["show_virtual", "Show virtual machines (VMs)", "Vis virtuelle maskiner (VM)"],
   ["multiline_labels", "Multi-line labels"],
 ];
 
@@ -1426,8 +1457,8 @@ class TopographCardEditor extends HTMLElement {
     const bools = BOOL_OPTS.map(
       ([key, label, nb]) => `
       <div class="row">
-        <label>${norwegian && nb ? nb : label}</label>
-        <input type="checkbox" data-key="${key}" ${c[key] ? "checked" : ""} />
+        <label for="tg-${key}">${norwegian && nb ? nb : label}</label>
+        <input id="tg-${key}" type="checkbox" data-key="${key}" ${c[key] ? "checked" : ""} />
       </div>`,
     ).join("");
     this.shadowRoot.innerHTML = `

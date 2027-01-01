@@ -99,6 +99,7 @@ def _resolve_coordinator(
         ),
         vol.Optional("size_u"): vol.Any(None, vol.All(int, vol.Range(min=1, max=60))),
         vol.Optional("rack_hidden"): vol.Any(None, bool),
+        vol.Optional("is_vm"): vol.Any(None, bool),
         vol.Optional("port_count"): vol.Any(
             None, vol.All(int, vol.Range(min=1, max=96))
         ),
@@ -150,6 +151,7 @@ def _update_placements(placements, index, msg):
     current = dict(placements.get(node_id, {}))
     fields = {
         "rack_hidden",
+        "is_vm",
         "rack_unit",
         "size_u",
         "port_count",
