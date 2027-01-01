@@ -391,6 +391,14 @@ def _generic_name(node: Node, name: str | None) -> bool:
 def _finish_name(node: Node) -> None:
     """Resolve display fallbacks before applying explicit names."""
     node.vendor = node.vendor or lookup_vendor(node.mac)
+    # A CU2 hostname alone can also belong to unrelated equipment. Check the
+    # interface owner independently of advertised or overridden vendor names.
+    if node.mac and re.fullmatch(r"cu2-[a-z0-9]+(?:[.-][a-z0-9]+)*\.?", node.name or "", re.IGNORECASE):
+        owner = (lookup_vendor(node.mac) or "").casefold()
+        if owner in {"securitas direct ab", "securitas direct", "verisure", "verisure ab"}:
+            node.product = "verisure-cu2"
+            node.name_from_vendor = True
+            return
     if not _generic_name(node, node.name):
         return
     if node.model and not _generic_name(node, node.model):

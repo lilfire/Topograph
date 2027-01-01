@@ -55,6 +55,17 @@ def test_history_survives_restart_and_passive_data_cannot_refresh_it(tg, history
     assert not restored.scheduled
 
 
+def test_history_preserves_alarm_detection_and_manual_names(tg, history):
+    stamp = int(time.time()) - 120
+    _sample(tg, history, stamp, "8")
+    history.records[MAC].update(name="cu2-lab", product="verisure-cu2", name_from_vendor=True)
+    restored = _sample(tg, history, stamp+30).children[0].children[0]
+    assert restored.product == "verisure-cu2" and restored.name_from_vendor
+    root = _sample(tg, history, stamp+60, placements={KEY: {"name": "Studio"}})
+    renamed = root.children[0].children[0]
+    assert renamed.product == "verisure-cu2" and renamed.name == "Studio" and not renamed.name_from_vendor
+
+
 def test_port_refresh_does_not_renew_a_previous_address(tg, history, monkeypatch):
     stamp = int(time.time()) - 1000
     _sample(tg, history, stamp, "1")

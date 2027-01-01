@@ -153,7 +153,36 @@ check("icons use equipment roles and descriptive hints without guessing from a p
   ]) assert.equal(T.suggestedType(node), expected);
   const picker = T.iconPicker({name:"Camera",icon:"printer"},true);
   assert.ok(picker.includes("Følg enhetstype · Kamera") && picker.includes('aria-label="Skriver" checked'));
-  assert.equal((picker.match(/name="icon"/g)||[]).length,26);
+  assert.equal((picker.match(/name="icon"/g)||[]).length,27);
+});
+
+check("alarm panels have a shield, a localized product name and an optional HA link", () => {
+  const device={id:"unit",name:"cu2-lab",product:"verisure-cu2",name_from_vendor:true,port:"8",link_type:"eth"};
+  const source={id:"wan",children:[{id:"edge",role:"Switch",rack_unit:1,children:[device]}]};
+  const render=nb=>T.visibleTree(source,{...OPTS,nb}).tree.children[0].children[0];
+  assert.equal(render(true).name,"Verisure alarmsentral");
+  assert.equal(render(false).name,"Verisure alarm panel");
+  assert.equal(device.name,"cu2-lab");
+  const svg=T.renderGraph(source,{...OPTS,layout:"rack",nb:true});
+  assert.ok(svg.includes('data-icon="alarm"') && svg.includes("cu2-lab"));
+  assert.ok(svg.includes(">Verisure alarmsentral</text>"));
+  assert.ok(T.typePicker(device,true).includes("Automatisk · Alarm"));
+  assert.ok(T.iconPicker(device,true).includes("Følg enhetstype · Alarm"));
+  assert.equal(T.suggestedType({name:"cu2-lab"}),"unknown");
+  assert.equal(T.suggestedType({vendor:"Securitas Direct AB"}),"unknown");
+  const manual={id:"custom",name:"Studio",device_type:"alarm"};
+  assert.ok(T.typePicker(manual,true).includes('value="alarm" selected>Alarm'));
+  const states={"alarm_control_panel.lab":{attributes:{friendly_name:"Lab"}},"sensor.lab":{}};
+  assert.deepEqual(Array.from(T.entityChoices(states,"alarm"),c=>c.id),["alarm_control_panel.lab"]);
+  T.bindEntity(manual,"alarm_control_panel.lab",states);
+  assert.equal(manual.linkedEntity,"alarm_control_panel.lab");
+  assert.ok(!manual.entityName);
+  Object.assign(device,{name:"Studio",name_from_vendor:false,icon:"sensor"});
+  assert.equal(render(true).name,"Studio");
+  assert.equal(T.deviceType(device),"alarm");
+  assert.ok(T.renderGraph(source,{...OPTS,layout:"rack"}).includes('data-icon="sensor"'));
+  device.device_type="camera";
+  assert.equal(T.deviceType(device),"camera");
 });
 
 check("heat pumps have a selectable icon and climate link without guessing from the vendor", () => {

@@ -214,6 +214,31 @@ def test_generic_dhcp_names_use_prefix_owner_and_preserve_manual_names(tg, monke
     assert renamed.name == "Lab" and "name_from_vendor" not in renamed.to_dict()
 
 
+def test_cu2_needs_both_hostname_and_mac_owner(tg, monkeypatch):
+    m = tg.models
+    mac, ip = "00:00:5e:00:53:03", "192.0.2.3"
+    sw = m.DriverResult("edge", hosts=[m.HostEntry(mac, "8")],
+                        leases=[m.LeaseEntry(mac, ip, "CU2-Lab.local.")])
+
+    def device(owner, placements=None):
+        monkeypatch.setattr(tg.builder, "lookup_vendor", lambda addr: owner if addr == mac else None)
+        advert = m.Observation(ip, "SSDP", vendor="Verisure")
+        tree = tg.builder.build_topology([sw], observations=[advert], placements=placements)
+        return tree.children[0].children[0]
+
+    assert device("Demo").product is None
+    unit = device("Securitas Direct AB")
+    assert unit.to_dict()["product"] == "verisure-cu2"
+    assert unit.name_from_vendor and unit.name == "CU2-Lab.local."
+    assert (unit.ip, unit.port) == (ip, "8")
+    renamed = device("Verisure", {unit.id: {"name": "Studio", "icon": "sensor"}})
+    assert renamed.product == unit.product and not renamed.name_from_vendor
+    assert (renamed.name, renamed.icon) == ("Studio", "sensor")
+    for name in ("cu2-", "cu2x-lab", "other-cu2-lab", "camera", None):
+        sw.leases[0].hostname = name
+        assert device("Securitas Direct AB").product is None
+
+
 def test_product_announcements_beat_generic_dhcp_in_either_order(tg):
     m = tg.models
     mac, ip = "a0:20:a6:00:00:01", "192.0.2.10"

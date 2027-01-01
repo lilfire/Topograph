@@ -117,8 +117,10 @@ class PortHistory:
                 name = row.get("name")
                 if name and name != row.get("ip"):
                     node.name = name
+                    node.name_from_vendor = bool(row.get("name_from_vendor"))
                 node.name = node.name or node.ip or mac
             node.vendor = node.vendor or row.get("vendor")
+            node.product = node.product or row.get("product")
             node.role = node.role or row.get("role")
             node.parent, node.port = parent.id, row["port"]
             node.link_type, node.band = row["link_type"], row.get("band")
@@ -154,6 +156,9 @@ class PortHistory:
             "link_type": node.link_type, "band": node.band, "name": node.name,
             "ip": ip, "ip_seen": ip_seen, "vendor": node.vendor, "role": node.role,
         }
+        if node.product:
+            current["product"] = node.product
+            current["name_from_vendor"] = node.name_from_vendor
         if current == previous:
             return False
         self.records[node.mac] = current

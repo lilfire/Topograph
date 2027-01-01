@@ -23,7 +23,7 @@ from .websocket_api import _resolve_coordinator
 _LOGGER = logging.getLogger(__name__)
 
 _CARD_FILENAME = "topograph-card.js"
-_CARD_VERSION = "0.8.37"  # cache-buster; bump when the card changes.
+_CARD_VERSION = "0.8.38"  # cache-buster; bump when the card changes.
 _URL_BASE = f"/{DOMAIN}_static"
 _REGISTERED_KEY = f"{DOMAIN}_frontend_registered"
 

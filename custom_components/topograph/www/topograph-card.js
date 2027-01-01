@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.37";
+const CARD_VERSION = "0.8.38";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -170,7 +170,8 @@ function nodeMarkup(entry, opts) {
   const left = x - NODE_W / 2;
   const top = y - NODE_H / 2;
 
-  const name = clipped(node.entityName || node.name || node.id, 15);
+  const fitProduct = node.hostname && !node.entityName;
+  const name = clipped(node.entityName || node.name || node.id, fitProduct ? 22 : 15);
   const sub = addressLabel(node, opts.nb) || node.mac || "";
   const caption = [sub, node.port].filter(Boolean).join(" · ");
 
@@ -188,7 +189,7 @@ function nodeMarkup(entry, opts) {
             fill="var(--card-background-color,#1c1f26)" stroke="${border}"
             stroke-width="2"></rect>
       ${rackIcon(node,left+5,y-12)}
-      <text x="${left + 34}" y="${nameY}" class="tg-name">${name}</text>
+      <text x="${left + 34}" y="${nameY}" class="tg-name"${fitProduct ? ' textLength="109" lengthAdjust="spacingAndGlyphs"' : ""}>${name}</text>
       ${subLine}
     </g>`;
 }
@@ -805,6 +806,7 @@ function faceInk(hex) {
 
 // All paths are local and use a 24×24 viewBox. Only a key is saved in HA.
 const ICONS = {
+  alarm: ["Alarm","Alarm","M12 2 3.5 5.5v6c0 4.6 3.4 8.1 8.5 10.5 5.1-2.4 8.5-5.9 8.5-10.5v-6Z M12 7v5 M12 15.5v.2"],
   camera: ["Kamera","Camera","M2 9l14-6 3 7-14 6z M18 6l3-1 2 5-3 1 M11 14l3 6h7 M21 17v5"],
   bridge: ["Lysbro","Lighting bridge","M7 2h10q5 0 5 5v10q0 5-5 5H7q-5 0-5-5V7q0-5 5-5 M8 13a4 4 0 1 0 8 0 4 4 0 1 0-8 0 M9 5.5h.1m2.9 0h.1m2.9 0h.1"],
   bulb: ["Lyspære","Light","M9 16c0-3-4-3-4-8a7 7 0 1 1 14 0c0 5-4 5-4 8z M9 19h6 M11 22h2"],
@@ -866,6 +868,7 @@ function suggestedType(n) {
   const primary = {switch:"switch", router:"router", "access point":"ap", printer:"printer", "file server":"server"};
   if (Object.hasOwn(primary,role)) return primary[role];
   if (n.autoHost) return "server";
+  if (n.product === "verisure-cu2") return "alarm";
   const hint = [n.model,n.name,role].join(" ").toLowerCase().replace(/[-_]+/g," ");
   return ICON_HINTS.find(([,pattern]) => pattern.test(hint))?.[0] ||
     (role === "media player" ? "speaker" : "unknown");
@@ -900,6 +903,7 @@ const LOCATION_TYPES = new Set(["tablet", "ap"]);
 
 // Entity links are optional UI shortcuts, never evidence of network presence.
 const ENTITY_DOMAINS = {
+  alarm:["alarm_control_panel"],
   camera:["camera"], bulb:["light"], vacuum:["vacuum"],
   speaker:["media_player"], tv:["media_player"], sprinkler:["valve","switch"],
   sensor:["sensor","binary_sensor"], charger:["sensor","switch","number"],
@@ -1084,9 +1088,10 @@ function rackLabels(node, x, y, width, opts, light = false, detail = "", server 
     lines
       .map((line, i) => {
         const limit = Math.floor(width / (i ? 7 : server ? 9 : 8));
-        const fit = light && String(line).length >= limit ? `textLength="${width-4}" lengthAdjust="spacingAndGlyphs"` : "";
+        const product = i === 0 && node.hostname && !node.entityName;
+        const fit = (light || product) && String(line).length >= limit ? `textLength="${width-4}" lengthAdjust="spacingAndGlyphs"` : "";
         return `<text x="1" y="${31 + (i - (lines.length - 1) / 2) * 15}" font-family="Arial,sans-serif" ${fit}
-      font-size="${server ? (i ? 13 : 16) : (i ? 12 : 14)}" font-weight="${i ? 400 : 700}" fill="${ink || (light ? "#152332" : i ? "#aec1d3" : "#f4f7fc")}">${clipped(line, limit + (light ? 4 : 0))}</text>`;
+      font-size="${server ? (i ? 13 : 16) : (i ? 12 : 14)}" font-weight="${i ? 400 : 700}" fill="${ink || (light ? "#152332" : i ? "#aec1d3" : "#f4f7fc")}">${clipped(line, product ? 22 : limit + (light ? 4 : 0))}</text>`;
       })
       .join("") +
     "</svg>"
@@ -1114,7 +1119,7 @@ function deviceTitle(n, opts) {
   const previous = !n.ip && n.last_ip_seen && new Date(n.last_ip_seen * 1000).toLocaleString(opts.nb ? "nb-NO" : "en");
   const source = n.ip && n.observed_via?.includes("ARP broadcast") && (opts.nb ? "ARP fra enheten" : "ARP broadcast");
   const type = typeLabel(n,opts.nb);
-  return `<title>${esc([...new Set([n.entityName || n.name, type, n.linkedEntity, n.vendor, n.model, addressLabel(n,opts.nb), previous, source, n.mac, n.port, n.speed, seenLabel(n,opts.nb)].filter(Boolean))].join(" · "))}</title>`;
+  return `<title>${esc([...new Set([n.entityName || n.name, n.hostname, type, n.linkedEntity, n.vendor, n.model, addressLabel(n,opts.nb), previous, source, n.mac, n.port, n.speed, seenLabel(n,opts.nb)].filter(Boolean))].join(" · "))}</title>`;
 }
 
 function switchDetails(node, parent, nb, admin) {
@@ -1819,6 +1824,12 @@ function visibleTree(tree, opts) {
       children.push(item);
     }
     const copy = { ...node, children };
+    // Localize only the rendering copy. Preserve the discovered name for
+    // diagnostics and never save the translation as a manual override.
+    if (node.product === "verisure-cu2" && node.name_from_vendor && deviceType(node) === "alarm") {
+      copy.hostname = node.name;
+      copy.name = opts.nb ? "Verisure alarmsentral" : "Verisure alarm panel";
+    }
     // Keep host inventory separate from independently filtered map nodes.
     const guests = (node.children || []).filter(c => c.link_type === "virt");
     if (guests.length || node.missingGuests) copy.hostGuests = guests.concat(node.missingGuests || []);
@@ -2276,7 +2287,7 @@ class TopographCard extends HTMLElement {
       (rackBox && !isServerBox(rackBox) ? "#d8dee5" : "#232a32");
     const total = this._layout.rack.totalU;
     const shownUnit = rackBox ? Math.round(rackBox.y / this._layout.rack.pitch) + 1 : null;
-    const address = [...new Set([n.ip || n.mac,n.vendor,n.model].filter(v=>v && v!==(n.name || n.ip || n.id)))].join(" · ");
+    const address = [...new Set([n.ip || n.mac,n.hostname,n.vendor,n.model].filter(v=>v && v!==(n.name || n.ip || n.id)))].join(" · ");
     const kindNames = [["eth","Ethernet"],["fiber","Fiber"],["wifi","Wi-Fi"],["virt","VM"]];
     const wired = parent && ["eth", "fiber"].includes(n.link_type);
     const detected = !n.manual_link && parent ? label(item.parent) : null;
@@ -2848,7 +2859,10 @@ class TopographCard extends HTMLElement {
       if (draft) {
         draft.device_type = fields.device_type.value || null;
         const name = fields.namedItem("name").value.trim();
-        if (name && name !== draft.name) draft.name_from_vendor = false;
+        if (name && name !== draft.name) {
+          draft.name_from_vendor = false;
+          delete draft.hostname;
+        }
         draft.name = name || draft.name;
         for (const {key} of HOST_ROLES) draft[key] = fields[key].checked;
         if (!fields.location.disabled) draft.location = fields.location.value.trim();

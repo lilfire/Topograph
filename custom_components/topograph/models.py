@@ -167,6 +167,7 @@ class Node:
     drive_bays: int | None = None
     location: str | None = None
     name_from_vendor: bool = False
+    product: str | None = None
     children: list[Node] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
@@ -181,6 +182,7 @@ class Node:
             "ip",
             "mac",
             "vendor",
+            "product",
             "model",
             "parent",
             "port",
