@@ -15,7 +15,7 @@
 - Each side groups clients around their router or switch. Wi-Fi clients have a separate column centred on their access point. Extra space separates clients of different switches, routers or access points. Empty rack rows below the equipment do not shift these groups.
 - A switch's left and right port banks lead to the corresponding side of the rack. The upper row exits above the panel and the lower row below it. Hover over an occupied jack to highlight its cable.
 - Each occupied socket has one cable even when its devices are split between rack rows and side groups. Dashed branches outside the rack show which devices are reachable through that port. Groups of five to eight measured endpoints open by default. Use **+** or **-** to expand or collapse a group. A shared port alone cannot identify the individual ports of a downstream switch.
-- Select a switch outside edit mode to see names, addresses, vendors, ports and status for its visible devices. The list reflects the map when you open it.
+- Select a switch outside edit mode to see names, addresses, vendors, ports and status for its visible devices. Search by name, port, IP, MAC or vendor. The list reflects the map when you open it. On narrow screens, each row wraps into a compact list item with the status beside the name.
 - When a single switch advertises itself on a shared connection, Topograph can show the other addresses behind it by default. Pale blue dashed lines indicate an inferred path with an unknown port. For example, the HP 1810-48G can announce itself as J9660A. To identify individual ports, grant SNMP read access under **Settings → Devices & services → Discovered**. Manual links still take priority.
 - While a RouterOS login is pending, the card shows a loading message and groups the switch's interface addresses under its management address. For a discovered HP 1810-48G, the setup form uses SNMP v2c. Enter the Community Name configured under **Network Setup → Get Connected → SNMP** on the switch.
 
@@ -127,7 +127,7 @@ In **Edit rack**, select a mounted server and choose **VMs on front** and **Dock
 
 A 1U front shows counts for visible roles. On taller servers, **VM and container placement** lets you put services beside, above or below the drives. Automatic placement favours a side panel for narrow drive banks. If there is too little height for stacked panels, the card uses a side panel. Set the drive count to **0** to use the entire front for services.
 
-Service tiles use local illustrations for common names and a coloured initial for other names. An assigned device icon takes priority. The status dot reflects the latest network observation. It does not measure application health. Purple marks VMs and blue marks Docker containers. A plus sign shows how many more entries are available. Outside edit mode, select a group or its counter to search by name, IP or MAC. Choose **Both groups** in the dialog for a combined search.
+Service tiles use local illustrations for common names and a coloured initial for other names. An assigned device icon takes priority. The status dot reflects the latest network observation. It does not measure application health. Purple marks VMs and blue marks Docker containers. A plus sign shows how many more entries are available. Outside edit mode, select a group or its counter to search by name, IP or MAC. Choose **All** for a combined search. Switching between **VM** and **Docker** retains the search text.
 
 ### Link entities to drive bays
 

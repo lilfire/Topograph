@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.53";
+const CARD_VERSION = "0.8.54";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -1213,30 +1213,83 @@ function deviceTitle(n, opts) {
   return `<title>${esc([...new Set([n.entityName || n.name, n.hostname, type, n.linkedEntity, n.vendor, n.model, addressLabel(n,opts.nb), previous, source, n.mac, n.port, n.speed, seenLabel(n,opts.nb)].filter(Boolean))].join(" · "))}</title>`;
 }
 
+// Both inventories use the same header, status vocabulary and search controls.
+function inventoryState(d,nb) {
+  const key = d.missing ? "missing" : d.last_seen || d.status==="warn" ? "seen" :
+    d.status==="up" || d.status==="down" ? d.status : "unknown";
+  const label = {up:["Aktiv","Online"],down:["Frakoblet","Offline"],seen:["Sist sett","Last seen"],
+    missing:["Ikke sett","Not seen"],unknown:["Ukjent","Unknown"]}[key][nb ? 0 : 1];
+  const date = d.last_seen && !d.missing ? new Date(d.last_seen*1000).toLocaleString(nb?"nb-NO":"en",
+    {dateStyle:"short",timeStyle:"short"}) : "";
+  return `<td class="tg-state"><span data-state="${key}">${label}</span>${date ? `<small>${esc(date)}</small>` : ""}</td>`;
+}
+
+function inventoryName(art, name, detail) {
+  return `<td class="tg-device"><div><svg aria-hidden="true" viewBox="0 0 24 24">${art}</svg>
+    <div><strong>${esc(name)}</strong>${detail && detail!==name ? `<small>${esc(detail)}</small>` : ""}</div></div></td>`;
+}
+
+function inventoryDialog({node,nb,kind,subtitle,hint="",key="",filters=[],fields,rows,countLabel}) {
+  const t = (no,en) => nb ? no : en;
+  const sw = kind === "switch";
+  const title = node.name || node.model || node.ip || node.id;
+  const search = sw ? t("Søk etter enhet, port, IP eller MAC","Search device, port, IP or MAC") :
+    t("Søk etter navn, IP eller MAC","Search name, IP or MAC");
+  const close = t("Lukk","Close");
+  const label = sw ? t("Enheter på switchen","Switch devices") : t("VM-er og containere","VMs and containers");
+  const count = countLabel || rows.length+" "+(rows.length===1?t("enhet","device"):t("enheter","devices"));
+  return `<header>
+      <svg class="tg-inv-icon" aria-hidden="true" viewBox="0 0 24 24">${iconPath(kind,0,0,"currentColor")}</svg>
+      <div><h3 id="tg-switch-title">${esc(title)}</h3><small>${esc(subtitle || label)}</small></div>
+      <form method="dialog"><button aria-label="${close}" title="${close}" autofocus>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button></form>
+    </header>
+    ${hint ? `<div class="tg-inv-hint">${esc(hint)}</div>` : ""}
+    <div class="tg-inv-tools">
+      ${filters.length ? `<div role="group" aria-label="${t("Vis gruppe","Show group")}">${filters.map(f =>
+        `<button type="button" data-group="${f.key}" aria-pressed="${key===f.key}">${f.label} <b>${f.count}</b></button>`).join("")}</div>` :
+        `<strong>${esc(count)}</strong>`}
+      <label class="tg-find">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>
+        <input type="search" autocomplete="off" aria-label="${search}" placeholder="${search}">
+        <output aria-live="polite"></output>
+      </label>
+    </div>
+    <div class="tg-inv-scroll" tabindex="0" role="region" aria-label="${label}">
+      <table class="tg-inventory tg-${kind}-list" aria-label="${label}">
+        <thead><tr>${fields.map(f=>`<th scope="col">${f}</th>`).join("")}</tr></thead>
+        <tbody>${rows.join("")}</tbody>
+      </table>
+      <p ${rows.length?"hidden":""}>${rows.length?t("Ingen treff","No matches"):t("Ingen enheter å vise","No devices to display")}</p>
+    </div>`;
+}
+
 function switchDetails(node, parent, nb, admin) {
   const t = (no, en) => nb ? no : en;
   const devices = (node.children || []).filter(n => !n.portMarker).sort((a,b) =>
     (a.port || "~").localeCompare(b.port || "~", "en", { numeric:true }) ||
     (a.name || a.ip || a.id).localeCompare(b.name || b.ip || b.id, "en", { numeric:true }));
-  const title = [...new Set([node.name, node.model, node.ip].filter(Boolean))].join(" · ");
-  const uplink = node.port && [parent.name, node.port, node.peer_port].filter(Boolean).join(" → ");
   const cable = d => [mediumLabel(cableMedium(d),nb), cableMedium(d) && d.medium_override && t("valgt","override")].filter(Boolean).join(" · ");
+  const uplink = node.port && [parent?.name, node.port, node.peer_port].filter(Boolean).join(" → ");
+  const subtitle = [node.name && node.model!==node.name && node.model,node.ip!==node.name && node.ip,
+    uplink && t("Fra ","From ")+uplink, uplink && cable(node)].filter(Boolean).join(" · ");
   const uncertain = devices.some(d => d.link_type === "unknown" && !d.port);
-  const states = { up:t("Aktiv","Online"), down:t("Frakoblet","Offline"), warn:t("Sist sett","Last seen") };
-  const fields = [t("Enhet","Device"), t("Enhetstype","Device type"), "IP", "MAC", t("Produsent","Vendor"), "Port", t("Kabel","Cable"), "Status"];
+  const hint = [uncertain && t("Stiplet linje betyr at plasseringen er antatt. Porten er ukjent.",
+    "Dashed lines indicate inferred connections with unknown ports."),
+    admin && node.access_driver === "snmp" && t("Gi Topograph SNMP-lesetilgang under Innstillinger → Enheter og tjenester → Oppdaget for å hente portnumre.",
+    "Grant SNMP read access in Settings → Devices & services → Discovered to retrieve port numbers.")].filter(Boolean).join(" ");
+  const fields = [t("Enhet","Device"),t("Port og kabel","Port and cable"),"IP / MAC",t("Produsent","Vendor"),"Status"];
   const rows = devices.map(d => {
+    const name = d.entityName || d.name || d.model || d.ip || d.id;
     const port = d.port ? d.port + (d.manual_link ? t(" (manuell)"," (manual)") : "") : t("Ukjent","Unknown");
-    const type = typeLabel(d,nb);
-    const values = [d.entityName || d.name || d.model || d.ip || d.id, type, addressLabel(d,nb), d.mac, d.vendor, port, cable(d), seenLabel(d,nb) || states[d.status]];
-    return "<tr>" + values.map(v => "<td>" + esc(v || "—") + "</td>").join("") + "</tr>";
-  }).join("");
-  return `<form method="dialog"><button>${t("Lukk","Close")}</button></form>
-    <h3 id="tg-switch-title">${esc(title)}</h3>
-    ${uplink ? `<p>${t("Forbindelse fra", "Uplink from")} ${esc([uplink,cable(node)].filter(Boolean).join(" · "))}</p>` : ""}
-    ${uncertain ? `<p>${t("Stiplede linjer viser enheter sett på samme forbindelse. Plasseringen bak switchen er antatt. Portnummeret er ukjent.", "Dashed lines show devices seen on the same uplink. Their placement behind the switch is inferred. Individual ports are unknown.")}</p>` : ""}
-    ${admin && node.access_driver === "snmp" ? `<p>${t("Gi Topograph lesetilgang via SNMP under Innstillinger → Enheter og tjenester → Oppdaget for å hente portnumre.", "Grant SNMP read access in Settings → Devices & services → Discovered to retrieve port numbers.")}</p>` : ""}
-    <strong>${devices.length} ${t("enheter","devices")}</strong>
-    <div><table><thead><tr>${fields.map(f => "<th>" + f + "</th>").join("")}</tr></thead><tbody>${rows}</tbody></table></div>`;
+    const link = [cable(d),d.speed].filter(Boolean).join(" · ");
+    return `<tr>${inventoryName(rackIcon(d,0,0,"currentColor"),name,typeLabel(d,nb))}
+      <td class="tg-port"><b>${esc(port)}</b>${link ? `<small>${esc(link)}</small>` : ""}</td>
+      <td class="tg-address">${esc(addressLabel(d,nb) || "—")}<small>${esc(d.mac || "—")}</small></td>
+      <td class="tg-vendor">${esc(d.vendor || "—")}</td>${inventoryState(d,nb)}</tr>`;
+  });
+  return inventoryDialog({node,nb,kind:"switch",subtitle,hint,fields,rows});
 }
 
 // Use the physical U count for the default grid, independently of cable spacing.
@@ -1330,32 +1383,26 @@ function hostInventory(node, nb = false) {
 
 function guestDetails(node, key, nb) {
   const t = (no,en) => nb ? no : en;
-  const fields = [t("Navn","Name"),"Type","IP","Status","MAC"];
-  const states = {up:t("Aktiv","Online"),down:t("Frakoblet","Offline"),warn:t("Sist sett","Last seen")};
+  const fields = [t("Navn","Name"),"Type","IP","MAC","Status"];
   const visible = hostInventory(node,nb).filter(r => node[r.kind+"_display"] !== "hidden" && r.items.length);
   const roles = visible.filter(r => !key || r.key===key);
-  const rows = roles.flatMap(r => r.items.map(g => {
-    const status = g.missing ? t("Ikke sett","Not seen") : seenLabel(g,nb) || states[g.status];
-    const cells = [g.named ? g.label : "—",r.kind === "vm" ? "VM" : "Docker",addressLabel(g,nb),status,g.mac || g.id];
-    return `<tr><td><i style="background:${r.color}"></i>${esc(cells[0])}</td>` +
-      cells.slice(1).map(v => "<td>" + esc(v || "—") + "</td>").join("") + "</tr>";
-  }));
-  const title = key === "docker_host" ? "Docker" : key === "vm_host" ? "VM" : t("VM-er og containere","VMs and containers");
-  const search = t("Søk etter navn, IP eller MAC","Search by name, IP or MAC");
-  return `<form method="dialog"><button>${t("Lukk","Close")}</button></form>
-    <h3 id="tg-switch-title">${esc(node.name || node.ip || node.id)} · ${title}</h3>
-    ${visible.length>1 ? `<select data-group aria-label="${t("Vis gruppe","Show group")}">
-      <option value="">${t("Begge grupper","Both groups")}</option>
-      ${visible.map(r=>`<option value="${r.key}" ${key===r.key?"selected":""}>${r.kind==="vm"?"VM":"Docker"}</option>`).join("")}
-    </select>` : ""}
-    <label class="tg-find"><input type="search" aria-label="${search}" placeholder="${search}" autofocus>
-      <output aria-live="polite">${rows.length} / ${rows.length}</output></label>
-    <div><table class="tg-inventory"><thead><tr>${fields.map(f=>`<th>${f}</th>`).join("")}</tr></thead>
-    <tbody>${rows.join("")}</tbody></table>
-    <p hidden>${t("Ingen treff","No matches")}</p></div>`;
+  const filters = visible.length>1 ? [
+    {key:"",label:t("Alle","All"),count:visible.reduce((sum,r)=>sum+r.items.length,0)},
+    ...visible.map(r=>({key:r.key,label:r.kind==="vm"?"VM":"Docker",count:r.items.length})),
+  ] : [];
+  const rows = roles.flatMap(r => r.items.map(g => `<tr>
+    ${inventoryName(serviceArt(g,0,0,24),g.named ? g.label : t("Uten navn","Unnamed"))}
+    <td class="tg-kind"><span data-kind="${r.kind}">${r.kind==="vm"?"VM":"Docker"}</span></td>
+    <td class="tg-address">${esc(addressLabel(g,nb) || "—")}</td>
+    <td class="tg-mac">${esc(g.mac || g.id)}</td>${inventoryState(g,nb)}</tr>`));
+  const group = visible.length===1 ? (visible[0].kind==="vm" ? t("Virtuelle maskiner","Virtual machines") : "Docker") :
+    t("VM-er og containere","VMs and containers");
+  const subtitle = [node.ip!==node.name && node.ip,group].filter(Boolean).join(" · ");
+  const countLabel = rows.length+" "+(visible[0]?.kind==="vm" ? "VM" : "Docker");
+  return inventoryDialog({node,nb,kind:"server",subtitle,key,filters,fields,rows,countLabel});
 }
 
-function filterGuests(dialog, query) {
+function filterInventory(dialog, query) {
   const rows = dialog.querySelectorAll("tbody tr");
   let count = 0;
   const needle = query.toLowerCase().trim();
@@ -1363,8 +1410,9 @@ function filterGuests(dialog, query) {
     row.hidden = !row.textContent.toLowerCase().includes(needle);
     if (!row.hidden) count++;
   }
-  dialog.querySelector("output").textContent = count + " / " + rows.length;
+  dialog.querySelector("output").textContent = needle ? count + " / " + rows.length : "";
   dialog.querySelector("p").hidden = !!count;
+  dialog.querySelector(".tg-inv-scroll").scrollTop = 0;
 }
 
 // Small local service illustrations. Unrecognised names get a stable monogram.
@@ -2294,14 +2342,102 @@ const STYLES = `
     color:var(--primary-text-color,#eff4fb); border:1px solid var(--divider-color,#52606d); border-radius:14px; padding:20px; }
   dialog::backdrop { background:#0009; }
   dialog h3 { margin:4px 0 14px; overflow-wrap:anywhere; }
-  dialog form[method=dialog] { float:right; margin-left:12px; }
-  .tg-find { display:flex; align-items:center; gap:12px; clear:both; padding-top:6px; }
-  .tg-find input { flex:1; min-width:0; max-width:none; padding:10px 12px; }
-  .tg-find output { font-size:14px; font-variant-numeric:tabular-nums; }
-  .tg-inventory td:first-child { font-weight:600; }
-  .tg-inventory td:nth-child(3), .tg-inventory td:last-child { font:13px monospace; }
-  .tg-inventory i { display:inline-block; width:8px; height:8px; margin-right:9px; border-radius:50%; }
-  .tg-inventory tbody tr:hover { background:var(--secondary-background-color,#262e35); }
+  dialog.tg-inv {
+    --accent:var(--primary-color,#39c5ef);
+    --muted:var(--secondary-text-color,#abbbcb);
+    --surface:var(--card-background-color,#1b222b);
+    --line:color-mix(in srgb,currentColor 11%,transparent);
+    --tint:color-mix(in srgb,var(--accent) 11%,transparent);
+    width:min(990px,95vw); max-width:none; max-height:90vh; max-height:90dvh;
+    box-sizing:border-box; padding:0; border:1px solid var(--line); border-radius:18px;
+    background:var(--surface); box-shadow:0 22px 90px #0007; font-size:14px; line-height:1.4;
+    overflow:auto; overscroll-behavior:contain; container-type:inline-size;
+  }
+  .tg-inv[open] { display:flex; flex-direction:column; }
+  .tg-inv::backdrop { background:#040914a8; }
+  .tg-inv :is(header,.tg-inv-tools,.tg-find,[role=group],.tg-device>div) { display:flex; align-items:center; gap:12px; }
+  .tg-inv header { padding:20px 22px 16px; flex:none; }
+  .tg-inv header div { flex:1; min-width:0; overflow-wrap:anywhere; }
+  .tg-inv h3 { font-size:19px; font-weight:600; margin:0; line-height:1.25; }
+  .tg-inv small { display:block; font-size:12px; color:var(--muted); margin-top:2px; }
+  .tg-inv header small { font-size:13px; margin-top:4px; }
+  .tg-inv-icon { background:var(--tint); color:var(--accent); width:25px; height:25px; padding:10px; border-radius:13px; flex:none; }
+  .tg-inv form { flex:none; margin:0; }
+  .tg-inv button { max-width:none; color:inherit; background:none; border:0; font-size:13px; font-weight:500; }
+  .tg-inv form button { display:grid; place-items:center; width:36px; height:36px; border-radius:50%; color:var(--muted); }
+  .tg-inv button:hover { background:var(--line); }
+  .tg-inv :is(form,.tg-find) svg { width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; flex:none; }
+  .tg-inv-hint { margin:0 22px 12px; padding:8px 12px; font-size:13px; background:var(--tint); border-radius:8px; }
+  .tg-inv .tg-inv-tools { padding:0 22px 16px; justify-content:space-between; flex-wrap:wrap; flex:none; }
+  .tg-inv-tools strong { font-size:14px; font-weight:600; }
+  .tg-inv [role=group] { padding:3px; gap:2px; background:color-mix(in srgb,currentColor 5%,transparent); border-radius:10px; }
+  .tg-inv [role=group] button { padding:7px 12px; border-radius:7px; white-space:nowrap; }
+  .tg-inv [role=group] b { color:var(--muted); font-size:12px; margin-left:4px; font-variant-numeric:tabular-nums; }
+  .tg-inv button[aria-pressed=true] { background:color-mix(in srgb,var(--accent) 19%,var(--surface)); color:inherit; }
+  .tg-inv button[aria-pressed=true] b { color:inherit; }
+  .tg-inv .tg-find { box-sizing:border-box; gap:9px; padding:0 12px; width: min(365px,100%); height:40px;
+    border:1px solid color-mix(in srgb,currentColor 18%,transparent); border-radius:10px; color:var(--muted); }
+  .tg-inv .tg-find:focus-within { border-color:var(--accent); box-shadow:0 0 0 2px var(--tint); }
+  .tg-inv .tg-find input { flex:1; min-width:0; max-width:none; padding:0; height:100%; font-size:14px;
+    color:var(--primary-text-color,#eff4fb); outline:none; background:none; border:0; }
+  .tg-inv input::placeholder { color:var(--muted); opacity:1; }
+  .tg-find output { font-size:12px; font-variant-numeric:tabular-nums; }
+  .tg-inv-scroll { min-height:88px; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin;
+    scrollbar-color:color-mix(in srgb,var(--muted) 45%,transparent) transparent; }
+  .tg-inv-scroll:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+  .tg-inv table { width:100%; table-layout:fixed; border-spacing:0; text-align:left; color:inherit; font:inherit; }
+  .tg-inv th { position:sticky; top:0; z-index:1; background:color-mix(in srgb,var(--surface) 94%,var(--primary-text-color,#eff4fb));
+    font-weight:600; color:var(--muted); font-size:12px; border-block:1px solid var(--line); padding:9px 10px; }
+  .tg-inv td { padding:8px 10px; overflow-wrap:anywhere; }
+  .tg-inv :is(td,th):first-child { padding-left:22px; width:26%; }
+  .tg-inv :is(td,th):last-child { padding-right:18px; width:15%; }
+  .tg-inv th:nth-child(2) { width:13%; }
+  .tg-switch-list th:nth-child(3),.tg-server-list th:nth-child(4) { width:19%; }
+  .tg-inv tr+tr td { border-top:1px solid color-mix(in srgb,var(--primary-text-color,#eff4fb) 11%,transparent); }
+  .tg-inv tbody tr:hover { background:color-mix(in srgb,var(--accent) 5%,transparent); }
+  .tg-inv .tg-device>div { gap:10px; }
+  .tg-inv .tg-device svg { width:22px; height:22px; flex:none; color:var(--accent); }
+  .tg-device strong,.tg-port b { font-weight:600; }
+  .tg-inv .tg-port b { font:600 13px ui-monospace,monospace; }
+  .tg-inv :is(.tg-address,.tg-mac) { font-family:ui-monospace,monospace; font-size:13px; letter-spacing:-.2px; }
+  .tg-inv .tg-mac,.tg-inv .tg-vendor { font-size:12px; color:var(--muted); }
+  .tg-kind span { display:inline-block; border-radius:5px; padding:3px 8px; font-size:12px; font-weight:500; background:var(--tint); }
+  .tg-kind [data-kind=vm] { background:#a382ff2b; }
+  .tg-state span { display:inline-flex; align-items:center; gap:7px; font-size:13px; }
+  .tg-state span::before { content:""; width:7px; height:7px; flex:none; border-radius:50%; background:var(--muted); }
+  .tg-state [data-state=up]::before { background:#2ac782; }
+  .tg-state [data-state=down]::before { background:#ff626c; }
+  .tg-state [data-state=seen]::before { background:#eeac42; }
+  .tg-state :is([data-state=unknown],[data-state=missing]) { color:var(--muted); }
+  .tg-inv p { padding:20px; margin:0; text-align:center; color:var(--muted); }
+  @container (max-width:840px) {
+    .tg-inv table,.tg-inv tbody { display:block; }
+    .tg-inv thead { position:absolute; clip-path:inset(50%); height:1px; width:1px; overflow:hidden; }
+    .tg-inv tbody tr:not([hidden]) { display:grid; grid-template-columns:minmax(0,1fr) auto;
+      gap:4px 10px; align-items:center; padding:13px 18px; border-top:1px solid var(--line); }
+    .tg-inv tbody tr td:is(:first-child,:last-child),.tg-inv tbody tr td { width:auto; padding:0; border:0; }
+    .tg-inv .tg-state { grid-row:1; grid-column:2; text-align:right; }
+    .tg-inv :is(.tg-port,.tg-kind) { grid-row:2; grid-column:2; text-align:right; max-width:135px; }
+    .tg-inv .tg-address { grid-row:2; grid-column:1; }
+    .tg-inv .tg-vendor { grid-column:1 / -1; }
+    .tg-inv .tg-server-list .tg-mac { grid-row:3; grid-column:1 / -1; }
+    .tg-inv .tg-state small { font-size:11px; max-width:105px; }
+    .tg-inv .tg-inv-tools { gap:9px; }
+    .tg-inv .tg-find { flex:1 1 270px; }
+  }
+  @container (max-width:560px) {
+    .tg-inv header { padding:14px; gap:9px; }
+    .tg-inv .tg-inv-tools { padding:0 14px 12px; }
+    .tg-inv .tg-inv-hint { margin:0 14px 12px; }
+    .tg-inv h3 { font-size:16px; }
+    .tg-inv-icon { width:21px; height:21px; padding:7px; }
+    .tg-inv [role=group] { flex:1 1 100%; }
+    .tg-inv [role=group] button { flex:1; padding:7px 3px; }
+    .tg-inv .tg-find input { font-size:16px; }
+    .tg-inv .tg-find input::placeholder { font-size:13px; }
+    .tg-inv .tg-inv-tools strong { font-size:12px; color:var(--muted); }
+    .tg-inv tbody tr:not([hidden]) { padding:12px 14px; grid-template-columns:minmax(0,1fr) minmax(0,32%); }
+  }
   dialog.tg-release { width:min(430px,80vw); overflow-wrap:anywhere; }
   .tg-release form { display:flex; gap:8px; }
   .tg-release button[value="confirm"] { background:var(--primary-color,#007da5); color:var(--text-primary-color,#fff); }
@@ -2309,7 +2445,7 @@ const STYLES = `
   .tg-release p { line-height:1.5; }
   .tg-last-link { padding:12px; border-radius:8px; background:var(--secondary-background-color,#111820); }
   .tg-last-link span { display:block; font-size:13px; color:var(--secondary-text-color,#b8c6d3); }
-  dialog:not(.tg-editbar,.tg-wire-editor) div { overflow:auto; margin-top:10px; max-height:50vh; }
+  dialog.tg-release div { overflow:auto; margin-top:10px; max-height:50vh; }
   dialog.tg-wire-editor { width:min(430px,94vw); max-height:92dvh; box-sizing:border-box; font-size:14px;
     --accent:var(--primary-color,#2dc2e7); --edge:var(--divider-color,#455565); }
   .tg-wire-editor header,.tg-wire-editor footer,.tg-wire-editor label { display:flex; gap:10px; align-items:center; }
@@ -2332,9 +2468,6 @@ const STYLES = `
   .tg-wire-editor footer button { padding:9px 16px; }
   .tg-wire-editor [type=submit] { background:var(--accent); border-color:transparent; color:var(--text-primary-color,#fff); }
   .tg-wire-editor [role=status]:not(:empty) { margin-top:10px; color:var(--error-color,#ff968f); }
-  dialog table { width:100%; border-spacing:0; font-size:14px; text-align:left; }
-  dialog th { position:sticky; top:0; background:var(--secondary-background-color,#262e35); }
-  dialog td, dialog th { white-space:nowrap; padding:9px; border-bottom:1px solid var(--divider-color,#455262); }
   dialog.tg-editbar { container-type:inline-size; --accent:var(--primary-color,#03a9d6);
     --edge:var(--divider-color,#52606c); --muted:var(--secondary-text-color,#a6b5c4);
     padding:0; overflow:hidden; width:min(760px,94vw); max-width:none; max-height:92vh; max-height:92dvh;
@@ -2653,7 +2786,7 @@ class TopographCard extends HTMLElement {
       <div class="tg-summary"></div><div class="tg-loading" role="status"></div><div class="tg-access"></div>
       <div class="tg-wrap"></div><div role="status" class="tg-status"></div>
       <div class="tg-footer"></div></ha-card>
-      <dialog aria-labelledby="tg-switch-title"></dialog>
+      <dialog class="tg-inv" aria-labelledby="tg-switch-title"></dialog>
       <dialog class="tg-editbar" aria-labelledby="tg-edit-title"></dialog>
       <dialog class="tg-wire-editor" aria-labelledby="tg-cable-title"></dialog>
       <dialog class="tg-release" aria-labelledby="tg-release-title"></dialog>`;
@@ -2763,22 +2896,29 @@ class TopographCard extends HTMLElement {
       const item = flatten(this._visibleTree, true).find(e => e.node.id === id);
       const entityId = slot ? this._bayLinks?.[id]?.[slot] : item?.node.linkedEntity;
       const host = ev.target.closest("[data-host][role=button]");
-      if (host && item) {
-        const dialog = this.shadowRoot.querySelector("dialog");
+      if (item && (host || item.node.role === "Switch")) {
+        const dialog = this.shadowRoot.querySelector(".tg-inv");
+        dialog.style.height = "";
         const show = (key,query="") => {
-          dialog.innerHTML = guestDetails(item.node,key,this._nb());
+          dialog.innerHTML = host ? guestDetails(item.node,key,this._nb()) :
+            switchDetails(item.node,item.parent,this._nb(),this._hass?.user?.is_admin !== false);
           const search = dialog.querySelector("input");
           search.value = query;
-          search.oninput = () => filterGuests(dialog,search.value);
-          if (query) filterGuests(dialog,query);
-          const group = dialog.querySelector("[data-group]");
-          if (group) group.onchange = () => { show(group.value,search.value); dialog.querySelector("[data-group]").focus(); };
+          // Keep the search field under the pointer as rows disappear.
+          search.oninput = () => {
+            if (!search.value.trim()) dialog.style.height = "";
+            else if (!dialog.style.height) dialog.style.height = dialog.offsetHeight+"px";
+            filterInventory(dialog,search.value);
+          };
+          if (query) filterInventory(dialog,query);
+          for (const button of dialog.querySelectorAll("[data-group]")) {
+            button.onclick = () => {
+              show(button.dataset.group,search.value);
+              dialog.querySelector("[aria-pressed=true]").focus({preventScroll:true});
+            };
+          }
         };
-        show(host.dataset.host);
-        dialog.showModal();
-      } else if (item?.node.role === "Switch") {
-        const dialog = this.shadowRoot.querySelector("dialog");
-        dialog.innerHTML = switchDetails(item.node, item.parent, this._nb(), this._hass?.user?.is_admin !== false);
+        show(host?.dataset.host || "");
         dialog.showModal();
       } else if (entityId && this._hass?.states?.[entityId]) {
         this.dispatchEvent(new CustomEvent("hass-more-info", {

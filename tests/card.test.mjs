@@ -18,7 +18,7 @@ const cardPath = path.join(
 const src = readFileSync(cardPath, "utf8");
 const patched =
   src +
-  "\n;globalThis.__tg = { wanSummary, serviceGrid, serverLayout, mapSummary, rackLegend, nearbyCables, renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails, guestDetails, filterGuests, visibleTree, hiddenReservations, editorFields, suggestedType, deviceType, typePicker, iconPicker, driveLayout, entityChoices, entityOptions, bindEntity, TopographCard, DEFAULTS };";
+  "\n;globalThis.__tg = { wanSummary, serviceGrid, serverLayout, mapSummary, rackLegend, nearbyCables, renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails, guestDetails, filterInventory, visibleTree, hiddenReservations, editorFields, suggestedType, deviceType, typePicker, iconPicker, driveLayout, entityChoices, entityOptions, bindEntity, TopographCard, DEFAULTS };";
 
 const sandbox = {
   HTMLElement: class {},
@@ -295,7 +295,7 @@ check("a saved category controls the default icon while preserving separate cust
   assert.ok(T.renderRack(tree,OPTS).includes('data-icon="tablet"'));
   n.icon = "phone";
   assert.ok(T.renderRack(tree,OPTS).includes('data-icon="phone"'));
-  assert.ok(T.switchDetails(sw,tree,true,true).includes("<td>Nettbrett</td>"));
+  assert.ok(T.switchDetails(sw,tree,true,true).includes("<small>Nettbrett</small>"));
   assert.equal(T.suggestedType(n),"camera");
   assert.equal(T.visibleTree(tree,{...OPTS,show_virtual:false}).vms,0);
   assert.equal(T.deviceType({...n, device_type:null}),"camera");
@@ -1296,15 +1296,49 @@ check("guest lists keep roles separate, fall back to IP, and show MAC only in de
   const html=T.guestDetails(host,"docker_host",true);
   assert.ok(html.includes(mac) && html.includes('type="search"') && !html.includes("Mail"));
   const rows=[{textContent:"Web & API"},{textContent:mac}];
-  const fields={output:{},p:{}};
+  const fields={output:{},p:{},".tg-inv-scroll":{scrollTop:42}};
   const dialog={querySelectorAll:()=>rows,querySelector:key=>fields[key]};
-  T.filterGuests(dialog,"  WEB ");
+  T.filterInventory(dialog,"  WEB ");
   assert.ok(!rows[0].hidden && rows[1].hidden && fields.p.hidden);
-  T.filterGuests(dialog,"nothing");
+  assert.equal(fields[".tg-inv-scroll"].scrollTop, 0);
+  T.filterInventory(dialog,"nothing");
   assert.equal(fields.output.textContent,"0 / 2");
   assert.ok(!fields.p.hidden);
-  T.filterGuests(dialog,"");
+  T.filterInventory(dialog,"");
   assert.ok(rows.every(r=>!r.hidden));
+  assert.equal(fields.output.textContent,"");
+});
+
+check("switch details keep port, addresses and status together and escape the inventory", () => {
+  const sw = {name:"Lab <switch>",role:"Switch",port:"ether1",children:[
+    {id:"a",name:"Lab <one>",port:"ether10",device_type:"camera",status:"up",vendor:"A & B"},
+    {id:"b",name:"Lab two",port:"ether2",link_type:"eth",speed:"1G",medium:"copper",
+      ip:"192.0.2.35",mac:"00:00:5e:00:53:23",last_seen:1700000000},
+    {id:"c",name:"Unknown",port:"ether3"}
+  ]};
+  const html=T.switchDetails(sw,null,true,false);
+  for (const value of ['type="search"','data-state="up"','data-state="unknown"','data-state="seen"',
+    'Lab &lt;switch&gt;','A &amp; B','Lab &lt;one&gt;','data-icon="camera"','Kobber · 1G',
+    '192.0.2.35','00:00:5e:00:53:23','3 enheter']) assert.ok(html.includes(value),value);
+  assert.ok(html.indexOf("Lab two") < html.indexOf("Lab &lt;one&gt;"));
+  assert.equal((html.match(/<th scope="col">/g)||[]).length,5);
+  assert.match(T.switchDetails({},null,false,false),/No devices to display/);
+});
+
+check("server inventory filters have counts and selected state, missing guests remain distinct", () => {
+  const host={name:"Lab",vm_host:true,docker_host:true,hostGuests:[
+    {id:"guest1",name:"Office",guestKind:"vm",status:"up"},
+    {id:"guest2",name:"Web",guestKind:"docker",missing:true},
+    {id:"guest3",name:"Media",guestKind:"docker",status:"down"}]};
+  const html=T.guestDetails(host,"docker_host",false);
+  assert.match(html,/data-group="" aria-pressed="false">All <b>3/);
+  assert.match(html,/data-group="docker_host" aria-pressed="true">Docker <b>2/);
+  assert.doesNotMatch(html,/Office/);
+  assert.match(html,/data-state="missing">Not seen/);
+  assert.match(html,/data-state="down">Offline/);
+  assert.match(T.guestDetails(host,"",true),/Office/);
+  host.docker_display="hidden";
+  assert.doesNotMatch(T.guestDetails(host,"",true),/data-group=|Media/);
 });
 
 check("automatic VM ownership and manual wiring take priority over old assignments", () => {
