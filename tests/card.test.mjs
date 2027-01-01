@@ -542,6 +542,27 @@ check("bay readings use the reported unit, a localized label and the original se
   assert.doesNotMatch(read("360","GB","Disk"),/Ledig|Brukt|Kapasitet/);
 });
 
+check("a storage helper can show free space and a separate temperature on one tray", () => {
+  const server = {id:"store",device_type:"server",rack_unit:1,size_u:4,drive_bays:16};
+  const read = (state,nb=true) => {
+    const svg = T.renderRack({id:"wan",children:[server]},{...OPTS,rack_units:4,nb,
+      bayLinks:{store:{1:"sensor.summary"}},bayStates:{"sensor.summary":{state,attributes:{}}}});
+    return svg.match(/<g data-bay="1"[\s\S]*?<\/g>/)[0];
+  };
+  for (const count of [16,4]) {
+    server.drive_bays = count;
+    const tray = read("123,4 GB ledig · 32 °C");
+    assert.match(tray,/>123,4 GB<\/text>/);
+    assert.match(tray,/>32 °C<\/text>/);
+    assert.match(tray,/123,4 GB ledig · 32 °C/);
+    assert.doesNotMatch(tray,/…/);
+    assert.match(read("123,4 GB ledig · – °C",false),/123.4 GB free · – °C/);
+    assert.match(read("– GB ledig · 31,5 °C"),/>31,5 °C<\/text>/);
+    assert.match(read("1.5 TiB free · 99 °F"),/>1,5 TiB<\/text>/);
+    assert.doesNotMatch(read("1 GB free · <script> °C"),/<script>/);
+  }
+});
+
 check("server panels stay inside the faceplate even with wide cable lanes", () => {
   for (const size of [1, 2, 4]) {
     const storage = {id:"storage", name:"Example storage server", ip:"192.0.2.4",

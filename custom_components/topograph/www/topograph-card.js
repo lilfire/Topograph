@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.58";
+const CARD_VERSION = "0.8.59";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -1330,6 +1330,16 @@ function bayReading(state, id, nb) {
   if (raw === "unknown") return {value:nb ? "Ukjent" : "Unknown"};
   if (raw === "unavailable") return {value:nb ? "Ingen data" : "No data"};
   const {unit_of_measurement:unit, friendly_name:name} = state.attributes || {};
+  const time = Date.parse(state.last_updated);
+  const updated = Number.isFinite(time) && (nb ? "Oppdatert " : "Updated ") +
+    new Date(time).toLocaleString(nb ? "nb-NO" : "en",{dateStyle:"short",timeStyle:"short"});
+  // Template helpers can combine two readings in one text state.
+  const pair = !unit && String(raw).match(/^(\d+(?:[.,]\d+)?|–)\s*([kKMGTPE]?i?B)\s+(?:ledig|free)\s*·\s*(-?\d+(?:[.,]\d+)?|–)\s*(°[CF])$/i);
+  if (pair) {
+    const local = n => n.replace(/[.,]/,nb ? "," : ".");
+    return {value:local(pair[1])+" "+pair[2],caption:nb ? "Ledig" : "Free",
+      temperature:local(pair[3])+" "+pair[4],updated};
+  }
   const original = [raw,unit].filter(Boolean).join(" ");
   if (!String(raw).trim() || !Number.isFinite(Number(raw))) return {value:original};
   const binary = typeof unit === "string" && unit.endsWith("iB");
@@ -1348,9 +1358,6 @@ function bayReading(state, id, nb) {
   }
   const number = amount.toLocaleString(nb ? "nb-NO" : "en", {maximumFractionDigits:1,useGrouping:false});
   const value = number + " " + (units[index] || unit);
-  const time = Date.parse(state.last_updated);
-  const updated = Number.isFinite(time) && (nb ? "Oppdatert " : "Updated ") +
-    new Date(time).toLocaleString(nb ? "nb-NO" : "en",{dateStyle:"short",timeStyle:"short"});
   return {value, caption, updated, original:original !== value && original};
 }
 
@@ -1360,9 +1367,9 @@ function driveTray({x,y,w,h,number}, opts, serverId) {
   const state = id && bayStates?.[id];
   const selected = opts.bayFocus?.id === serverId && opts.bayFocus.slot === number;
   const interactive = edit ? !!bayLinks : state && opts.tap_action !== "none";
-  const {value,caption,updated,original} = bayReading(state,id,nb);
+  const {value,caption,temperature,updated,original} = bayReading(state,id,nb);
   const title = [(nb ? "Diskplass " : "Drive bay ") + number,state?.attributes?.friendly_name,id,
-    [value,caption?.toLowerCase()].filter(Boolean).join(" "),original,updated]
+    [value,caption?.toLowerCase()].filter(Boolean).join(" "),temperature,original,updated]
     .filter(Boolean).join(" · ");
   const compact = w < 80;
   const tag = String(number).padStart(2,"0");
@@ -1371,7 +1378,9 @@ function driveTray({x,y,w,h,number}, opts, serverId) {
   const ventX = compact ? 4 : w >= 140 ? 43 : 32, ventY = compact ? 21 : h<34 ? 4 : 7;
   const ink = state && !["unknown","unavailable"].includes(state.state) ? "#6ce4ff" : "#abb5bd";
   const readout = w-ventX-latch-4;
-  const labelled = caption && h >= 66 && readout >= 82;
+  const paired = temperature && h >= 48 && readout >= 64;
+  const labelled = caption && h >= (paired ? 78 : 66) && readout >= 82;
+  const panelH = paired ? (labelled ? 66 : 42) : labelled ? 46 : 22;
   const valueFont = Math.min(labelled ? 17 : w >= 180 ? 15 : 12,
     Math.max(10,Math.floor((readout-4)/(Math.max(1,value.length)*.64))));
   const showValue = id && !compact && h >= 24 && w-ventX-latch >= 54;
@@ -1379,7 +1388,9 @@ function driveTray({x,y,w,h,number}, opts, serverId) {
   const tall = h>=112 && w>=120 && (!id || valueWidth>=Math.min(10,value.length)*8);
   const face = tall ? `
     <rect x="9" y="9" width="${w-18}" height="${h-59}" rx="4" fill="url(#tg-vent)" stroke="#0b1015" stroke-width="2"/>
-    ${caption ? `<text x="${w/2}" y="${(h-41)/2+4}" text-anchor="middle" font-size="14" fill="#cedbe7">${caption}</text>` : ""}
+    ${temperature ? `<rect x="${w/2-44}" y="${(h-41)/2-14}" width="88" height="28" rx="5" fill="#101a22"/>
+      <text x="${w/2}" y="${(h-41)/2+5}" text-anchor="middle" font-size="16" fill="#f6d5a1">${temperature}</text>` :
+      caption ? `<text x="${w/2}" y="${(h-41)/2+4}" text-anchor="middle" font-size="14" fill="#cedbe7">${caption}</text>` : ""}
     <path d="M13 ${h-49}H${w-13}" stroke="#49545e"/>
     <rect x="8" y="${h-41}" width="${w-16}" height="32" rx="4" fill="#131a22" stroke="#45505c"/>
     <text x="28" y="${h-19}" font-family="monospace" font-weight="600" font-size="16" text-anchor="middle" fill="${id ? ink : "#d7e2ec"}">${tag}</text>
@@ -1392,9 +1403,10 @@ function driveTray({x,y,w,h,number}, opts, serverId) {
       rx="3" fill="url(#tg-vent)" stroke="#0c1015"/>`}
     <text x="${compact ? w/2 : ventX/2}" y="${compact ? 15 : h/2+font*.35}" text-anchor="middle"
       font-family="monospace" font-size="${font}" font-weight="600" fill="${id ? ink : "#d7e2ec"}">${tag}</text>
-    ${showValue ? `<rect x="${ventX}" y="${h/2-(labelled ? 23 : 11)}" width="${readout}" height="${labelled ? 46 : 22}" rx="3" fill="#101a22"/>
-      ${labelled ? `<text x="${ventX+readout/2}" y="${h/2-6}" text-anchor="middle" fill="#b9cad8" font-size="12">${caption}</text>` : ""}
-      <text x="${ventX+readout/2}" y="${h/2+(labelled ? 14 : 5)}" text-anchor="middle" font-size="${valueFont}" font-family="monospace"
+    ${showValue ? `<rect x="${ventX}" y="${(h-panelH)/2}" width="${readout}" height="${panelH}" rx="3" fill="#101a22"/>
+      ${labelled ? `<text x="${ventX+readout/2}" y="${h/2-(paired ? 17 : 6)}" text-anchor="middle" fill="#b9cad8" font-size="12">${caption}</text>` : ""}
+      ${paired ? `<text x="${ventX+readout/2}" y="${(h+panelH)/2-8}" text-anchor="middle" font-size="14" font-weight="600" fill="#f6d5a1">${temperature}</text>` : ""}
+      <text x="${ventX+readout/2}" y="${h/2+(labelled ? 14 : 5)-(paired ? 11 : 0)}" text-anchor="middle" font-size="${valueFont}" font-family="monospace"
         fill="${ink}">${clipped(value,Math.floor((readout-4)/(valueFont*.64)))}</text>` :
       id ? `<circle cx="${w-7}" cy="7" r="3" fill="${ink}"/>` : ""}
     ${compact ? "" : `<rect x="${w-latch}" y="4" width="${latch-4}" height="${h-8}" rx="3" fill="#151c24" stroke="#47525c"/>

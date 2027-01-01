@@ -143,6 +143,8 @@ In normal view, a linked tray shows its entity value where space allows or a sma
 
 Storage readings are scaled automatically using decimal units (1000 MB = 1 GB) or binary units (1024 MiB = 1 GiB). The card rounds sizes, temperatures and percentages to one decimal place. Where space permits, it labels free space, used space or capacity based on the sensor name or entity ID. Hover for the original reading and update time. An unavailable sensor shows **No data**. Formatting happens in the card, so the linked sensor and its history stay intact.
 
+To show two readings, link a text template sensor whose state follows the pattern `123.4 GB free · 32 °C` or `123,4 GB ledig · 32 °C`. Leave its unit unset. Use an en dash (–) for a missing number. The card separates the readings where space permits and includes both in the tooltip. Use the original numeric sensors for graphs and threshold automations.
+
 ### Link a Home Assistant entity
 
 In **Edit rack**, select a device, choose **Home Assistant entity** and save. The picker shows compatible entities and offers search by name or ID for lists longer than ten. Choose **No link** to remove the association. After editing, tap the device in either layout to open the entity's details. The card uses the entity's friendly name when the device has only an address or ID for a name.
