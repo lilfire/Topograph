@@ -1479,6 +1479,22 @@ check("WAN ends use a standalone cloud with a port action in the rack and no dev
   assert.doesNotMatch(T.renderRack(tree,opts),/data-jack=/);
 });
 
+check("the footer only lists WAN ports without a cloud, including in edit mode", () => {
+  const router = {id:"gw",ports:{
+    ether1:{wan:"route",egress:true,up:true},
+    ether2:{wan:"manual",mode:"wan",name:"Backup",up:false},
+  }};
+  const {tree} = T.visibleTree({id:"wan",children:[router]},OPTS);
+  assert.equal(T.wanSummary(tree.children,OPTS),"");
+  const edit = T.wanSummary(tree.children,{edit:true,editCables:true});
+  assert.match(edit,/data-add-wan/);
+  assert.doesNotMatch(edit,/ether1|ether2|Backup|Internet/);
+  const second = {id:"edge",ports:{ether1:{wan:"manual",name:"Other"}},peer_port:"ether1"};
+  const mixed = T.wanSummary([...tree.children,second],{editCables:true});
+  assert.match(mixed,/data-owner="edge" data-jack="ether1"/);
+  assert.doesNotMatch(mixed,/data-owner="gw"/);
+});
+
 check("a known peer keeps its one cable and a WAN badge names the physical ingress", () => {
   const sw = {id:"edge",ports:{"17":{wan:"gateway",name:"ISP <test>",up:true,vlan:70}},
     children:[{id:"terminal",link_type:"eth",port:"17"}]};

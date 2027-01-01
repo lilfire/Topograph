@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.54";
+const CARD_VERSION = "0.8.55";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -2190,6 +2190,7 @@ function wanSummary(nodes,opts) {
   for (const n of nodes) {
     for (const [port,info] of Object.entries(n.ports || {})) {
       if (!info.wan && !(info.egress && !info.mode) && !(opts.edit && info.mode)) continue;
+      if (info.wan && n.children?.some(child => child.port === port && isWanEnd(child))) continue;
       const label = info.wan ? info.name || (nb ? "Internett" : "Internet") :
         info.mode === "lan" ? "LAN" : (nb ? "Rute ut" : "Egress");
       const origin = [n.name || n.model || n.ip || n.id,port,info.vlan && "VLAN "+info.vlan].filter(Boolean).join(" · ");
