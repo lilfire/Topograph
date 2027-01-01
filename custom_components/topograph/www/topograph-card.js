@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.44";
+const CARD_VERSION = "0.8.45";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -1171,8 +1171,7 @@ function switchDetails(node, parent, nb, admin) {
     <div><table><thead><tr>${fields.map(f => "<th>" + f + "</th>").join("")}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
-// Size trays from the physical U count. Extra cable spacing may enlarge the
-// chassis but should never turn a drive handle into a full-height grille.
+// Use the physical U count for the default grid, independently of cable spacing.
 function driveColumns(count, units, requested) {
   if (Number.isInteger(requested) && requested>0 && requested<=count &&
       count%requested===0 && count/requested<=(units===1?1:units*2)) return requested;
@@ -1185,7 +1184,7 @@ function driveLayout(count, units, width, height, requested) {
   const rows = Math.ceil(count / columns);
   const gap = height/rows<28 || width/columns<40 ? 3 : 5;
   const w = Math.min(400, (width - (columns - 1) * gap) / columns);
-  const h = Math.min(requested && columns>rows && w>=80 ? 230 : 104, (height - (rows - 1) * gap) / rows);
+  const h = Math.min(256, Math.max(104,w*1.5), (height - (rows - 1) * gap) / rows);
   const top = (height - rows * h - (rows - 1) * gap) / 2;
   return Array.from({length:count}, (_,i) => {
     const row = Math.floor(i / columns), col = i % columns;
@@ -1213,11 +1212,17 @@ function driveTray({x,y,w,h,number}, opts, serverId) {
   const ink = state && !["unknown","unavailable"].includes(state.state) ? "#6ce4ff" : "#abb5bd";
   const valueFont = w >= 180 ? 15 : 12;
   const showValue = id && !compact && h >= 24 && w-ventX-latch >= 54;
-  return `<g data-bay="${number}" transform="translate(${x} ${y})"${interactive ?
-    ` role="button" tabindex="0" aria-haspopup="dialog" aria-label="${esc(title)}"` : ""}>
-    <title>${esc(title)}</title>
-    <rect width="${w}" height="${h}" rx="4" fill="url(#tg-tray)" stroke="${selected ? "#6ce4ff" : "#080c10"}" stroke-width="2"/>
-    <path d="M4 1h${w-8}" stroke="#586673"/>
+  const valueWidth = w-94;
+  const face = h>=112 && w>=120 ? `
+    <rect x="9" y="9" width="${w-18}" height="${h-59}" rx="4" fill="url(#tg-vent)" stroke="#0b1015" stroke-width="2"/>
+    <path d="M13 ${h-49}H${w-13}" stroke="#49545e"/>
+    <rect x="8" y="${h-41}" width="${w-16}" height="32" rx="4" fill="#131a22" stroke="#45505c"/>
+    <text x="28" y="${h-19}" font-family="monospace" font-weight="600" font-size="16" text-anchor="middle" fill="${id ? ink : "#d7e2ec"}">${tag}</text>
+    <path d="M48 ${h-35}v20" stroke="#35414b"/>
+    ${id ? `<text x="${52+valueWidth/2}" y="${h-20}" fill="${ink}" font-size="13" text-anchor="middle" font-family="monospace">${clipped(value,Math.floor(valueWidth/8))}</text>` :
+      `<rect x="57" y="${h-28}" width="${valueWidth-8}" height="6" rx="3" fill="#090f15" stroke="#26313d"/>`}
+    <rect x="${w-39}" y="${h-38}" width="28" height="26" rx="3" fill="#303c47" stroke="#0a1016"/>
+    <path d="M${w-32} ${h-30}h14m-14 5h14m-14 5h14" stroke="#64717f" stroke-width="1.6"/>` : `
     ${compact && h<33 ? "" : `<rect x="${ventX}" y="${ventY}" width="${w-ventX-(compact ? 4 : latch+4)}" height="${h-ventY-(compact?6:ventY)}"
       rx="3" fill="url(#tg-vent)" stroke="#0c1015"/>`}
     <text x="${compact ? w/2 : ventX/2}" y="${compact ? 15 : h/2+font*.35}" text-anchor="middle"
@@ -1228,7 +1233,13 @@ function driveTray({x,y,w,h,number}, opts, serverId) {
       id ? `<circle cx="${w-7}" cy="7" r="3" fill="${ink}"/>` : ""}
     ${compact ? "" : `<rect x="${w-latch}" y="4" width="${latch-4}" height="${h-8}" rx="3" fill="#151c24" stroke="#47525c"/>
       <path d="M${w-latch+4} ${h/2-4}h${latch-12}m0 4h-${latch-12}m0 4h${latch-12}" stroke="#485765" stroke-width="2"/>
-      ${showValue ? `<path d="M${ventX/2-7} ${h/2+11}h14" stroke="${ink}" stroke-width="2"/>` : ""}`}
+      ${showValue ? `<path d="M${ventX/2-7} ${h/2+11}h14" stroke="${ink}" stroke-width="2"/>` : ""}`}`;
+  return `<g data-bay="${number}" transform="translate(${x} ${y})"${interactive ?
+    ` role="button" tabindex="0" aria-haspopup="dialog" aria-label="${esc(title)}"` : ""}>
+    <title>${esc(title)}</title>
+    <rect width="${w}" height="${h}" rx="4" fill="url(#tg-tray)" stroke="${selected ? "#6ce4ff" : "#080c10"}" stroke-width="2"/>
+    <path d="M4 1h${w-8}" stroke="#586673"/>
+    ${face}
   </g>`;
 }
 
@@ -1335,7 +1346,7 @@ function serverLayout(node, opts, w, h, bays) {
     const minHeight = rows*24-4;
     const gap = area.h<155 ? 8 : 14;
     if (position === "left" || position === "right" || area.h-minHeight-gap < panels.length*31) {
-      drives.w = Math.max(330,Math.min(440,columns*154),columns*26);
+      drives.w = Math.max(330,Math.min(440,columns*187),columns*26);
       guests.w -= drives.w+gap;
       if (position==="left") drives.x += guests.w+gap;
       else guests.x += drives.w+gap;
@@ -1360,44 +1371,68 @@ function serverLayout(node, opts, w, h, bays) {
   return {roles,drives: bays || !panels.length ? drives : null, columns, mid:compact?h/2:y/2};
 }
 
+// Fill the panel in reading order. Prefer a single list when every label fits,
+// and distribute uneven item counts across rows instead of leaving empty tiles.
+function serviceGrid(total,w,h,icons,large,details) {
+  const maxCols = Math.max(2,Math.floor((w-6)/(large?135:icons?105:details?174:150)));
+  const maxRows = Math.max(1,Math.floor(h/(large?108:icons?85:details?44:32)));
+  const capacity = maxCols*maxRows;
+  const count = Math.min(total,capacity);
+  const more = total>capacity ? total-capacity+1 : 0;
+  const cols = icons ? maxCols : Math.ceil(count/maxRows);
+  const rows = Math.min(maxRows,Math.ceil(count/cols));
+  const stepY = h/rows;
+  const slots = [];
+  for (let row=0; row<rows; row++) {
+    const across = Math.ceil((count-slots.length)/(rows-row));
+    const stepX = (w-6)/across;
+    for (let col=0; col<across; col++) {
+      slots.push({x:9+col*stepX,y:3+row*stepY,w:stepX-6,h:stepY-6});
+    }
+  }
+  return {slots,more};
+}
+
 function servicePanel(role, opts) {
   const {x,y,w,h} = role.area;
   const {items,mode,color} = role;
   const icons = (!mode || mode==="icons") && h>=67;
   const details = mode==="details" || (!mode && !icons && h>=44);
   const large = mode==="icons" && icons;
-  const cols = Math.min(items.length, Math.max(2, Math.floor((w-6)/(large ? 135 : icons ? 105 : details ? 174 : 150))));
-  const rows = Math.min(Math.ceil(items.length/cols),Math.max(1,Math.floor(h/(large ? 108 : icons ? 85 : details ? 48 : 32))));
-  const more = items.length>cols*rows ? items.length-cols*rows+1 : 0;
-  const count = Math.min(items.length,cols*rows);
-  const stepX = (w-6)/cols, stepY = h/rows;
-  const tiles = Array.from({length:count}, (_,i)=>{
-    const last = more && i===count-1;
+  const {slots,more} = serviceGrid(items.length,w,h,icons,large,details);
+  // Use the smallest cell to size the whole group, including a wider last row.
+  const {w:minWidth,h:height} = slots[0];
+  const spacious = !icons && height>=62 && minWidth>=245;
+  const pad = spacious ? Math.min(24,Math.round(minWidth*.055)) : 7;
+  const withIp = details ? height>=34 : icons && height>=143 && minWidth>140;
+  const size = icons ? Math.min(108,minWidth*.56,height-(withIp?64:42)) :
+    spacious ? Math.min(64,Math.round(height*.52),Math.round(minWidth*.16)) : Math.min(24,height-4);
+  const font = spacious ? (minWidth>320?20:17) : icons && height>140 ? 17 : 14;
+  const ipFont = spacious ? 16 : 13;
+  const tiles = slots.map(({x:tx,y:ty,w:width},i)=>{
+    const last = more && i===slots.length-1;
     const g = items[i];
     const ip = g.missing ? (opts.nb?"Ikke sett":"Not seen") : g.ip;
     const hint = [...new Set([g.label,ip,g.mac].filter(Boolean))].join(" · ");
-    const width = stepX-6, height = stepY-6;
     const mid = height/2;
-    const showIp = ip && ip!==g.label && (details ? height>=34 : icons && height>=143 && width>140);
-    const size = icons ? Math.min(108,width*.56,height-(showIp?64:42)) : Math.min(24,height-4);
+    const showIp = withIp && ip && ip!==g.label;
     const cx = width/2;
-    const labelX = icons ? cx : size+16;
-    const labelY = icons ? mid+size/2+(showIp?1:10) : mid+(showIp?-2:5);
-    const labelW = width-(icons ? 10 : labelX+20);
-    const font = icons && height>140 ? 17 : 14;
+    const labelX = icons ? cx : size+pad+(spacious ? 20 : 9);
+    const labelY = icons ? mid+size/2+(showIp?1:10) : mid+(showIp?(spacious?-5:-2):6);
+    const labelW = width-(icons ? 10 : labelX+pad+14);
     const limit = Math.max(5,Math.floor(labelW/(font*.56)));
     const label = clipped(g.label,limit);
     const status = g.missing ? STATUS_COLOR.stale : STATUS_COLOR[g.status] || STATUS_FALLBACK;
     const content = last
       ? `<text x="${cx}" y="${mid+6}" text-anchor="middle" font-size="${icons?20:15}" font-weight="600" fill="${color}">+${more}</text>`
       : `<title>${esc(hint)}</title>
-        ${serviceArt(g,icons?cx-size/2:7,mid-size/2-(icons?(showIp?19:11):0),size)}
+        ${serviceArt(g,icons?cx-size/2:pad,mid-size/2-(icons?(showIp?19:11):0),size)}
         <svg x="${icons?5:labelX}" width="${labelW}" height="${height}" text-anchor="${icons?"middle":"start"}" fill="#e1ebf4" overflow="hidden">
-          <text x="${icons?labelW/2:0}" y="${labelY}" font-size="${font}" font-weight="500">${label}</text>
-          ${showIp ? `<text x="${icons?labelW/2:0}" y="${labelY+16}" font-family="monospace" font-size="13" fill="#adc1cf">${clipped(ip,Math.floor(labelW/8))}</text>` : ""}
+          <text x="${icons?labelW/2:0}" y="${labelY}" font-size="${font}" font-weight="${spacious?600:500}">${label}</text>
+          ${showIp ? `<text x="${icons?labelW/2:0}" y="${labelY+(spacious?24:16)}" font-family="monospace" font-size="${ipFont}" fill="#adc1cf">${clipped(ip,Math.floor(labelW/(ipFont*.62)))}</text>` : ""}
         </svg>
-        <circle cx="${width-10}" cy="${icons?11:mid}" r="3.6" fill="${status}"/>`;
-    return `<svg x="${9+(i%cols)*stepX}" y="${3+Math.floor(i/cols)*stepY}" width="${width}" height="${height}" overflow="hidden">
+        <circle cx="${width-pad-3}" cy="${icons?11:mid}" r="${spacious?5:3.6}" fill="${status}" stroke="${status}" stroke-width="${spacious?8:0}" stroke-opacity=".14"/>`;
+    return `<svg x="${tx}" y="${ty}" width="${width}" height="${height}" overflow="hidden">
       <rect x=".5" y=".5" width="${width-1}" height="${height-1}" rx="6" fill="${last?"#16212b":"#1d2935"}" stroke="${last?color:"#32414f"}" stroke-opacity="${last ? .5 : 1}"/>
       ${content}</svg>`;
   }).join("");

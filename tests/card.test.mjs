@@ -18,7 +18,7 @@ const cardPath = path.join(
 const src = readFileSync(cardPath, "utf8");
 const patched =
   src +
-  "\n;globalThis.__tg = { serverLayout, mapSummary, renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails, guestDetails, filterGuests, visibleTree, hiddenReservations, editorFields, suggestedType, deviceType, typePicker, iconPicker, driveLayout, entityChoices, entityOptions, bindEntity, TopographCard, DEFAULTS };";
+  "\n;globalThis.__tg = { serviceGrid, serverLayout, mapSummary, renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails, guestDetails, filterGuests, visibleTree, hiddenReservations, editorFields, suggestedType, deviceType, typePicker, iconPicker, driveLayout, entityChoices, entityOptions, bindEntity, TopographCard, DEFAULTS };";
 
 const sandbox = {
   HTMLElement: class {},
@@ -325,7 +325,7 @@ check("numbered trays fit every rack height and bay count without overlap", () =
       assert.equal(layout.length,count);
       for (const [i,slot] of layout.entries()) {
         assert.equal(slot.number,i+1);
-        assert.ok(slot.w>=26 && slot.h>=40 && slot.h<=104);
+        assert.ok(slot.w>=26 && slot.h>=40 && slot.h<=Math.min(256,Math.max(104,slot.w*1.5)));
         assert.ok(slot.x>=0 && slot.y>=0 && slot.x+slot.w<=w+1e-6 && slot.y+slot.h<=h+1e-6);
         for (const prior of layout.slice(0,i)) {
           assert.ok(slot.x>=prior.x+prior.w || slot.y>=prior.y+prior.h);
@@ -1087,6 +1087,39 @@ check("drive orientation and guest placement change independently without moving
     assert.equal(new Set(slots.map(s=>s.y)).size,4/cols);
     const svg=T.renderRack({id:"wan",children:[server]}, {...OPTS,rack_units:4,bayLinks:{lab:{4:"sensor.disk"}}});
     assert.match(svg,/Drive bay 4 · sensor.disk/);
+  }
+});
+
+check("three VM details fill three rows next to a 2 by 2 drive bank", () => {
+  const server={id:"lab",device_type:"server",vm_host:true,vm_display:"details",rack_unit:1,
+    size_u:4,drive_bays:4,drive_columns:2,
+    hostGuests:[1,2,3].map(i=>({id:"g"+i,name:"Machine "+i,ip:"192.0.2."+i,guestKind:"vm"}))};
+  for (const pitch of [98,146,156]) {
+    const {drives,roles}=T.serverLayout(server,OPTS,900,62+3*pitch,4);
+    const trays=T.driveLayout(4,4,drives.w,drives.h,2);
+    assert.ok(trays[0].y===0 && trays[3].y+trays[3].h===drives.h);
+    const {w,h}=roles[0].area;
+    const {slots,more}=T.serviceGrid(3,w,h,false,false,true);
+    assert.equal(more,0);
+    assert.equal(slots.length,3);
+    assert.equal(new Set(slots.map(s=>s.x)).size,1);
+    assert.equal(new Set(slots.map(s=>s.y)).size,3);
+  }
+  const svg=T.renderRack({id:"wan",children:[server]}, {...OPTS,rack_units:4,
+    bayLinks:{lab:{4:"sensor.temp"}},bayStates:{"sensor.temp":{state:"33",attributes:{unit_of_measurement:"°C"}}}});
+  assert.ok(svg.includes(">33 °C</text>") && svg.includes(">192.0.2.3</text>"));
+});
+
+check("uneven service rows fill the panel and count overflow once", () => {
+  for (const icons of [true,false]) for (const h of [72,144,298,432]) for (const n of [1,3,5,7,11,42]) {
+    const {slots,more}=T.serviceGrid(n,416,h,icons,false,!icons);
+    assert.equal(slots.length+(more?more-1:0),n);
+    for (const y of new Set(slots.map(s=>s.y))) {
+      const row=slots.filter(s=>s.y===y);
+      assert.equal(row[0].x,9);
+      assert.ok(Math.abs(row.at(-1).x+row.at(-1).w-413)<1e-6);
+      assert.ok(row.every(s=>s.y>=0 && s.y+s.h<=h && s.h>0));
+    }
   }
 });
 
