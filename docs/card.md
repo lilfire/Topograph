@@ -12,7 +12,7 @@
 - Ports shown as a **live grid**, coloured by status/PoE.
 - Non-rack devices sit as **cards flanking the rack**, cabled to their port.
 - Below the rack, the status bar shows device and port counts, hidden Docker and VM totals, and a dashed outline when the map suggests a placement. Administrators can use **Edit rack** and **Done** here. Turning off the legend keeps these controls visible.
-- Each side groups clients around their router or switch. Wi-Fi clients have a separate column centred on their access point. Extra space separates clients of different switches, routers or access points. Empty rack rows below the equipment do not shift these groups.
+- The rack starts at the top of the map. Each side groups clients near their router or switch, with Wi-Fi clients in a separate column beside their access point. When space is tight, groups move down in port order with a gap between sources. Empty rack rows below the equipment do not shift these groups.
 - A switch's left and right port banks lead to the corresponding side of the rack. The upper row exits above the panel and the lower row below it. Hover over an occupied jack to highlight its cable.
 - Each occupied socket has one cable even when its devices are split between rack rows and side groups. Dashed branches outside the rack show which devices are reachable through that port. Groups of five to eight measured endpoints open by default. Use **+** or **-** to expand or collapse a group. A shared port alone cannot identify the individual ports of a downstream switch.
 - Select a switch outside edit mode to see names, addresses, vendors, ports and status for its visible devices. Search by name, port, IP, MAC or vendor. The list reflects the map when you open it. On narrow screens, each row wraps into a compact list item with the status beside the name.
@@ -187,7 +187,7 @@ The rack opens in view mode on every page load. **Edit rack** enables editing un
 
 In **Edit rack**, select a device to open its settings over the map. On phones the editor fills the screen. Mounted devices have a live preview under **Rack position**. The action buttons stay visible as you scroll. **Save** returns you to the map. If saving fails, the editor keeps your changes so you can correct them and retry. **Cancel**, the close button or **Escape** discards unsaved changes.
 
-**Rack height (U)** sets the exact number of rows on this card. A device must fit completely inside the rack. Reducing the height leaves saved positions intact and shows out-of-range devices at the sides. Increasing it restores those positions. Side columns can extend above or below the rack.
+**Rack height (U)** sets the exact number of rows on this card. A device must fit completely inside the rack. Reducing the height leaves saved positions intact and shows out-of-range devices at the sides. Increasing it restores those positions. Side columns can extend below the rack.
 
 In edit mode, amber rows mark saved positions for filtered or missing devices. Select an amber row and confirm **Release position** to free it without moving another device. To reuse the space immediately, drop a device on the row or enter its number in the editor. Review the listed positions and select **Release and move**. Cancelling preserves every assignment. The devices keep their names, heights and wiring.
 

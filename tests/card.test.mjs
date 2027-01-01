@@ -571,16 +571,41 @@ check("side columns follow the source device, independent of unused rack space",
     for (const side of [0,1]) {
       const boxes = l.flankBoxes.filter(b=>b.side===side && src.node.children.includes(b.node));
       assert.ok(boxes.length);
-      assert.equal((boxes[0].cy + boxes.at(-1).cy)/2,src.cy);
+      const halfHeight = (boxes.at(-1).cy - boxes[0].cy + boxes[0].h + 5)/2;
+      assert.equal((boxes[0].cy + boxes.at(-1).cy)/2,Math.max(src.cy,halfHeight));
     }
   }
-  assert.ok(l.flankBoxes.some(b=>b.y<0));
+  assert.equal(Math.min(...l.flankBoxes.map(b=>b.y)),2.5);
   assert.deepEqual(l.flankBoxes.map(b=>b.cy),render(60).flankBoxes.map(b=>b.cy));
   tree.children[1].rack_unit=7;
   const moved = render(12);
   for (const box of l.flankBoxes) {
     const other = moved.flankBoxes.find(b=>b.node===box.node);
     assert.equal(other.cy-box.cy,box.node.id.startsWith("gw") ? l.rack.pitch : 0);
+  }
+});
+
+check("U1 stays at the top with asymmetric banks, shared ports and long Wi-Fi lists", () => {
+  const make = (id,rack_unit,ports) => ({id,rack_unit,role:"Switch",port_count:48,
+    children:ports.map((p,i)=>({id:id+i,parent:id,port:"ether"+p,link_type:"eth"}))});
+  const core = make("a",1,[1,5,9,2,4,10,18,18,18,20,22,24,26,28,30,32,34,36,38,40]);
+  const lower = make("b",3,[5,15,17,19,21,25,25,25,25,25,25]);
+  const ap = core.children[4];
+  ap.role = "Access point";
+  ap.children = Array.from({length:20},(_,i)=>({id:"client"+i,link_type:"wifi"}));
+  const tree = {id:"wan",children:[core,lower]};
+  for (const expanded of [new Set(),new Set(["b/ether25"])]) {
+    const layout = T.computeRack(tree,{...OPTS,expanded});
+    assert.equal(layout.bbox.minY,-24);
+    assert.ok(layout.bbox.maxY>layout.rack.h);
+    assert.ok(layout.flankBoxes.every(b=>b.y>=0 && b.y+b.h<layout.bbox.maxY));
+    assert.ok(layout.bundles.every(b=>b.cy>=28));
+    for (const cable of layout.cables.filter(c=>c.parent===core)) {
+      const cell = layout.rackBoxes[0].ports[cable.node.id];
+      if (!cell.bottom) continue;
+      assert.ok(cable.points.at(-1)[1]>cell.exitY);
+      for (const target of cable.members || []) assert.ok(target.cy>cell.exitY);
+    }
   }
 });
 
@@ -592,7 +617,7 @@ check("crowded rack sources stay ordered and Wi-Fi groups have independent space
   const aps = tree.children[0].children.slice(0,2);
   aps.forEach((ap,i)=>{
     ap.role = "Access point";
-    ap.children = Array.from({length:i ? 9 : 3},(_,j)=>({id:ap.id+"wifi"+j,link_type:"wifi"}));
+    ap.children = Array.from({length:i ? 9 : 7},(_,j)=>({id:ap.id+"wifi"+j,link_type:"wifi"}));
   });
   const layout = T.computeRack(tree,OPTS);
   for (const box of before.flankBoxes) {

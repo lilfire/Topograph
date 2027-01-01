@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.56";
+const CARD_VERSION = "0.8.57";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -506,8 +506,8 @@ function sideBlocks(bySource, rackHeight) {
   const blocks = [];
   const sources = [...bySource.keys()].filter(Boolean).sort((a,b) => a.cy - b.cy);
   for (const source of sources) {
-    const {groups, height} = bySource.get(source);
-    let block = {sections:[groups], height:height + SOURCE_GAP, center:source.cy};
+    const section = bySource.get(source);
+    let block = {sections:[section], height:section.height + SOURCE_GAP, center:source.cy};
     while (blocks.length) {
       const prev = blocks.at(-1);
       if (prev.center + prev.height / 2 <= block.center - block.height / 2) break;
@@ -527,7 +527,7 @@ function sideBlocks(bySource, rackHeight) {
     const last = blocks.at(-1);
     const height = loose.height + SOURCE_GAP;
     const center = last ? last.center + (last.height + height) / 2 : rackHeight / 2;
-    blocks.push({sections:[loose.groups], height, center});
+    blocks.push({sections:[loose], height, center});
   }
   return blocks;
 }
@@ -654,10 +654,14 @@ function computeRack(tree, opts) {
     if (!socketGroups.has(cell)) socketGroups.set(cell, {groups:[], source:box});
     socketGroups.get(cell).groups.push(group);
   }
-  function append(group, side, source) {
+  function append(group, side, source, cell) {
     const column = sides[side];
     if (!column.has(source)) column.set(source, {groups:[], height:0});
     const section = column.get(source);
+    // Keep the whole group together while clearing the lower cable turns.
+    if (opts.show_ports && cell?.bottom) {
+      section.minTop = Math.max(section.minTop ?? 0, cell.exitY + 8 - section.height - group.height / 2);
+    }
     section.groups.push(group);
     section.height += group.height;
     heights[side] += group.height;
@@ -669,7 +673,7 @@ function computeRack(tree, opts) {
       const expanded = openByDefault !== Boolean(opts.expanded?.has(key));
       const summary = { key, expanded, cell, groups, height: 59 };
       bundles.push(summary);
-      append(summary, cell.side, source);
+      append(summary, cell.side, source, cell);
       if (!expanded) continue;
     }
     for (const group of groups) {
@@ -677,11 +681,11 @@ function computeRack(tree, opts) {
         group.h = 40;
         group.height = 45;
       }
-      append(group, cell.side, source);
+      append(group, cell.side, source, cell);
     }
   }
   for (const {group, source} of other) append(group, heights[0] <= heights[1] ? 0 : 1, source);
-  // Side columns may extend beyond the rails. Only the SVG bounds grow.
+  // Side columns may extend below the rails. Only the SVG bounds grow.
   rack.h = rack.totalU * pitch;
   const gap = Math.max(125, RAIL + 55 + 7 * (socketGroups.size + rackBoxes.length + other.length));
   function put(group, side, top, depth, next) {
@@ -726,10 +730,14 @@ function computeRack(tree, opts) {
     // beside the switch, regardless of how many clients it serves.
     for (let depth = 0; bySource.size; depth++) {
       const next = new Map();
+      // Anchor every column at U1. Carry displacement into later groups
+      // so a dense switch or Wi-Fi group cannot overlap the next one.
+      let top = 0;
       for (const block of sideBlocks(bySource, rack.h)) {
-        let top = block.center - block.height / 2 + SOURCE_GAP / 2;
+        top = Math.max(top, block.center - block.height / 2 + SOURCE_GAP / 2);
         for (const section of block.sections) {
-          for (const group of section) {
+          top = Math.max(top, section.minTop ?? 0);
+          for (const group of section.groups) {
             put(group, side, top, depth, next);
             top += group.height;
           }
@@ -831,13 +839,12 @@ function computeRack(tree, opts) {
   const bbox = {
     minX: Math.min(-RAIL, ...flankBoxes.map((b) => b.x)) - pad,
     maxX: Math.max(rack.w + RAIL, ...flankBoxes.map((b) => b.x + b.w)) + pad,
-    minY: Math.min(-20, ...flankBoxes.map((b) => b.y)) - pad,
+    minY: -24, // 12px above the top rail
     maxY: Math.max(rack.h + 20, ...flankBoxes.map((b) => b.y + b.h)) + pad,
   };
   for (const box of bundles) {
     bbox.minX = Math.min(bbox.minX, box.x - pad);
     bbox.maxX = Math.max(bbox.maxX, box.x + box.w + pad);
-    bbox.minY = Math.min(bbox.minY, box.cy - 28 - pad);
     bbox.maxY = Math.max(bbox.maxY, box.cy + 28 + pad);
   }
   return { rack, rackBoxes, flankBoxes, cables, bbox, conflicts, overflow, bundles, unlocated };
