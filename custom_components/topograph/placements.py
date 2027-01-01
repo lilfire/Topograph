@@ -42,6 +42,7 @@ def update_placements(placements, index, msg):
     fields = {
         "rack_hidden",
         "face_color",
+        "icon",
         "is_vm",
         "rack_unit",
         "size_u",

@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.21";
+const CARD_VERSION = "0.8.22";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -170,14 +170,14 @@ function nodeMarkup(entry, opts) {
   const left = x - NODE_W / 2;
   const top = y - NODE_H / 2;
 
-  const name = esc(node.name || node.id);
-  const sub = esc(addressLabel(node, opts.nb) || node.mac || "");
-  const port = node.port ? `·${esc(node.port)}` : "";
+  const name = clipped(node.name || node.id, 15);
+  const sub = addressLabel(node, opts.nb) || node.mac || "";
+  const caption = [sub, node.port].filter(Boolean).join(" · ");
 
   // Big, legible text with a fixed size independent of any render scale.
   const subLine =
     sub && opts.multiline_labels
-      ? `<text x="${x}" y="${y + 11}" class="tg-sub" text-anchor="middle">${sub} ${port}</text>`
+      ? `<text x="${left + 34}" y="${y + 11}" class="tg-sub">${clipped(caption,19)}</text>`
       : "";
   const nameY = sub && opts.multiline_labels ? y - 3 : y + 4;
 
@@ -187,7 +187,8 @@ function nodeMarkup(entry, opts) {
       <rect x="${left}" y="${top}" width="${NODE_W}" height="${NODE_H}" rx="8"
             fill="var(--card-background-color,#1c1f26)" stroke="${border}"
             stroke-width="2"></rect>
-      <text x="${x}" y="${nameY}" class="tg-name" text-anchor="middle">${name}</text>
+      ${rackIcon(node,left+5,y-12)}
+      <text x="${left + 34}" y="${nameY}" class="tg-name">${name}</text>
       ${subLine}
     </g>`;
 }
@@ -285,7 +286,7 @@ function renderNeighbors(devices, opts, standalone = false) {
         node.status === "down" ? t("Frakoblet", "Offline") : t("Ubekreftet", "Unconfirmed");
       return `<div data-id="${esc(node.id)}" class="tg-node tg-neighbor">
       <div class="tg-meta"><span>${esc(node.role || t("Enhet", "Device"))}</span><span>${state}</span></div>
-      <strong>${esc(node.name || node.ip || node.mac)}</strong>
+      <strong><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">${rackIcon(node,0,0,null,opts)}</svg>${esc(node.name || node.ip || node.mac)}</strong>
       <div>${esc(node.name === node.ip ? "" : node.ip)}</div><div>${esc(node.mac)}</div>
       <div>${esc(details.join(" · "))}</div>
       <small>${esc(sources)}</small>
@@ -789,20 +790,102 @@ function faceInk(hex) {
   return 0.2126*r + 0.7152*g + 0.0722*b > 0.179 ? "#000000" : "#ffffff";
 }
 
-function rackIcon(node, x, y, ink = null) {
-  const hint = [node.role, node.name, node.model].join(" ").toLowerCase();
-  const d = /camera|kamera|cam\b/.test(hint)
-    ? "M2 7h13v10H2z M15 10l7-4v12l-7-4"
-    : /wi-?fi|access point|wap|radio/.test(hint)
-      ? "M2 9Q12 0 22 9M5 13Q12 6 19 13M8 16Q12 12 16 16M11 20h2"
-      : /server|nas|storage/.test(hint)
-        ? "M2 3h20v8H2z M2 13h20v8H2z M5 7h2M5 17h2"
-        : /switch|router|gateway/.test(hint)
-          ? "M2 7h20v11H2z M6 11v3M10 11v3M14 11v3M18 11v3 M4 7V2M20 7V2"
-          : /phone|mobile|tablet/.test(hint)
-            ? "M6 2h12v20H6z M10 19h4"
-            : "M2 4h20v13H2z M12 17v4M7 21h10";
-  return `<path transform="translate(${x} ${y})" d="${d}" stroke="${ink || "#25c4ee"}" fill="none" stroke-width="1.8" stroke-linejoin="round"/>`;
+// All paths are local and use a 24×24 viewBox. Only a key is saved in HA.
+const ICONS = {
+  camera: ["Kamera","Camera","M2 9l14-6 3 7-14 6z M18 6l3-1 2 5-3 1 M11 14l3 6h7 M21 17v5"],
+  bridge: ["Lysbro","Lighting bridge","M7 2h10q5 0 5 5v10q0 5-5 5H7q-5 0-5-5V7q0-5 5-5 M8 13a4 4 0 1 0 8 0 4 4 0 1 0-8 0 M9 5.5h.1m2.9 0h.1m2.9 0h.1"],
+  bulb: ["Lyspære","Light","M9 16c0-3-4-3-4-8a7 7 0 1 1 14 0c0 5-4 5-4 8z M9 19h6 M11 22h2"],
+  sprinkler: ["Vanning","Sprinkler","M10 22V12h4v10 M8 12h8 M12 8V6m0-3V2 M8 8L6 6M3 5H2 M16 8l2-2m3-1h1 M6 11H3m15 0h3"],
+  charger: ["Elbillader","EV charger","M3 21V5q0-3 3-3h7q3 0 3 3v16z M11 6l-4 6h5l-4 6 M16 12h2q1 0 1 2v2a1.5 1.5 0 0 0 3 0V8l-3-3"],
+  vacuum: ["Robotstøvsuger","Robot vacuum","M2 12a10 10 0 1 0 20 0 10 10 0 1 0-20 0 M4 13q8 11 16 0 M9 9a3 3 0 1 0 6 0 3 3 0 1 0-6 0"],
+  speaker: ["Høyttaler","Speaker","M6 2h12q2 0 2 2v16q0 2-2 2H6q-2 0-2-2V4q0-2 2-2 M8 15a4 4 0 1 0 8 0 4 4 0 1 0-8 0 M11 6a1 1 0 1 0 2 0 1 1 0 1 0-2 0"],
+  tv: ["TV","TV","M2 4h20v14H2z M8 21h8 M12 18v3 M5 8l2-1m-2 5 5-4"],
+  desktop: ["PC","Computer","M2 4h20v13H2z M12 17v4M7 21h10"],
+  laptop: ["Bærbar PC","Laptop","M4 16V5h16v11 M1 17h22l-2 3H3z"],
+  phone: ["Telefon","Phone","M8 2h8q2 0 2 2v16q0 2-2 2H8q-2 0-2-2V4q0-2 2-2 M11 19h2"],
+  tablet: ["Nettbrett","Tablet","M3 4h18v16H3z M17 4v16 M19 12h.1"],
+  watch: ["Klokke","Watch","M8 6l1-4h6l1 4M8 18l1 4h6l1-4 M5 12a7 7 0 1 0 14 0 7 7 0 1 0-14 0 M12 8v4l3 1"],
+  printer: ["Skriver","Printer","M6 8V2h12v6 M6 17H2V8h20v9h-4 M6 14h12v8H6z M17 11h1"],
+  chip: ["Mikrokontroller","Microcontroller","M5 5h14v14H5z M9 9h6v6H9z M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3"],
+  sensor: ["Sensor","Sensor","M10 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M7 7q-5 5 0 10m10-10q5 5 0 10M4 4q-7 8 0 16M20 4q7 8 0 16"],
+  home: ["Smarthus","Smart home","M2 11L12 2l10 9 M5 9v12h14V9 M12 21v-9m0 5-4-3m4 1 4-4"],
+  ap: ["Aksesspunkt","Access point","M2 9Q12 0 22 9M5 13Q12 6 19 13M8 16Q12 12 16 16M11 20h2"],
+  router: ["Ruter","Router","M2 12h20v8H2z M5 12V4m14 8V4 M6 16h.1m3 0h.1m5 0h4 M9 7q3-3 6 0M11 10h2"],
+  switch: ["Switch","Switch","M2 6h20v12H2z M5 10v3m3-3v3m3-3v3m3-3v3m4-3h1m-1 3h1"],
+  server: ["Server","Server","M2 3h20v8H2z M2 13h20v8H2z M5 7h2M5 17h2 M12 7h7m-7 10h7"],
+  vm: ["Virtuell maskin","Virtual machine","M2 3h15v5H7v9H2z M7 8h15v13H7z M7 12h15"],
+  cloud: ["Internett","Internet","M6 19a5 5 0 0 1-1-10 7 7 0 0 1 13.5 1A4.5 4.5 0 0 1 18 19z"],
+  unknown: ["Ukjent","Unknown","M7 8a5 5 0 1 1 8 4c-2 1-3 2-3 4 M12 20v.5"],
+};
+
+const ICON_HINTS = [
+  ["camera", /camera|kamera|webcam|\b(?:ipcam|cam|cctv|reolink|hikvision|dahua)\b/],
+  ["bridge", /\bhue\b.*(?:bridge|bro)|\b(?:philips hue|hue bridge|hue bro)\b/],
+  ["sprinkler", /\b(?:gardena|sprinkler|irrigation|vanning)\b/],
+  ["charger", /\b(?:easee|zaptec|wallbox|ev charger|elbillader)\b/],
+  ["vacuum", /roborock|roomba|vacuum|robotstøvsuger/],
+  ["home", /home ?assistant|zigbee|deconz|phoscon|slzb/],
+  ["speaker", /speaker|sonos|audiocast|homepod|google home|nest (?:mini|audio)|høyttaler/],
+  ["tv", /\btv\b|television|chromecast|bravia/],
+  ["tablet", /tablet|ipad|nettbrett|wall ?display|smart ?mirror/],
+  ["watch", /\bwatch\b|smartwatch|galaxy watch/],
+  ["phone", /phone|mobil|\bpixel\b|smarttelefon/],
+  ["laptop", /macbook|laptop|thinkpad|notebook/],
+  ["printer", /printer|skriver|laserjet/],
+  ["server", /server|storage|openmediavault|unraid|synology|truenas|\bnas\b/],
+  ["ap", /access point|aksesspunkt|\b(?:wap|cap|ap)\b/],
+  ["switch", /\bswitch\b/],
+  ["router", /router|gateway|\bruter\b/],
+  ["bulb", /bulb|lyspære|lightstrip/],
+  ["chip", /raspberry pi|espressif|\besp(?:32|8266)?\b|arduino/],
+  ["sensor", /sensor|thermostat/],
+  ["desktop", /desktop|computer|\bpc\b/],
+  ["cloud", /\b(?:internet|internett|wan)\b/],
+];
+
+function autoIcon(n) {
+  if (n.id === "wan") return "cloud";
+  if (vmMatch(n)) return "vm";
+  const role = String(n.role || "").toLowerCase();
+  const primary = {switch:"switch", router:"router", "access point":"ap", printer:"printer", "file server":"server"};
+  if (Object.hasOwn(primary,role)) return primary[role];
+  const hint = [n.model,n.name,role].join(" ").toLowerCase().replace(/[-_]+/g," ");
+  return ICON_HINTS.find(([,pattern]) => pattern.test(hint))?.[0] ||
+    (role === "media player" ? "speaker" : "unknown");
+}
+
+function iconKey(value) {
+  const key = typeof value === "string" ? value.replace(/^mdi:/,"") : "";
+  return Object.hasOwn(ICONS,key) ? key : "";
+}
+
+function iconPath(key, x, y, ink) {
+  return `<path data-icon="${key}" transform="translate(${x} ${y})" d="${ICONS[key][2]}" stroke="${ink || "#25c4ee"}" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`;
+}
+
+function rackIcon(node, x, y, ink = null, opts = {}) {
+  const key = opts.iconPreview && opts.iconPreview.id === node.id ? iconKey(opts.iconPreview.key) : null;
+  return iconPath(key || iconKey(node.icon) || autoIcon(node), x, y, ink);
+}
+
+function iconPicker(n, nb) {
+  const selected = iconKey(n.icon), auto = autoIcon(n);
+  const name = key => ICONS[key][nb ? 0 : 1];
+  const autoLabel = (nb ? "Automatisk" : "Automatic") + " · " + name(auto);
+  const choice = (key, label) => `<label title="${label}">
+    <input type="radio" name="icon" value="${key}" aria-label="${label}" ${selected===key ? "checked" : ""}/>
+    <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">${iconPath(key || auto,0,0,"currentColor")}</svg>
+    ${!key ? `<span>${label}</span>` : ""}
+  </label>`;
+  return `<div class="tg-icon-field">${nb ? "Ikon" : "Icon"}
+    <details class="tg-icons">
+      <summary><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">${rackIcon(n,0,0,"currentColor")}</svg>
+        <span>${selected ? name(selected) : autoLabel}</span></summary>
+      <fieldset aria-label="${nb ? "Velg ikon" : "Choose icon"}">
+        ${choice("",autoLabel)}${Object.keys(ICONS).map(k => choice(k,name(k))).join("")}
+      </fieldset>
+    </details>
+  </div>`;
 }
 
 function rackLabels(node, x, y, width, opts, light = false, detail = "", server = false) {
@@ -820,10 +903,12 @@ function rackLabels(node, x, y, width, opts, light = false, detail = "", server 
   return (
     `<svg x="${x}" y="${y - 26}" width="${width}" height="52" overflow="hidden">` +
     lines
-      .map(
-        (line, i) => `<text x="1" y="${31 + (i - (lines.length - 1) / 2) * 15}" font-family="Arial,sans-serif"
-      font-size="${server ? (i ? 13 : 16) : (i ? 12 : 14)}" font-weight="${i ? 400 : 700}" fill="${ink || (light ? "#152332" : i ? "#aec1d3" : "#f4f7fc")}">${clipped(line, Math.floor(width / (i ? 7 : server ? 9 : 8)))}</text>`,
-      )
+      .map((line, i) => {
+        const limit = Math.floor(width / (i ? 7 : server ? 9 : 8));
+        const fit = light && String(line).length >= limit ? `textLength="${width-4}" lengthAdjust="spacingAndGlyphs"` : "";
+        return `<text x="1" y="${31 + (i - (lines.length - 1) / 2) * 15}" font-family="Arial,sans-serif" ${fit}
+      font-size="${server ? (i ? 13 : 16) : (i ? 12 : 14)}" font-weight="${i ? 400 : 700}" fill="${ink || (light ? "#152332" : i ? "#aec1d3" : "#f4f7fc")}">${clipped(line, limit + (light ? 4 : 0))}</text>`;
+      })
       .join("") +
     "</svg>"
   );
@@ -905,7 +990,7 @@ function serverFace(box, opts, detail, color) {
     ${ears}
     <rect x="${grilleX-4}" y="6" width="${grilleW+8}" height="${h-12}" rx="4" fill="#0b1015" stroke="#414b55"/>
     ${trays}
-    ${rackIcon(node, 49, mid - 12, faceInk(finish))}
+    ${rackIcon(node, 49, mid - 12, faceInk(finish), opts)}
     ${rackLabels(node, 84, mid, grilleX-94, opts, false, detail, true)}
   </svg>`;
 }
@@ -942,7 +1027,8 @@ function rackBoxMarkup(box, opts) {
   const face = server ? serverFace(box, opts, detail, color) : `
     <rect x="0" y="${y + box.inset}" width="${w}" height="${h - box.inset * 2}" rx="4" stroke="${color}" stroke-width="1.5" stroke-dasharray="${box.suggested ? "6 4" : "none"}" fill="${finish || "url(#tg-silver)"}"/>
     <rect x="10" y="${cy - 13}" width="4" height="26" rx="2" fill="${color}"/>
-    ${rackLabels(n, 20, cy, 147, opts, true, detail)}
+    ${rackIcon(n, 18, cy - 12, ink || "#175373", opts)}
+    ${rackLabels(n, 47, cy, 120, opts, true, detail)}
     ${opts.show_ports ? grid : ""}`;
   return `<g class="tg-rackdev" data-id="${esc(n.id)}" ${clickable ? 'role="button" tabindex="0" aria-haspopup="dialog"' : ""}>${deviceTitle(n,opts)}${face}</g>`;
 }
@@ -956,7 +1042,7 @@ function flankCardMarkup(b, opts) {
     n.access_driver ? "● " + n.access_driver + " · login" : "";
   return `<g class="tg-node" data-id="${esc(n.id)}">${deviceTitle(n,opts)}
     <rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="8" fill="${finish || "#191d23"}" stroke="${stroke}" stroke-width="1.6"/>
-    ${rackIcon(n, b.x + 10, b.cy - 12, faceInk(finish))}
+    ${rackIcon(n, b.x + 10, b.cy - 12, faceInk(finish), opts)}
     ${rackLabels(b.h < 50 ? {...n, port:null, speed:null, band:null, link_type:null} : n, b.x + 43, b.cy, b.w - 48, opts, false, detail)}</g>`;
 }
 
@@ -1133,6 +1219,7 @@ const STYLES = `
   .tg-neighbor strong { display: block; margin: 5px 0; font-size: 15px; }
   .tg-meta { display: flex; justify-content: space-between; color: var(--primary-color,#2699cf); }
   .tg-meta, .tg-neighbor small { font-size: 12px; }
+  .tg-neighbor strong svg { vertical-align:middle; margin-right:6px; }
   .tg-neighbor small { color: var(--secondary-text-color,#9aa0a6); }
   .tg-svg { width: 100%; height: auto; display: block; }
   .tg-name { fill: var(--primary-text-color,#e8eaed); font-size: 13px; font-weight: 600; }
@@ -1188,6 +1275,35 @@ const STYLES = `
   .tg-editbar fieldset,.tg-pair { border:0; padding:0; margin:0; display:grid; min-width:0; gap:12px; }
   .tg-pair { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .tg-editbar .tg-finish { display:flex; align-items:end; gap:6px; }
+  .tg-icon-field { color:var(--muted); font-size:12px; container-type:inline-size; }
+  .tg-icons { margin-top:6px; border:1px solid var(--edge); border-radius:8px;
+    color:var(--primary-text-color,#eef3f8); background:var(--secondary-background-color,#262e35); }
+  .tg-icons summary { display:flex; align-items:center; gap:10px; min-height:36px; padding:0 11px;
+    list-style:none; font-size:14px; cursor:pointer; }
+  .tg-icons summary::-webkit-details-marker { display:none; }
+  .tg-icons summary svg { color:var(--accent); flex:none; }
+  .tg-icons summary::after { content:""; width:6px; height:6px; margin-left:auto;
+    border-right:1.5px solid; border-bottom:1.5px solid; transform:rotate(45deg); }
+  .tg-icons[open] summary::after { transform:rotate(225deg); }
+  .tg-editbar .tg-icons fieldset { padding:8px; gap:4px; border-top:1px solid var(--edge);
+    grid-template-columns:repeat(8,minmax(0,1fr)); }
+  @container (max-width:370px) {
+    .tg-editbar .tg-icons fieldset { grid-template-columns:repeat(6,minmax(0,1fr)); }
+  }
+  @container (max-width:278px) {
+    .tg-editbar .tg-icons fieldset { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  }
+  .tg-editbar .tg-icons label { display:flex; align-items:center; justify-content:center; min-height:40px;
+    border:1px solid transparent; border-radius:7px; cursor:pointer; position:relative; color:inherit; }
+  .tg-icons label:first-child { grid-column:1 / -1; font-size:13px; }
+  .tg-icons label:hover,.tg-icons label:has(:checked) { color:var(--accent);
+    background:color-mix(in srgb,var(--accent) 12%,transparent); }
+  .tg-icons label:has(:checked) { border-color:var(--accent); }
+  .tg-icons label:has(:focus-visible) { outline:2px solid var(--accent); }
+  .tg-editbar .tg-icons input { position:absolute; inset:0; margin:0; height:100%; opacity:0; cursor:pointer; }
+  .tg-advanced { border-top:1px solid var(--edge); padding-top:10px; }
+  .tg-advanced summary { cursor:pointer; color:var(--muted); font-size:13px; }
+  .tg-advanced label { margin-top:10px; }
   .tg-editbar .tg-pin { display:flex; gap:8px; align-items:center; }
   .tg-editbar .tg-pin input { width:16px; height:16px; margin:0; accent-color:var(--accent); }
   .tg-finish label { flex:1; }
@@ -1485,6 +1601,7 @@ class TopographCard extends HTMLElement {
         <button type="button" class="tg-link" data-mount>+ ${t("Plasser i rack","Place in rack")}</button>
       </div>
       <label>${t("Navn", "Name")}<input name="name" maxlength="96" value="${esc(n.name)}"/></label>
+      ${iconPicker(n,this._nb())}
       <fieldset class="tg-finish">
         <label>${t("Frontfarge","Faceplate color")}<select name="finish">
           ${presets.map(([v,title])=>`<option value="${v}" ${v===preset ? "selected" : ""}>${title}</option>`).join("")}
@@ -1492,11 +1609,12 @@ class TopographCard extends HTMLElement {
         <input type="color" name="paint" aria-label="${t("Egen frontfarge","Custom faceplate color")}" value="${savedColor || defaultColor}"/>
       </fieldset>
       ${!n.children?.length && n.link_type !== "virt" && !n.access_driver && !n.pending && !["Switch", "Router", "Access point"].includes(n.role) ?
-        `<label>${t("Enhetstype", "Device type")}<select name="vm">
+        `<details class="tg-advanced"><summary>${t("Avansert","Advanced")}</summary>
+        <label>${t("Enhetstype", "Device type")}<select name="vm">
           <option value="">${t("Automatisk", "Automatic")}${vmMatch({...n,is_vm:null}) ? " (VM)" : ""}</option>
           <option value="yes" ${n.is_vm === true ? "selected" : ""}>${t("Virtuell maskin (VM)", "Virtual machine (VM)")}</option>
           <option value="no" ${n.is_vm === false ? "selected" : ""}>${t("Fysisk enhet", "Physical device")}</option>
-        </select></label>` : ""}
+        </select></label></details>` : ""}
       </section>
       <section data-rack>
       <div class="tg-group-title">${t("Rackplassering","Rack position")}
@@ -1538,6 +1656,28 @@ class TopographCard extends HTMLElement {
     const form = this._bar.querySelector("form");
     const {finish, paint, vm, kind, unit, count, port} = form.elements;
     let mounted = !!rackBox, manual = !!n.manual_link;
+    const picker = form.querySelector(".tg-icons");
+    const previewIcon = () => {
+      const draft = {...n, name:form.elements.namedItem("name").value.trim(), manual_link:manual,
+        link_type:manual ? kind.value : n.link_type,
+        is_vm:vm ? (vm.value ? vm.value === "yes" : null) : n.is_vm};
+      const selected = form.elements.icon.value;
+      const auto = autoIcon(draft), key = selected || auto;
+      const name = k => ICONS[k][this._nb() ? 0 : 1];
+      const autoLabel = t("Automatisk","Automatic") + " · " + name(auto);
+      const reset = picker.querySelector("label");
+      reset.title = autoLabel;
+      reset.querySelector("span").textContent = autoLabel;
+      reset.querySelector("input").setAttribute("aria-label",autoLabel);
+      reset.querySelector("svg").innerHTML = iconPath(auto,0,0,"currentColor");
+      picker.querySelector("summary span").textContent = selected ? name(key) : autoLabel;
+      picker.querySelector("summary svg").innerHTML = iconPath(key,0,0,"currentColor");
+      form.querySelector(".tg-identity svg").innerHTML = iconPath(key,0,0,"currentColor");
+      picker.dataset.preview = key;
+      this._render(true);
+    };
+    picker.onchange = previewIcon;
+    form.elements.namedItem("name").oninput = previewIcon;
     const update = () => {
       const fields = editorFields(n,{mounted,manual,vm:vm?.value,kind:kind.value});
       const show = (el, active) => {
@@ -1557,7 +1697,7 @@ class TopographCard extends HTMLElement {
         btn.setAttribute("aria-pressed",String((btn.dataset.mode==="manual") === manual));
       }
       form.dataset.placed = mounted ? "yes" : "no";
-      this._render(true);
+      previewIcon();
     };
     form.querySelector("[data-mount]").onclick = () => {
       mounted = true;
@@ -1592,6 +1732,7 @@ class TopographCard extends HTMLElement {
     const f = Object.fromEntries(new FormData(ev.target)),
       n = this._item;
     const patch = {};
+    if (f.icon !== undefined && f.icon !== iconKey(n.icon)) patch.icon = f.icon || null;
     const unit = +f.unit || null, size = +f.size, count = +f.count || null;
     const finish = f.finish ? f.paint : null;
     if (f.finish !== undefined && finish !== validFaceColor(n.face_color)) patch.face_color = finish;
@@ -1784,6 +1925,9 @@ class TopographCard extends HTMLElement {
     this._stamp = stamp;
     const rack = cfg.layout === "rack";
     const fields = this._bar.querySelector("form")?.elements;
+    if (rack && cfg.edit && fields?.icon) {
+      cfg.iconPreview = {id:this._item.id, key:this._bar.querySelector(".tg-icons").dataset.preview};
+    }
     if (rack && cfg.edit && fields?.finish && !fields.finish.matches(":disabled")) {
       cfg.preview = {id:this._item.id, color:fields.finish.value ? fields.paint.value : null};
     }
@@ -1833,8 +1977,8 @@ class TopographCard extends HTMLElement {
         ? t("Trykk på en gul rad for å frigjøre den, eller dra en enhet dit.", "Select an amber row to release it, or drag a device onto it.")
       : cfg.edit
         ? t(
-            "Dra til en ledig rad. Trykk på en enhet for høyde og kabling.",
-            "Drag to a free row. Select a device for height and cabling.",
+            "Dra til en ledig rad. Trykk på en enhet for å endre navn, ikon eller kabling.",
+            "Drag to a free row. Select a device to edit its name, icon or cabling.",
           )
         : "";
     this._wrap.classList.toggle("rack", rack);

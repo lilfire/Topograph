@@ -86,11 +86,12 @@ def test_movement_manual_override_and_expiry(tg, history, monkeypatch):
     [node] = root.children[0].children
     assert node.port == "3" and node.manual_link
     assert history.records[MAC]["last_seen"] == stamp+1000
-    saved = {KEY: {"rack_unit": 4, "is_vm": True, "face_color": "#454545"}}
+    saved = {KEY: {"rack_unit": 4, "is_vm": True, "face_color": "#454545", "icon": "server"}}
     root = _sample(tg, history, stamp+3000, placements=saved)
     [prior] = root.children[0].children
     assert prior.port == "2" and prior.rack_unit == 4 and prior.is_vm
     assert prior.face_color == "#454545"
+    assert prior.to_dict()["icon"] == "server"
     monkeypatch.setattr(time, "time", lambda: stamp + 31*86400)
     root = _sample(tg, history, stamp+4000)
     assert not history.records and not root.children[0].children

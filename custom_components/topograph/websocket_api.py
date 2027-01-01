@@ -114,6 +114,7 @@ def _resolve_coordinator(
         vol.Optional("rack_hidden"): vol.Any(None, bool),
         vol.Optional("face_color"): vol.Any(None, vol.All(str, vol.Match(r"^#[0-9a-fA-F]{6}\Z"))),
         vol.Optional("is_vm"): vol.Any(None, bool),
+        vol.Optional("icon"): vol.Any(None, vol.All(str, vol.Match(r"^[a-z][a-z0-9-]{0,39}\Z"))),
         vol.Optional("port_count"): vol.Any(
             None, vol.All(int, vol.Range(min=1, max=96))
         ),

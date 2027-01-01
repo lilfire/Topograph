@@ -18,7 +18,7 @@ const cardPath = path.join(
 const src = readFileSync(cardPath, "utf8");
 const patched =
   src +
-  "\n;globalThis.__tg = { renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails, visibleTree, hiddenReservations, editorFields, TopographCard, DEFAULTS };";
+  "\n;globalThis.__tg = { renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails, visibleTree, hiddenReservations, editorFields, autoIcon, iconPicker, TopographCard, DEFAULTS };";
 
 const sandbox = {
   HTMLElement: class {},
@@ -140,6 +140,36 @@ check("rack placement + port cells + PoE", () => {
   const svg = T.renderRack(rackTree, opts);
   assert.ok(/<circle[^>]*#ffd32a/.test(svg)); // PoE dot
   assert.ok(tagsBalanced(svg, "svg") && tagsBalanced(svg, "g"));
+});
+
+check("icons use equipment roles and descriptive hints without guessing from a port", () => {
+  for (const [node, expected] of [
+    [{role:"Switch",name:"Camera network"},"switch"], [{role:"Access point"},"ap"],
+    [{name:"Kamera demo"},"camera"], [{model:"Philips hue bridge"},"bridge"],
+    [{name:"GardenA hub"},"sprinkler"], [{name:"Lab printer"},"printer"],
+    [{name:"Office TV",role:"Media player"},"tv"], [{name:"Google-Home-Mini"},"speaker"],
+    [{name:"HomeAssistant"},"home"], [{is_vm:true},"vm"], [{id:"wan"},"cloud"],
+    [{mac:"00:00:5e:00:53:04",port:"7",ip:"192.0.2.1"},"unknown"],
+  ]) assert.equal(T.autoIcon(node), expected);
+  const picker = T.iconPicker({name:"Camera",icon:"printer"},true);
+  assert.ok(picker.includes("Automatisk · Kamera") && picker.includes('aria-label="Skriver" checked'));
+  assert.equal((picker.match(/name="icon"/g)||[]).length,25);
+});
+
+check("preview, manual icon and automatic fallback stay local to the chosen device", () => {
+  const endpoint = {id:"test",name:"Demo camera",link_type:"eth",port:"2",icon:"bridge"};
+  const tree = {id:"wan",children:[{id:"sw",role:"Switch",rack_unit:1,children:[endpoint]}]};
+  const opts = {...OPTS,layout:"rack"};
+  assert.ok(T.renderTopology(tree,OPTS).includes('data-icon="bridge"'));
+  const preview = T.renderRack(tree,{...opts,iconPreview:{id:"test",key:"sensor"}});
+  assert.ok(preview.includes('data-icon="sensor"') && preview.includes('data-icon="switch"'));
+  assert.ok(!preview.includes('data-icon="bridge"'));
+  assert.ok(T.renderRack(tree,opts).includes('data-icon="bridge"'));
+  endpoint.icon = 'bad" onload="alert(1)';
+  const html = T.renderRack(tree,opts);
+  assert.ok(!html.includes("onload=") && html.includes('data-icon="camera"'));
+  endpoint.icon = "mdi:printer";
+  assert.ok(T.renderRack(tree,opts).includes('data-icon="printer"'));
 });
 
 check("face colors follow the selected device and preserve port and status colors", () => {

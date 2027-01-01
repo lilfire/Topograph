@@ -39,13 +39,14 @@ def test_release_without_moving_a_device(rack, key):
     assert saved == expected
 
 
-def test_face_color_is_independent_of_position_and_link(rack):
+@pytest.mark.parametrize(("field", "value"), [("face_color", "#0178b2"), ("icon", "camera")])
+def test_appearance_is_independent_of_position_and_link(rack, field, value):
     api, index, saved = rack
     before = deepcopy(saved)
-    msg = {"node_id": "container", "face_color": "#0178b2"}
+    msg = {"node_id": "container", field: value}
     api.update_placements(saved, index, msg)
-    assert saved["container"] == {**before["container"], "face_color": "#0178b2"}
-    api.update_placements(saved, index, {**msg, "face_color": None})
+    assert saved["container"] == {**before["container"], field: value}
+    api.update_placements(saved, index, {**msg, field: None})
     assert saved == before
 
 
