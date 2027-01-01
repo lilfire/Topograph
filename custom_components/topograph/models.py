@@ -161,6 +161,7 @@ class Node:
     pending: bool = False
     image: str | None = None
     icon: str | None = None
+    device_type: str | None = None
     children: list[Node] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
@@ -197,6 +198,7 @@ class Node:
             "access_driver",
             "image",
             "icon",
+            "device_type",
         ):
             value = getattr(self, key)
             if value is not None:

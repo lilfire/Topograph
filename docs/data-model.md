@@ -28,7 +28,8 @@ Everything resolves to a single **topology tree** of nodes. The root is the WAN/
 | `is_vm` | placement | Optional boolean overriding VM detection on an endpoint. Omit for automatic detection. |
 | `rack_unit` | **override** | Top U-row the device occupies (physical, manual). |
 | `face_color` | placement | Optional rack faceplate colour in `#RRGGBB` format. Omit for the model default. |
-| `icon` | placement / override | Optional built-in icon key, such as `camera` or `printer`. Omit for automatic selection. |
+| `device_type` | placement / override | Optional display category such as `tablet`. Omit for the card's suggested type. Independent of the network role and VM filter. |
+| `icon` | placement / override | Optional built-in icon key, such as `camera` or `printer`. Omit to follow the device type. |
 | `size_u` | **override** | Chassis height in U (1 for a switch, 4 for a server). |
 | `image` | override / bundled | Logo/faceplate key or URL. |
 | `children` | builder | Nested nodes. |

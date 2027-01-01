@@ -414,6 +414,7 @@ _SETTABLE = (
     "port_count",
     "image",
     "icon",
+    "device_type",
     "status",
 )
 

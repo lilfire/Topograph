@@ -43,6 +43,7 @@ def update_placements(placements, index, msg):
         "rack_hidden",
         "face_color",
         "icon",
+        "device_type",
         "is_vm",
         "rack_unit",
         "size_u",

@@ -19,6 +19,7 @@ from .coordinator import TopographCoordinator
 from .placements import rack_reservations, update_placements
 
 _REGISTERED_KEY = f"{DOMAIN}_ws_registered"
+_DISPLAY_KEY = vol.Any(None, vol.All(str, vol.Match(r"^[a-z][a-z0-9-]{0,39}\Z")))
 _RESERVATION = {
     vol.Required("unit"): int,
     vol.Required("height"): int,
@@ -114,7 +115,8 @@ def _resolve_coordinator(
         vol.Optional("rack_hidden"): vol.Any(None, bool),
         vol.Optional("face_color"): vol.Any(None, vol.All(str, vol.Match(r"^#[0-9a-fA-F]{6}\Z"))),
         vol.Optional("is_vm"): vol.Any(None, bool),
-        vol.Optional("icon"): vol.Any(None, vol.All(str, vol.Match(r"^[a-z][a-z0-9-]{0,39}\Z"))),
+        vol.Optional("icon"): _DISPLAY_KEY,
+        vol.Optional("device_type"): _DISPLAY_KEY,
         vol.Optional("port_count"): vol.Any(
             None, vol.All(int, vol.Range(min=1, max=96))
         ),

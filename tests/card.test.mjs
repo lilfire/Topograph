@@ -18,7 +18,7 @@ const cardPath = path.join(
 const src = readFileSync(cardPath, "utf8");
 const patched =
   src +
-  "\n;globalThis.__tg = { renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails, visibleTree, hiddenReservations, editorFields, autoIcon, iconPicker, TopographCard, DEFAULTS };";
+  "\n;globalThis.__tg = { renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails, visibleTree, hiddenReservations, editorFields, suggestedType, deviceType, typePicker, iconPicker, TopographCard, DEFAULTS };";
 
 const sandbox = {
   HTMLElement: class {},
@@ -150,10 +150,39 @@ check("icons use equipment roles and descriptive hints without guessing from a p
     [{name:"Office TV",role:"Media player"},"tv"], [{name:"Google-Home-Mini"},"speaker"],
     [{name:"HomeAssistant"},"home"], [{is_vm:true},"vm"], [{id:"wan"},"cloud"],
     [{mac:"00:00:5e:00:53:04",port:"7",ip:"192.0.2.1"},"unknown"],
-  ]) assert.equal(T.autoIcon(node), expected);
+  ]) assert.equal(T.suggestedType(node), expected);
   const picker = T.iconPicker({name:"Camera",icon:"printer"},true);
-  assert.ok(picker.includes("Automatisk · Kamera") && picker.includes('aria-label="Skriver" checked'));
+  assert.ok(picker.includes("Følg enhetstype · Kamera") && picker.includes('aria-label="Skriver" checked'));
   assert.equal((picker.match(/name="icon"/g)||[]).length,25);
+});
+
+check("every suggested category is selectable by name, including tablets", () => {
+  const n = {name:"Office tablet"};
+  for (const nb of [true,false]) {
+    const menu = T.typePicker(n,nb);
+    assert.ok(menu.includes(nb ? "Automatisk · Nettbrett" : "Automatic · Tablet"));
+    const choices = html => [...html.matchAll(/value="([^"]*)"/g)].map(m=>m[1]).sort();
+    assert.deepEqual(choices(menu),choices(T.iconPicker(n,nb)));
+    for (const key of choices(menu).filter(Boolean)) {
+      const custom = {...n,device_type:key};
+      assert.equal(T.deviceType(custom),key);
+      assert.ok(T.typePicker(custom,nb).includes('value="'+key+'" selected'));
+    }
+  }
+});
+
+check("a saved category controls the default icon while preserving separate custom icons", () => {
+  const n = {id:"client",name:"Studio Camera",device_type:"tablet",link_type:"eth",port:"7"};
+  const sw = {id:"edge",role:"Switch",rack_unit:1,children:[n]};
+  const tree = {id:"wan",children:[sw]};
+  assert.ok(T.typePicker(n,true).includes('value="tablet" selected>Nettbrett'));
+  assert.ok(T.renderRack(tree,OPTS).includes('data-icon="tablet"'));
+  n.icon = "phone";
+  assert.ok(T.renderRack(tree,OPTS).includes('data-icon="phone"'));
+  assert.ok(T.switchDetails(sw,tree,true,true).includes("<td>Nettbrett</td>"));
+  assert.equal(T.suggestedType(n),"camera");
+  assert.equal(T.visibleTree(tree,{...OPTS,show_virtual:false}).vms,0);
+  assert.equal(T.deviceType({...n, device_type:null}),"camera");
 });
 
 check("preview, manual icon and automatic fallback stay local to the chosen device", () => {

@@ -84,11 +84,12 @@ def test_virtual_override_preserves_measured_port(tg):
     m = tg.models
     result = m.DriverResult("edge", hosts=[m.HostEntry("00:00:5e:00:53:04", "7")])
     for flag in (True, False, None):
-        placement = {"00005e005304": {"is_vm": flag, "icon": "camera"}}
+        placement = {"00005e005304": {"is_vm": flag, "icon": "camera", "device_type": "tablet"}}
         root = tg.builder.build_topology([result], placements=placement)
         [node] = root.children[0].children
         assert node.to_dict().get("is_vm") is flag
         assert node.to_dict()["icon"] == "camera"
+        assert node.to_dict()["device_type"] == "tablet"
         assert node.link_type == "eth" and node.port == "7" and node.parent == "edge"
 
 

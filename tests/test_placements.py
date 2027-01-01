@@ -39,7 +39,9 @@ def test_release_without_moving_a_device(rack, key):
     assert saved == expected
 
 
-@pytest.mark.parametrize(("field", "value"), [("face_color", "#0178b2"), ("icon", "camera")])
+@pytest.mark.parametrize(("field", "value"), [
+    ("face_color", "#0178b2"), ("icon", "camera"), ("device_type", "tablet"),
+])
 def test_appearance_is_independent_of_position_and_link(rack, field, value):
     api, index, saved = rack
     before = deepcopy(saved)

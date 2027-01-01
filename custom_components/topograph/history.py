@@ -108,7 +108,8 @@ class PortHistory:
                 node = Node(id=key, mac=mac)
                 saved = placements.get(key, {})
                 for field in (
-                    "name", "icon", "rack_unit", "rack_hidden", "size_u", "is_vm", "port_count", "face_color",
+                    "name", "icon", "device_type", "rack_unit", "rack_hidden", "size_u", "is_vm",
+                    "port_count", "face_color",
                 ):
                     if field in saved:
                         setattr(node, field, saved[field])

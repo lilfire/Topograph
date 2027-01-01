@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.22";
+const CARD_VERSION = "0.8.23";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -843,7 +843,7 @@ const ICON_HINTS = [
   ["cloud", /\b(?:internet|internett|wan)\b/],
 ];
 
-function autoIcon(n) {
+function suggestedType(n) {
   if (n.id === "wan") return "cloud";
   if (vmMatch(n)) return "vm";
   const role = String(n.role || "").toLowerCase();
@@ -859,19 +859,38 @@ function iconKey(value) {
   return Object.hasOwn(ICONS,key) ? key : "";
 }
 
+// The display category is independent of network roles and the VM filter.
+function deviceType(n) {
+  return iconKey(n.device_type) || suggestedType(n);
+}
+
+function typeName(key, nb) {
+  return ICONS[key][nb ? 0 : 1];
+}
+
+function typePicker(n, nb) {
+  const selected = iconKey(n.device_type);
+  const name = k => typeName(k,nb);
+  const keys = Object.keys(ICONS).sort((a,b) => name(a).localeCompare(name(b),nb ? "nb" : "en"));
+  return `<label>${nb ? "Enhetstype" : "Device type"}<select name="device_type">
+    <option value="">${nb ? "Automatisk" : "Automatic"} · ${name(suggestedType(n))}</option>
+    ${keys.map(k => `<option value="${k}" ${selected === k ? "selected" : ""}>${name(k)}</option>`).join("")}
+  </select></label>`;
+}
+
 function iconPath(key, x, y, ink) {
   return `<path data-icon="${key}" transform="translate(${x} ${y})" d="${ICONS[key][2]}" stroke="${ink || "#25c4ee"}" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`;
 }
 
 function rackIcon(node, x, y, ink = null, opts = {}) {
   const key = opts.iconPreview && opts.iconPreview.id === node.id ? iconKey(opts.iconPreview.key) : null;
-  return iconPath(key || iconKey(node.icon) || autoIcon(node), x, y, ink);
+  return iconPath(key || iconKey(node.icon) || deviceType(node), x, y, ink);
 }
 
 function iconPicker(n, nb) {
-  const selected = iconKey(n.icon), auto = autoIcon(n);
-  const name = key => ICONS[key][nb ? 0 : 1];
-  const autoLabel = (nb ? "Automatisk" : "Automatic") + " · " + name(auto);
+  const selected = iconKey(n.icon), auto = deviceType(n);
+  const name = key => typeName(key,nb);
+  const autoLabel = (nb ? "Følg enhetstype" : "Match device type") + " · " + name(auto);
   const choice = (key, label) => `<label title="${label}">
     <input type="radio" name="icon" value="${key}" aria-label="${label}" ${selected===key ? "checked" : ""}/>
     <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">${iconPath(key || auto,0,0,"currentColor")}</svg>
@@ -934,7 +953,8 @@ function addressLabel(n, nb) {
 function deviceTitle(n, opts) {
   const previous = !n.ip && n.last_ip_seen && new Date(n.last_ip_seen * 1000).toLocaleString(opts.nb ? "nb-NO" : "en");
   const source = n.ip && n.observed_via?.includes("ARP broadcast") && (opts.nb ? "ARP fra enheten" : "ARP broadcast");
-  return `<title>${esc([...new Set([n.name, n.model, addressLabel(n,opts.nb), previous, source, n.mac, n.port, n.speed, seenLabel(n,opts.nb)].filter(Boolean))].join(" · "))}</title>`;
+  const type = typeName(deviceType(n),opts.nb);
+  return `<title>${esc([...new Set([n.name, type, n.model, addressLabel(n,opts.nb), previous, source, n.mac, n.port, n.speed, seenLabel(n,opts.nb)].filter(Boolean))].join(" · "))}</title>`;
 }
 
 function switchDetails(node, parent, nb, admin) {
@@ -946,10 +966,10 @@ function switchDetails(node, parent, nb, admin) {
   const uplink = node.port && [parent.name, node.port, node.peer_port].filter(Boolean).join(" → ");
   const uncertain = devices.some(d => d.link_type === "unknown" && !d.port);
   const states = { up:t("Aktiv","Online"), down:t("Frakoblet","Offline"), warn:t("Sist sett","Last seen") };
-  const fields = [t("Enhet","Device"), "IP", "MAC", t("Produsent","Vendor"), "Port", "Status"];
+  const fields = [t("Enhet","Device"), t("Enhetstype","Device type"), "IP", "MAC", t("Produsent","Vendor"), "Port", "Status"];
   const rows = devices.map(d => {
     const port = d.port ? d.port + (d.manual_link ? t(" (manuell)"," (manual)") : "") : t("Ukjent","Unknown");
-    const values = [d.name || d.model || d.ip || d.id, addressLabel(d,nb), d.mac, d.vendor, port, seenLabel(d,nb) || states[d.status]];
+    const values = [d.name || d.model || d.ip || d.id, typeName(deviceType(d),nb), addressLabel(d,nb), d.mac, d.vendor, port, seenLabel(d,nb) || states[d.status]];
     return "<tr>" + values.map(v => "<td>" + esc(v || "—") + "</td>").join("") + "</tr>";
   }).join("");
   return `<form method="dialog"><button>${t("Lukk","Close")}</button></form>
@@ -1601,6 +1621,7 @@ class TopographCard extends HTMLElement {
         <button type="button" class="tg-link" data-mount>+ ${t("Plasser i rack","Place in rack")}</button>
       </div>
       <label>${t("Navn", "Name")}<input name="name" maxlength="96" value="${esc(n.name)}"/></label>
+      ${typePicker(n,this._nb())}
       ${iconPicker(n,this._nb())}
       <fieldset class="tg-finish">
         <label>${t("Frontfarge","Faceplate color")}<select name="finish">
@@ -1610,7 +1631,7 @@ class TopographCard extends HTMLElement {
       </fieldset>
       ${!n.children?.length && n.link_type !== "virt" && !n.access_driver && !n.pending && !["Switch", "Router", "Access point"].includes(n.role) ?
         `<details class="tg-advanced"><summary>${t("Avansert","Advanced")}</summary>
-        <label>${t("Enhetstype", "Device type")}<select name="vm">
+        <label>${t("VM-filter", "VM filter")}<select name="vm">
           <option value="">${t("Automatisk", "Automatic")}${vmMatch({...n,is_vm:null}) ? " (VM)" : ""}</option>
           <option value="yes" ${n.is_vm === true ? "selected" : ""}>${t("Virtuell maskin (VM)", "Virtual machine (VM)")}</option>
           <option value="no" ${n.is_vm === false ? "selected" : ""}>${t("Fysisk enhet", "Physical device")}</option>
@@ -1654,7 +1675,7 @@ class TopographCard extends HTMLElement {
     this._item = n;
     this._notice.textContent = "";
     const form = this._bar.querySelector("form");
-    const {finish, paint, vm, kind, unit, count, port} = form.elements;
+    const {finish, paint, vm, kind, unit, count, port, device_type: type} = form.elements;
     let mounted = !!rackBox, manual = !!n.manual_link;
     const picker = form.querySelector(".tg-icons");
     const previewIcon = () => {
@@ -1662,9 +1683,11 @@ class TopographCard extends HTMLElement {
         link_type:manual ? kind.value : n.link_type,
         is_vm:vm ? (vm.value ? vm.value === "yes" : null) : n.is_vm};
       const selected = form.elements.icon.value;
-      const auto = autoIcon(draft), key = selected || auto;
-      const name = k => ICONS[k][this._nb() ? 0 : 1];
-      const autoLabel = t("Automatisk","Automatic") + " · " + name(auto);
+      const suggested = suggestedType(draft);
+      const auto = type.value || suggested, key = selected || auto;
+      const name = k => typeName(k,this._nb());
+      type.options[0].textContent = t("Automatisk","Automatic") + " · " + name(suggested);
+      const autoLabel = t("Følg enhetstype","Match device type") + " · " + name(auto);
       const reset = picker.querySelector("label");
       reset.title = autoLabel;
       reset.querySelector("span").textContent = autoLabel;
@@ -1677,6 +1700,7 @@ class TopographCard extends HTMLElement {
       this._render(true);
     };
     picker.onchange = previewIcon;
+    type.onchange = previewIcon;
     form.elements.namedItem("name").oninput = previewIcon;
     const update = () => {
       const fields = editorFields(n,{mounted,manual,vm:vm?.value,kind:kind.value});
@@ -1732,6 +1756,7 @@ class TopographCard extends HTMLElement {
     const f = Object.fromEntries(new FormData(ev.target)),
       n = this._item;
     const patch = {};
+    if (f.device_type !== undefined && f.device_type !== iconKey(n.device_type)) patch.device_type = f.device_type || null;
     if (f.icon !== undefined && f.icon !== iconKey(n.icon)) patch.icon = f.icon || null;
     const unit = +f.unit || null, size = +f.size, count = +f.count || null;
     const finish = f.finish ? f.paint : null;
