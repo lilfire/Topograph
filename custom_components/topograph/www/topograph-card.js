@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.17";
+const CARD_VERSION = "0.8.18";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -425,6 +425,38 @@ function hiddenReservations(tree, visible, reservations, nb) {
   });
 }
 
+// Centre each column of clients on its own rack device. When two columns on
+// the same side overlap, pack them in rack order around their weighted centre.
+// An already packed block can touch an earlier block, so check backwards.
+function sideBlocks(bySource, rackHeight) {
+  const blocks = [];
+  const sources = [...bySource.keys()].filter(Boolean).sort((a,b) => a.cy - b.cy);
+  for (const source of sources) {
+    const {groups, height} = bySource.get(source);
+    let block = {groups, height, center:source.cy};
+    while (blocks.length) {
+      const prev = blocks.at(-1);
+      if (prev.center + prev.height / 2 <= block.center - block.height / 2) break;
+      blocks.pop();
+      const total = prev.height + block.height;
+      block = {
+        groups: prev.groups.concat(block.groups),
+        height: total,
+        center: (prev.center * prev.height + block.center * block.height) / total,
+      };
+    }
+    blocks.push(block);
+  }
+  // Unattached items must not push connected clients away from their source.
+  const loose = bySource.get(undefined);
+  if (loose) {
+    const last = blocks.at(-1);
+    const center = last ? last.center + (last.height + loose.height) / 2 : rackHeight / 2;
+    blocks.push({...loose, center});
+  }
+  return blocks;
+}
+
 function computeRack(tree, opts) {
   const unlocated = [];
   const entries = flatten(tree, opts.show_virtual).filter(({node, parent}) => {
@@ -523,7 +555,7 @@ function computeRack(tree, opts) {
     }
   }
   const roots = entries.filter((e) => !pos.has(e.node.id) && (e.parent === tree || pos.has(e.parent.id)));
-  const sides = [[], []], heights = [0, 0];
+  const sides = [new Map(), new Map()], heights = [0, 0];
   const socketGroups = new Map();
   const bundles = [];
   const other = [];
@@ -533,31 +565,35 @@ function computeRack(tree, opts) {
       .sort((a,b) => a.id.localeCompare(b.id))
       .map((n) => family(n, depth + 1));
     const h = depth && !kids.length ? 38 : FLANK_H;
-    return { node, kids, h, height: Math.max(h + 5, kids.reduce((sum,k) => sum + k.height, 0)) };
+    return { node, kids, h, height: h + 5 };
   }
   for (const e of roots.sort((a,b) => a.node.id.localeCompare(b.node.id))) {
     const box = pos.get(e.parent.id);
     const cell = box?.ports[e.node.id];
     const group = family(e.node);
     if (!cell) {
-      other.push(group);
+      other.push({group, source:box});
       continue;
     }
-    if (!socketGroups.has(cell)) socketGroups.set(cell, []);
-    socketGroups.get(cell).push(group);
+    if (!socketGroups.has(cell)) socketGroups.set(cell, {groups:[], source:box});
+    socketGroups.get(cell).groups.push(group);
   }
-  function append(group, side) {
-    sides[side].push(group);
+  function append(group, side, source) {
+    const column = sides[side];
+    if (!column.has(source)) column.set(source, {groups:[], height:0});
+    const section = column.get(source);
+    section.groups.push(group);
+    section.height += group.height;
     heights[side] += group.height;
   }
-  for (const [cell, groups] of [...socketGroups].sort(([a],[b]) => a.exitY - b.exitY || a.x - b.x)) {
+  for (const [cell, {groups, source}] of [...socketGroups].sort(([a],[b]) => a.exitY - b.exitY || a.x - b.x)) {
     if (!cell.inferred && groups.length >= 5 && groups.every(g => !g.kids.length && !g.node.manual_link && !g.node.rack_unit)) {
       const key = groups[0].node.parent + "/" + cell.label;
       const openByDefault = groups.length <= 8 && groups.every(g => g.node.discovery === "resolved");
       const expanded = openByDefault !== Boolean(opts.expanded?.has(key));
       const summary = { key, expanded, cell, groups, height: 59 };
       bundles.push(summary);
-      append(summary, cell.side);
+      append(summary, cell.side, source);
       if (!expanded) continue;
     }
     for (const group of groups) {
@@ -565,14 +601,14 @@ function computeRack(tree, opts) {
         group.h = 40;
         group.height = 45;
       }
-      append(group, cell.side);
+      append(group, cell.side, source);
     }
   }
-  for (const group of other) append(group, heights[0] <= heights[1] ? 0 : 1);
+  for (const {group, source} of other) append(group, heights[0] <= heights[1] ? 0 : 1, source);
   // Side columns may extend beyond the rails. Only the SVG bounds grow.
   rack.h = rack.totalU * pitch;
   const gap = Math.max(125, RAIL + 55 + 7 * (socketGroups.size + rackBoxes.length + other.length));
-  function put(group, side, top, depth) {
+  function put(group, side, top, depth, next) {
     const { node, kids, height, h } = group;
     const cy = top + height / 2, w = depth ? 174 : FLANK_W;
     const offset = gap + (depth ? FLANK_W + 34 + (depth - 1) * 208 : 0);
@@ -585,16 +621,44 @@ function computeRack(tree, opts) {
     const box = { node, x, y: cy - h / 2, w, h, cy, side, conflict: conflicts.has(node.id), overflow: overflow.has(node.id) };
     pos.set(node.id, box);
     flankBoxes.push(box);
-    for (const kid of kids) {
-      put(kid, side, top, depth + 1);
-      top += kid.height;
+    if (kids.length) next.set(box, {
+      groups:kids, height:kids.reduce((sum,k) => sum + k.height, 0),
+    });
+  }
+  function separateBranches(bySource) {
+    // Adjacent client groups can share a vertical span when one is pushed
+    // past its AP. Bend the displaced link nearer its AP to avoid crossing.
+    let prev, lastY, lane = 0, min = 0, max = 0;
+    for (const [source, {groups}] of bySource) {
+      const firstY = pos.get(groups[0].node.id).cy;
+      if (prev && prev.cy >= firstY) lane++;
+      else if (prev && source.cy <= lastY) lane--;
+      else lane = 0;
+      source.branchLane = lane;
+      min = Math.min(min, lane);
+      max = Math.max(max, lane);
+      lastY = pos.get(groups.at(-1).node.id).cy;
+      prev = source;
+    }
+    const step = Math.min(10, 22 / Math.max(1, max - min));
+    for (const source of bySource.keys()) {
+      source.branchOffset = (source.branchLane - (min + max) / 2) * step;
     }
   }
-  sides.forEach((groups, side) => {
-    let top = (rack.h - heights[side]) / 2;
-    for (const group of groups) {
-      put(group, side, top, 0);
-      top += group.height;
+  sides.forEach((bySource, side) => {
+    // Each depth gets its own column. A crowded AP only needs one row
+    // beside the switch, regardless of how many clients it serves.
+    for (let depth = 0; bySource.size; depth++) {
+      const next = new Map();
+      for (const block of sideBlocks(bySource, rack.h)) {
+        let top = block.center - block.height / 2;
+        for (const group of block.groups) {
+          put(group, side, top, depth, next);
+          top += group.height;
+        }
+      }
+      if (depth && bySource.size > 1) separateBranches(bySource);
+      bySource = next;
     }
   });
 
@@ -609,7 +673,7 @@ function computeRack(tree, opts) {
     if (!a || !b) continue;
     if (!a.rack && !b.rack) {
       const x1 = a.x + (b.x > a.x ? a.w : 0), x2 = b.x + (a.x > b.x ? b.w : 0);
-      const mid = (x1 + x2) / 2;
+      const mid = (x1 + x2) / 2 + Math.sign(x2 - x1) * (a.branchOffset || 0);
       cables.push({ node, parent, lane: cables.length, points: [[x1,a.cy],[mid,a.cy],[mid,b.cy],[x2,b.cy]] });
       continue;
     }

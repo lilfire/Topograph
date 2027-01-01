@@ -188,6 +188,54 @@ check("rack height is exact, with reversible saved positions and tall side colum
   }
 });
 
+check("side columns follow the source device, independent of unused rack space", () => {
+  const make = (id, unit, role) => ({id, rack_unit:unit, role, port_count:8,
+    children:[1,2,3,8].map(port=>({id:id+port,port:String(port),link_type:"eth"}))});
+  const tree = {id:"wan",children:[make("sw",1,"Switch"),make("gw",6,"Router")]};
+  const render = rack_units => T.computeRack(tree,{...OPTS,rack_units});
+  const l = render(12);
+  for (const src of l.rackBoxes) {
+    for (const side of [0,1]) {
+      const boxes = l.flankBoxes.filter(b=>b.side===side && src.node.children.includes(b.node));
+      assert.ok(boxes.length);
+      assert.equal((boxes[0].cy + boxes.at(-1).cy)/2,src.cy);
+    }
+  }
+  assert.ok(l.flankBoxes.some(b=>b.y<0));
+  assert.deepEqual(l.flankBoxes.map(b=>b.cy),render(60).flankBoxes.map(b=>b.cy));
+  tree.children[1].rack_unit=7;
+  const moved = render(12);
+  for (const box of l.flankBoxes) {
+    const other = moved.flankBoxes.find(b=>b.node===box.node);
+    assert.equal(other.cy-box.cy,box.node.id.startsWith("gw") ? l.rack.pitch : 0);
+  }
+});
+
+check("crowded rack sources stay ordered and Wi-Fi groups have independent space", () => {
+  const make = (id, rack_unit) => ({id,rack_unit,role:"Switch",port_count:24,
+    children:Array.from({length:6},(_,i)=>({id:id+i,port:String(i+1),link_type:"eth"}))});
+  const tree = {id:"wan",children:[make("a",1),make("b",2),make("c",3)]};
+  const before = T.computeRack(tree,OPTS);
+  const aps = tree.children[0].children.slice(0,2);
+  aps.forEach((ap,i)=>{
+    ap.role = "Access point";
+    ap.children = Array.from({length:i ? 9 : 3},(_,j)=>({id:ap.id+"wifi"+j,link_type:"wifi"}));
+  });
+  const layout = T.computeRack(tree,OPTS);
+  for (const box of before.flankBoxes) {
+    assert.equal(layout.flankBoxes.find(b=>b.node===box.node).cy,box.cy);
+  }
+  for (const x of new Set(layout.flankBoxes.map(b=>b.x))) {
+    const boxes = layout.flankBoxes.filter(b=>b.x===x);
+    boxes.forEach((b,i)=>{
+      if (i) assert.ok(boxes[i-1].y + boxes[i-1].h < b.y);
+      assert.ok(b.y >= layout.bbox.minY && b.y+b.h <= layout.bbox.maxY);
+    });
+  }
+  const trunks = aps.map(ap=>layout.cables.find(c=>c.parent===ap).points[1][0]);
+  assert.notEqual(trunks[0],trunks[1]);
+});
+
 check("suggestions only fill available rows, skipping oversized devices", () => {
   const tree={id:"wan", children:[
     {id:"base",rack_unit:1,size_u:3}, {id:"large",role:"Switch",size_u:2},
