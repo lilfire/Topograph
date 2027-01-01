@@ -415,6 +415,8 @@ _SETTABLE = (
     "image",
     "icon",
     "device_type",
+    "vm_host",
+    "docker_host",
     "drive_bays",
     "location",
     "status",

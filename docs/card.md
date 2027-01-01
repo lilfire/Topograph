@@ -71,7 +71,9 @@ The editor updates as you change the type or rename a device in automatic mode. 
 | --- | --- |
 | Cameras, tablets and access points | **Room or location** appears in the device tooltip, the switch client list and the full rack label when space permits. |
 | Switches, routers and access points | **Faceplate color** and, for rack equipment, **Port count**. |
-| Servers | **Faceplate color** and **Front drive bays** for rack servers (1–16, default 8). A connected port grid takes priority over drive bays. |
+| Servers | **Server roles**, **Faceplate color** and **Front drive bays** for rack servers (1–16, default 8). A connected port grid takes priority over drive bays. |
+
+Under **Server roles**, select **VM host**, **Docker host**, both or neither. The choices are available on and off the rack. The card shows the roles on the server front, in the device tooltip and in the switch client list. These labels do not discover or assign guests, change the VM filter or enable access to the host.
 
 The port and drive counts control the drawing only. Rack position and height appear once a device is placed in the rack.
 

@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.25";
+const CARD_VERSION = "0.8.26";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -871,6 +871,21 @@ function deviceType(n) {
   return iconKey(n.device_type) || suggestedType(n);
 }
 
+// A server may host both workloads. These labels do not identify its guests.
+const HOST_ROLES = [
+  {key:"vm_host", nb:"VM-vert", en:"VM host", color:"#cbb5ff"},
+  {key:"docker_host", nb:"Docker-vert", en:"Docker host", color:"#75dafa"},
+];
+
+function hostRoles(n) {
+  return deviceType(n) === "server" ? HOST_ROLES.filter(r => n[r.key] === true) : [];
+}
+
+function typeLabel(n, nb) {
+  const roles = hostRoles(n).map(r => nb ? r.nb : r.en);
+  return [typeName(deviceType(n),nb), ...roles, deviceLocation(n)].filter(Boolean).join(" · ");
+}
+
 const LOCATION_TYPES = new Set(["camera", "tablet", "ap"]);
 
 function deviceLocation(n) {
@@ -966,8 +981,8 @@ function addressLabel(n, nb) {
 function deviceTitle(n, opts) {
   const previous = !n.ip && n.last_ip_seen && new Date(n.last_ip_seen * 1000).toLocaleString(opts.nb ? "nb-NO" : "en");
   const source = n.ip && n.observed_via?.includes("ARP broadcast") && (opts.nb ? "ARP fra enheten" : "ARP broadcast");
-  const type = typeName(deviceType(n),opts.nb);
-  return `<title>${esc([...new Set([n.name, type, deviceLocation(n), n.model, addressLabel(n,opts.nb), previous, source, n.mac, n.port, n.speed, seenLabel(n,opts.nb)].filter(Boolean))].join(" · "))}</title>`;
+  const type = typeLabel(n,opts.nb);
+  return `<title>${esc([...new Set([n.name, type, n.model, addressLabel(n,opts.nb), previous, source, n.mac, n.port, n.speed, seenLabel(n,opts.nb)].filter(Boolean))].join(" · "))}</title>`;
 }
 
 function switchDetails(node, parent, nb, admin) {
@@ -982,7 +997,7 @@ function switchDetails(node, parent, nb, admin) {
   const fields = [t("Enhet","Device"), t("Enhetstype","Device type"), "IP", "MAC", t("Produsent","Vendor"), "Port", "Status"];
   const rows = devices.map(d => {
     const port = d.port ? d.port + (d.manual_link ? t(" (manuell)"," (manual)") : "") : t("Ukjent","Unknown");
-    const type = [typeName(deviceType(d),nb),deviceLocation(d)].filter(Boolean).join(" · ");
+    const type = typeLabel(d,nb);
     const values = [d.name || d.model || d.ip || d.id, type, addressLabel(d,nb), d.mac, d.vendor, port, seenLabel(d,nb) || states[d.status]];
     return "<tr>" + values.map(v => "<td>" + esc(v || "—") + "</td>").join("") + "</tr>";
   }).join("");
@@ -1043,6 +1058,18 @@ function serverFace(box, opts, detail, color) {
     ? node.drive_bays : 8;
   const trays = driveLayout(bays,units,grilleW,h-20).map(slot => driveTray(slot,opts.nb)).join("");
   const caption = opts.nb ? (bays === 1 ? "diskplass" : "diskplasser") : (bays === 1 ? "drive bay" : "drive bays");
+  const roles = hostRoles(node);
+  const compact = units === 1 && roles.length > 0;
+  const badges = roles.map((role,i) => {
+    const x = compact ? grilleX - 98 : 85 + i * 102;
+    const y = compact ? mid - 10 + (i - (roles.length-1)/2) * 24 : mid - 60;
+    const width = compact ? 84 : 94;
+    return `<g data-host="${role.key}" transform="translate(${x} ${y})">
+      <rect width="${width}" height="20" rx="5" fill="#131b26" stroke="${role.color}" stroke-opacity=".65"/>
+      <text x="${width/2}" y="14" text-anchor="middle" font-family="Arial,sans-serif"
+        font-size="${compact ? 12 : 13}" font-weight="600" fill="${role.color}">${opts.nb ? role.nb : role.en}</text>
+    </g>`;
+  }).join("");
   const ears = [0,1].map(side => {
     const x = side ? w - 18 : 18;
     return `<g transform="translate(${x} 0)">
@@ -1059,7 +1086,8 @@ function serverFace(box, opts, detail, color) {
     ${units > 1 ? `<text x="85" y="${mid+49}" font-family="Arial,sans-serif" font-size="13"
        fill="${faceInk(finish) || "#aec1d3"}">${units}U · ${bays} ${caption}</text>` : ""}
     ${rackIcon(node, 49, mid - 12, faceInk(finish), opts)}
-    ${rackLabels(node, 84, mid, grilleX-94, opts, false, detail, true)}
+    ${rackLabels(node, 84, mid, compact ? 146 : grilleX-94, opts, false, detail, true)}
+    ${badges}
   </svg>`;
 }
 
@@ -1245,6 +1273,7 @@ function editorFields(node, {mounted, vm, manual, kind, hasGrid}) {
     suggested,
     inRack, canMount: !virtual,
     location: !virtual && LOCATION_TYPES.has(type),
+    hosts: type === "server",
     bays: inRack && type === "server" && !hasGrid,
     color: !virtual && (inRack || network || type === "server" || !!node.face_color),
     count: inRack && network,
@@ -1382,6 +1411,11 @@ const STYLES = `
   .tg-advanced label { margin-top:10px; }
   .tg-editbar .tg-pin { display:flex; gap:8px; align-items:center; }
   .tg-editbar .tg-pin input { width:16px; height:16px; margin:0; accent-color:var(--accent); }
+  .tg-editbar .tg-hosts { display:flex; flex-wrap:wrap; gap:8px; }
+  .tg-hosts legend { padding:0 0 6px; font-size:12px; color:var(--muted); }
+  .tg-hosts .tg-pin { flex:1 0 auto; cursor:pointer; padding:9px 10px; color:inherit;
+    border:1px solid var(--edge); border-radius:8px; font-size:13px; }
+  .tg-hosts .tg-pin:has(:checked) { border-color:var(--accent); background:color-mix(in srgb,var(--accent) 9%,transparent); }
   .tg-finish label { flex:1; }
   .tg-finish input[type=color] { width:42px; padding:3px; cursor:pointer; }
   .tg-editbar button { padding:9px 15px; border-radius:8px; font-weight:500; white-space:nowrap; }
@@ -1682,6 +1716,10 @@ class TopographCard extends HTMLElement {
       </div>
       <label>${t("Navn", "Name")}<input name="name" maxlength="96" value="${esc(n.name)}"/></label>
       ${typePicker(n,this._nb())}
+      <fieldset class="tg-hosts">
+        <legend>${t("Serverroller","Server roles")}</legend>
+        ${HOST_ROLES.map(r => `<label class="tg-pin"><input type="checkbox" name="${r.key}" ${n[r.key] ? "checked" : ""}/>${t(r.nb,r.en)}</label>`).join("")}
+      </fieldset>
       ${iconPicker(n,this._nb())}
       <label>${t("Rom eller plassering","Room or location")}<input name="location" maxlength="48" value="${esc(n.location)}"/></label>
       <fieldset class="tg-finish">
@@ -1774,6 +1812,7 @@ class TopographCard extends HTMLElement {
         input.disabled = !active;
       }
       show(form.querySelector(".tg-finish"), fields.color);
+      show(form.querySelector(".tg-hosts"), fields.hosts);
       show(form.querySelector(".tg-route"), !manual);
       show(form.querySelector("[data-manual]"), manual);
       show(form.querySelector("[data-ports]"), fields.wired && !!form.elements.parent.value);
@@ -1785,6 +1824,7 @@ class TopographCard extends HTMLElement {
     };
     picker.onchange = update;
     type.onchange = update;
+    form.querySelector(".tg-hosts").onchange = update;
     for (const input of [room,bays,count]) input.oninput = update;
     form.elements.namedItem("name").oninput = update;
     form.querySelector("[data-mount]").onclick = () => {
@@ -1821,6 +1861,10 @@ class TopographCard extends HTMLElement {
       n = this._item;
     const patch = {};
     if (f.device_type !== undefined && f.device_type !== iconKey(n.device_type)) patch.device_type = f.device_type || null;
+    for (const {key} of HOST_ROLES) {
+      const input = ev.target.elements[key];
+      if (!input.matches(":disabled") && input.checked !== !!n[key]) patch[key] = input.checked || null;
+    }
     if (f.location !== undefined && f.location.trim() !== (n.location || "")) patch.location = f.location.trim() || null;
     if (f.drive_bays !== undefined && (+f.drive_bays || null) !== (n.drive_bays || null)) patch.drive_bays = +f.drive_bays || null;
     if (f.icon !== undefined && f.icon !== iconKey(n.icon)) patch.icon = f.icon || null;
@@ -2034,6 +2078,7 @@ class TopographCard extends HTMLElement {
       if (draft) {
         draft.device_type = fields.device_type.value || null;
         draft.name = fields.namedItem("name").value.trim() || draft.name;
+        for (const {key} of HOST_ROLES) draft[key] = fields[key].checked;
         if (!fields.location.disabled) draft.location = fields.location.value.trim();
         if (!fields.drive_bays.disabled) draft.drive_bays = +fields.drive_bays.value || null;
         if (!fields.count.disabled) draft.port_count = +fields.count.value || null;

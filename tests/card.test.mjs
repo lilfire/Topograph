@@ -779,6 +779,36 @@ check("editor controls follow suggested and selected categories, independent of 
   assert.ok(!T.editorFields({device_type:"server"},{mounted:true,hasGrid:true}).bays);
 });
 
+check("both host roles are available on servers without changing guest filters", () => {
+  const server = {id:"lab",name:"Storage",role:"File server",rack_unit:2,port:"2",link_type:"eth",
+    children:[{id:"guest",name:"Guest",link_type:"virt"}]};
+  const sw = {id:"edge",role:"Switch",rack_unit:1,children:[server]};
+  const tree = {id:"wan",children:[sw]};
+  const opts = {...OPTS,nb:true,show_virtual:false,show_docker:false,rack_units:5};
+  assert.ok(T.editorFields(server,{mounted:false}).hosts);
+  assert.ok(T.editorFields({device_type:"server"},{mounted:true,hasGrid:true}).hosts);
+  assert.ok(!T.editorFields({device_type:"vm"},{mounted:false}).hosts);
+  for (const size of [1,4]) for (const vm of [true,false]) for (const docker of [true,false]) {
+    Object.assign(server,{size_u:size,vm_host:vm,docker_host:docker});
+    const view = T.visibleTree(tree,opts);
+    assert.equal(view.vms,1);
+    assert.equal(view.docker,0);
+    const svg = T.renderRack(view.tree,opts);
+    assert.ok(svg.includes('data-id="lab"') && !svg.includes('data-id="guest"'));
+    assert.equal(svg.includes('data-host="vm_host"'),vm);
+    assert.equal(svg.includes('data-host="docker_host"'),docker);
+    assert.equal(svg.includes("VM-vert"),vm);
+    assert.equal(svg.includes("Docker-vert"),docker);
+    const details = T.switchDetails(sw,tree,false,true);
+    assert.equal(details.includes("VM host"),vm);
+    assert.equal(details.includes("Docker host"),docker);
+  }
+  Object.assign(server,{vm_host:true,docker_host:true,device_type:"tablet"});
+  assert.ok(!T.editorFields(server,{mounted:true}).hosts);
+  assert.ok(!T.renderRack(tree,opts).includes("data-host="));
+  assert.ok(!T.switchDetails(sw,tree,false,true).includes("Docker host"));
+});
+
 check("server bays and room names use only settings for the current type", () => {
   const client = {id:"demo",name:"Demo",rack_unit:1,device_type:"server",drive_bays:12,
     location:"Room <2>",port_count:8};

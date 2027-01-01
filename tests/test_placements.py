@@ -39,6 +39,30 @@ def test_release_without_moving_a_device(rack, key):
     assert saved == expected
 
 
+def test_server_roles_roundtrip_independently_of_placement_and_guest_flag(rack, tg):
+    api, index, saved = rack
+    original = deepcopy(saved)
+    api.update_placements(saved, index, {"node_id": "nas", "vm_host": True, "docker_host": True})
+    m = tg.models
+    mac = "00:00:5e:00:53:05"
+    source = m.DriverResult("edge", hosts=[m.HostEntry(mac, "5")])
+
+    def snapshot():
+        placements = {"00005e005305": saved["nas"]}
+        tree = tg.builder.build_topology([source], placements=placements)
+        [node] = tree.children[0].children
+        assert node.port == "5" and node.rack_unit == 8 and node.is_vm is None
+        return node.to_dict()
+
+    both = snapshot()
+    assert both["vm_host"] and both["docker_host"]
+    api.update_placements(saved, index, {"node_id": "nas", "vm_host": None})
+    one = snapshot()
+    assert "vm_host" not in one and one["docker_host"]
+    api.update_placements(saved, index, {"node_id": "nas", "docker_host": None})
+    assert "docker_host" not in snapshot() and saved == original
+
+
 @pytest.mark.parametrize(("field", "value"), [
     ("face_color", "#0178b2"), ("icon", "camera"), ("device_type", "tablet"),
     ("drive_bays", 12), ("location", "Studio"),

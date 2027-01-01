@@ -162,6 +162,8 @@ class Node:
     image: str | None = None
     icon: str | None = None
     device_type: str | None = None
+    vm_host: bool | None = None
+    docker_host: bool | None = None
     drive_bays: int | None = None
     location: str | None = None
     children: list[Node] = field(default_factory=list)
@@ -201,6 +203,8 @@ class Node:
             "image",
             "icon",
             "device_type",
+            "vm_host",
+            "docker_host",
             "drive_bays",
             "location",
         ):

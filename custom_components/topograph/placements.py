@@ -44,6 +44,8 @@ def update_placements(placements, index, msg):
         "face_color",
         "icon",
         "device_type",
+        "vm_host",
+        "docker_host",
         "drive_bays",
         "location",
         "is_vm",
