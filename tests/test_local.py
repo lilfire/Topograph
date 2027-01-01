@@ -137,6 +137,24 @@ def test_mndp(tg):
     assert tg.local._mndp(packet, "0.0.0.0") is None
 
 
+def test_android_tv_and_cast_share_one_port_in_any_order(tg):
+    m = tg.models
+    mac, ip = "00:00:5e:00:53:01", "192.0.2.10"
+    source = m.DriverResult("edge", hosts=[m.HostEntry(mac, "7")],
+                            leases=[m.LeaseEntry(mac, ip, "Studio")])
+    remote = tg.local._mdns_observation(
+        ip, "_androidtvremote2._tcp.local.", "Lab._androidtvremote2._tcp.local.", {}
+    )
+    cast = tg.local._mdns_observation(
+        ip, "_googlecast._tcp.local.", "Lab._googlecast._tcp.local.", {b"md": b"55PUS1234/12"}
+    )
+    for sightings in ([cast, remote], [remote, cast]):
+        [switch] = tg.builder.build_topology([source], observations=sightings).children
+        [device] = switch.children
+        assert (device.role, device.model, device.port) == ("Android TV", "55PUS1234/12", "7")
+        assert device.name == "Studio"
+
+
 def test_ssdp_sender_uses_transport_metadata_only(tg):
     sender = tg.local._ssdp_sender
     assert sender({"_host": "192.0.2.4"}) == "192.0.2.4"
@@ -163,7 +181,7 @@ def test_ssdp_other_interface_keeps_one_device_on_measured_port(tg, monkeypatch)
         ssdp_st="upnp:rootdevice",
         ssdp_headers={},
         ssdp_location=f"http://{other}/description.xml",
-        upnp={"friendlyName": "Unrelated", "deviceType": "InternetGatewayDevice"},
+        upnp={"friendlyName": "Unrelated", "deviceType": "InternetGatewayDevice", "modelNumber": "Lab-1"},
     )
     listener._ssdp(info, changes.ALIVE)
     assert not listener._records
@@ -194,6 +212,7 @@ def test_ssdp_other_interface_keeps_one_device_on_measured_port(tg, monkeypatch)
     listener._ssdp(info, changes.ALIVE)
     [(updated, _)] = listener._records.values()
     assert updated.ip == ip and updated.name == "Unrelated" and updated.role == "Router"
+    assert updated.model == "Lab-1"
     listener._ssdp(SimpleNamespace(ssdp_usn=info.ssdp_usn), changes.BYEBYE)
     assert not listener._records
 

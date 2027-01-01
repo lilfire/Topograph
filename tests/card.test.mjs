@@ -156,6 +156,35 @@ check("icons use equipment roles and descriptive hints without guessing from a p
   assert.equal((picker.match(/name="icon"/g)||[]).length,27);
 });
 
+check("TV names, model numbers and Android TV announcements outrank weak vendor hints", () => {
+  for (const node of [
+    {name:"StudioTV"}, {name:"GuestRoomTV.local"}, {name:"SmartTV"},
+    {model:"Philips 55PUS1234/12"}, {model:"65OLED805/12"}, {role:"Android TV"},
+  ]) assert.equal(T.suggestedType(node),"tv");
+  assert.equal(T.suggestedType({name:"CCTV"}),"camera");
+  assert.equal(T.suggestedType({name:"tvomanager"}),"unknown");
+  const unit={id:"display",name:"TPVision 5301",vendor:"TPVision Europe B.V",name_from_vendor:true,
+    link_type:"eth",port:"7",mac:"00:00:5e:00:53:01"};
+  const sw={id:"sw",role:"Switch",rack_unit:1,children:[unit]};
+  const tree={id:"wan",children:[sw]};
+  const svg=()=>T.renderGraph(tree,{...OPTS,layout:"rack",nb:true});
+  assert.equal(T.suggestedType(unit),"tv");
+  assert.ok(svg().includes('data-icon="tv"') && svg().includes("Antatt TV"));
+  assert.ok(T.typePicker(unit,false).includes("Automatic · Likely TV"));
+  assert.ok(T.switchDetails(sw,tree,true,false).includes("Antatt TV"));
+  assert.ok(T.editorFields(unit,{mounted:false}).entity);
+  assert.equal(T.suggestedType({...unit,vendor:"Philips"}),"unknown");
+  assert.equal(T.suggestedType({...unit,model:"Soundbar"}),"speaker");
+  assert.equal(T.suggestedType({...unit,model:"Other"}),"unknown");
+  assert.equal(T.suggestedType({...unit,role:"Switch"}),"switch");
+  assert.equal(T.suggestedType({...unit,name:"Kitchen",name_from_vendor:false}),"unknown");
+  unit.role="Android TV";
+  assert.ok(svg().includes('data-icon="tv"') && !svg().includes("Antatt TV"));
+  unit.role=null;
+  unit.device_type="speaker";
+  assert.ok(svg().includes('data-icon="speaker"') && !svg().includes("Antatt TV"));
+});
+
 check("alarm panels have a shield, a localized product name and an optional HA link", () => {
   const device={id:"unit",name:"cu2-lab",product:"verisure-cu2",name_from_vendor:true,port:"8",link_type:"eth"};
   const source={id:"wan",children:[{id:"edge",role:"Switch",rack_unit:1,children:[device]}]};

@@ -445,7 +445,10 @@ def _add_sightings(root: Node, observations: list[Observation]) -> None:
             node.name = node.vendor or node.name or item.name
         if item.model and _generic_name(node, node.model):
             node.model = item.model
-        if not node.role or item.role == "Router":
+        # The same endpoint can announce both Cast and Android TV, in any order.
+        if not node.role or item.role == "Router" or (
+            item.role == "Android TV" and node.role in ("Media player", "Media server")
+        ):
             node.role = item.role
         if item.via not in node.observed_via:
             node.observed_via.append(item.via)

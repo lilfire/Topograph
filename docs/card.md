@@ -63,6 +63,8 @@ Open **Edit rack → select a device → Device type**. **Automatic** shows the 
 
 Topograph suggests **Alarm** and displays a shield for a **Verisure alarm panel** when a `cu2-` hostname matches a Securitas Direct or Verisure MAC vendor in the local registry. The original hostname remains in the tooltip. Custom names, types and icons take priority. For other panels, select **Alarm** manually.
 
+Topograph recognizes **TV** from Android TV Remote announcements, names such as **StudioTV** and Philips PUS or OLED model numbers. An otherwise unidentified TP Vision device with a MAC-derived name appears as **Likely TV** in the tooltip, switch list and type picker. You can select a different type or link a TV to a Home Assistant media player.
+
 **Icon** defaults to **Match device type**. Pick a different symbol to preview it independently of the type. **Save** stores your choices across cards using the same map. **Cancel** discards the preview. To restore automatic selection for both fields, choose **Automatic** under **Device type** and **Match device type** under **Icon**. All icons are bundled with the card.
 
 ### Settings by device type

@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.38";
+const CARD_VERSION = "0.8.39";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -842,8 +842,8 @@ const ICON_HINTS = [
   ["heat-pump", /\b(?:varme ?pumpe(?:n|r)?|heat ?pump)(?=\b|\d)/],
   ["vacuum", /roborock|roomba|vacuum|robotstøvsuger/],
   ["home", /home ?assistant|zigbee|deconz|phoscon|slzb/],
-  ["speaker", /speaker|sonos|audiocast|homepod|google home|nest (?:mini|audio)|høyttaler/],
-  ["tv", /\btv\b|television|chromecast|bravia/],
+  ["speaker", /speaker|soundbar|lydplanke|sonos|audiocast|homepod|google home|nest (?:mini|audio)|høyttaler/],
+  ["tv", /\btv\b|television|chromecast|bravia|\b(?:smart|android|google|webos)tv\b|\b\d{2,3}(?:pus|oled)\d{3,4}(?:\/\d{2})?\b/],
   ["tablet", /tablet|ipad|nettbrett|wall ?display|smart ?mirror/],
   ["watch", /\bwatch\b|smartwatch|galaxy watch/],
   ["phone", /phone|mobil|\bpixel\b|smarttelefon/],
@@ -860,7 +860,7 @@ const ICON_HINTS = [
   ["cloud", /\b(?:internet|internett|wan)\b/],
 ];
 
-function suggestedType(n) {
+function typeHint(n) {
   if (n.guestKind === "docker") return "chip";
   if (n.id === "wan") return "cloud";
   if (vmMatch(n)) return "vm";
@@ -869,9 +869,28 @@ function suggestedType(n) {
   if (Object.hasOwn(primary,role)) return primary[role];
   if (n.autoHost) return "server";
   if (n.product === "verisure-cu2") return "alarm";
-  const hint = [n.model,n.name,role].join(" ").toLowerCase().replace(/[-_]+/g," ");
-  return ICON_HINTS.find(([,pattern]) => pattern.test(hint))?.[0] ||
-    (role === "media player" ? "speaker" : "unknown");
+  if (role === "android tv") return "tv";
+  // Split a camel-case TV suffix before lowering the case, keeping CCTV intact.
+  const hint = [n.model,n.name,role].join(" ").replace(/(\p{Ll})TV(?=$|[\s._-]|\d)/gu,"$1 TV")
+    .toLowerCase().replace(/[-_]+/g," ");
+  return ICON_HINTS.find(([,pattern]) => pattern.test(hint))?.[0];
+}
+
+// TP Vision also makes audio equipment. Only offer a tentative TV suggestion
+// for an unidentified MAC-based label, after checking specific product hints.
+function possibleTV(n) {
+  return n.name_from_vendor && !n.model && !n.children?.length &&
+    (!n.role || n.role === "Media player") && /^tp\s*vision\b/i.test(n.vendor || "");
+}
+
+function suggestedType(n) {
+  return typeHint(n) || (possibleTV(n) ? "tv" :
+    String(n.role || "").toLowerCase() === "media player" ? "speaker" : "unknown");
+}
+
+function suggestionLabel(n, key, nb) {
+  return key === "tv" && possibleTV(n) && !typeHint(n)
+    ? (nb ? "Antatt TV" : "Likely TV") : typeName(key,nb);
 }
 
 function iconKey(value) {
@@ -896,7 +915,9 @@ function hostRoles(n) {
 
 function typeLabel(n, nb) {
   const roles = hostRoles(n).map(r => nb ? r.nb : r.en);
-  return [typeName(deviceType(n),nb), ...roles, deviceLocation(n)].filter(Boolean).join(" · ");
+  const type = deviceType(n);
+  const label = iconKey(n.device_type) ? typeName(type,nb) : suggestionLabel(n,type,nb);
+  return [label, ...roles, deviceLocation(n)].filter(Boolean).join(" · ");
 }
 
 const LOCATION_TYPES = new Set(["tablet", "ap"]);
@@ -1037,7 +1058,7 @@ function typePicker(n, nb) {
   const name = k => typeName(k,nb);
   const keys = Object.keys(ICONS).sort((a,b) => name(a).localeCompare(name(b),nb ? "nb" : "en"));
   return `<label>${nb ? "Enhetstype" : "Device type"}<select name="device_type">
-    <option value="">${nb ? "Automatisk" : "Automatic"} · ${name(suggestedType(n))}</option>
+    <option value="">${nb ? "Automatisk" : "Automatic"} · ${suggestionLabel(n,suggestedType(n),nb)}</option>
     ${keys.map(k => `<option value="${k}" ${selected === k ? "selected" : ""}>${name(k)}</option>`).join("")}
   </select></label>`;
 }
@@ -2515,11 +2536,11 @@ class TopographCard extends HTMLElement {
     };
     let mounted = !!rackBox, manual = !!n.manual_link;
     const picker = form.querySelector(".tg-icons");
-    const previewIcon = (suggested) => {
+    const previewIcon = (suggested,draft) => {
       const selected = form.elements.icon.value;
       const auto = type.value || suggested, key = selected || auto;
       const name = k => typeName(k,this._nb());
-      type.options[0].textContent = t("Automatisk","Automatic") + " · " + name(suggested);
+      type.options[0].textContent = t("Automatisk","Automatic") + " · " + suggestionLabel(draft,suggested,this._nb());
       const autoLabel = t("Følg enhetstype","Match device type") + " · " + name(auto);
       const reset = picker.querySelector("label");
       reset.title = autoLabel;
@@ -2534,6 +2555,7 @@ class TopographCard extends HTMLElement {
     };
     const update = () => {
       const draft = {...n, name:form.elements.namedItem("name").value.trim(), device_type:type.value};
+      if (draft.name !== n.name) draft.name_from_vendor = false;
       const fields = editorFields(draft,{mounted,manual,vm:vm?.value,kind:kind.value,
         hasGrid:!!rackBox?.cells.length && (rackBox.requiresGrid || type.value !== "server")});
       const show = (el, active) => {
@@ -2562,7 +2584,7 @@ class TopographCard extends HTMLElement {
         btn.setAttribute("aria-pressed",String((btn.dataset.mode==="manual") === manual));
       }
       form.dataset.placed = mounted ? "yes" : "no";
-      previewIcon(fields.suggested);
+      previewIcon(fields.suggested,draft);
     };
     picker.onchange = update;
     entity.onchange = update;
