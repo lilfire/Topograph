@@ -169,6 +169,8 @@ Keeping *status* and *identity* on different visual channels is what makes a den
 
 ## Editor
 
+In **Edit rack**, select a device to open its settings over the map. On phones the editor fills the screen. Mounted devices have a live preview under **Rack position**. The action buttons stay visible as you scroll. **Save** returns you to the map. If saving fails, the editor keeps your changes so you can correct them and retry. **Cancel**, the close button or **Escape** discards unsaved changes.
+
 **Rack height (U)** sets the exact number of rows on this card. A device must fit completely inside the rack. Reducing the height leaves saved positions intact and shows out-of-range devices at the sides. Increasing it restores those positions. Side columns can extend above or below the rack.
 
 In edit mode, amber rows mark saved positions for filtered or missing devices. Select an amber row and confirm **Release position** to free it without moving another device. To reuse the space immediately, drop a device on the row or enter its number in the editor. Review the listed positions and select **Release and move**. Cancelling preserves every assignment. The devices keep their names, heights and wiring.

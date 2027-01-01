@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.46";
+const CARD_VERSION = "0.8.47";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -1044,7 +1044,7 @@ function bindEntity(node, id, states) {
 }
 
 function linkAction(node,opts) {
-  return node.linkedEntity && !opts.edit && opts.tap_action !== "none"
+  return opts.edit || (node.linkedEntity && opts.tap_action !== "none")
     ? ' role="button" tabindex="0" aria-haspopup="dialog"' : "";
 }
 
@@ -1508,7 +1508,7 @@ function isServerBox(box) {
   return !box.cells.length && deviceType(box.node) === "server";
 }
 
-function rackBoxMarkup(box, opts) {
+function rackBoxMarkup(box, opts, preview = false) {
   const { node: n, x, y, w, h, cy, cells } = box;
   const server = isServerBox(box);
   const finish = faceColor(n, opts), ink = faceInk(finish);
@@ -1539,7 +1539,9 @@ function rackBoxMarkup(box, opts) {
     ${rackIcon(n, 18, cy - 12, ink || "#175373", opts)}
     ${rackLabels(n, 47, cy, 120, opts, true, detail)}
     ${opts.show_ports ? grid : ""}`;
-  return `<g class="tg-rackdev" data-id="${esc(n.id)}" ${clickable ? 'role="button" tabindex="0" aria-haspopup="dialog"' : linkAction(n,opts)}>${deviceTitle(n,opts)}${face}</g>`;
+  const action = clickable ? ' role="button" tabindex="0" aria-haspopup="dialog"' : linkAction(n,opts);
+  const attrs = preview ? "" : ` data-id="${esc(n.id)}"${action}`;
+  return `<g class="tg-rackdev"${attrs}>${deviceTitle(n,opts)}${face}</g>`;
 }
 
 function flankCardMarkup(b, opts) {
@@ -2057,7 +2059,7 @@ const STYLES = `
     color:var(--primary-text-color,#eff4fb); border:1px solid var(--divider-color,#52606d); border-radius:14px; padding:20px; }
   dialog::backdrop { background:#0009; }
   dialog h3 { margin:4px 0 14px; overflow-wrap:anywhere; }
-  dialog form { float:right; margin-left:12px; }
+  dialog form[method=dialog] { float:right; margin-left:12px; }
   .tg-find { display:flex; align-items:center; gap:12px; clear:both; padding-top:6px; }
   .tg-find input { flex:1; min-width:0; max-width:none; padding:10px 12px; }
   .tg-find output { font-size:14px; font-variant-numeric:tabular-nums; }
@@ -2072,25 +2074,34 @@ const STYLES = `
   .tg-release p { line-height:1.5; }
   .tg-last-link { padding:12px; border-radius:8px; background:var(--secondary-background-color,#111820); }
   .tg-last-link span { display:block; font-size:13px; color:var(--secondary-text-color,#b8c6d3); }
-  dialog div { overflow:auto; margin-top:10px; max-height:50vh; }
+  dialog:not(.tg-editbar) div { overflow:auto; margin-top:10px; max-height:50vh; }
   dialog table { width:100%; border-spacing:0; font-size:14px; text-align:left; }
   dialog th { position:sticky; top:0; background:var(--secondary-background-color,#262e35); }
   dialog td, dialog th { white-space:nowrap; padding:9px; border-bottom:1px solid var(--divider-color,#455262); }
-  .tg-editbar { container-type:inline-size; --accent:var(--primary-color,#03a9d6);
-    --edge:var(--divider-color,#52606c); --muted:var(--secondary-text-color,#a6b5c4); }
+  dialog.tg-editbar { container-type:inline-size; --accent:var(--primary-color,#03a9d6);
+    --edge:var(--divider-color,#52606c); --muted:var(--secondary-text-color,#a6b5c4);
+    padding:0; overflow:hidden; width:min(760px,94vw); max-width:none; max-height:92vh; max-height:92dvh;
+    box-sizing:border-box; box-shadow:0 22px 80px #0006; border-color:var(--edge); }
+  .tg-editbar:has(form[data-placed=yes]) { width:min(1100px,94vw); }
+  .tg-editbar::backdrop { background:#060b12a8; }
   .tg-editbar [hidden] { display:none !important; }
-  .tg-editbar form { max-width:1150px; margin:8px auto 14px; font-size:14px;
-    color:var(--primary-text-color,#eef3f8); background:var(--card-background-color,#191f26);
-    border:1px solid var(--edge); border-radius:14px; overflow:hidden; }
+  .tg-editbar form { margin:0; font-size:14px; color:var(--primary-text-color,#eef3f8);
+    display:flex; flex-direction:column; max-height:calc(92vh - 2px); max-height:calc(92dvh - 2px); }
   .tg-editbar header,.tg-actions,.tg-identity,.tg-group-title,.tg-finish { display:flex; align-items:center; gap:10px; }
-  .tg-editbar header { padding:14px 18px; justify-content:space-between; border-bottom:1px solid var(--edge);
+  .tg-editbar header { flex:none; padding:14px 18px; justify-content:space-between; border-bottom:1px solid var(--edge);
     background:color-mix(in srgb,var(--accent) 5%,transparent); }
   .tg-identity { min-width:0; }
   .tg-identity svg { flex:none; padding:8px; border-radius:10px; background:color-mix(in srgb,var(--accent) 13%,transparent); }
-  .tg-identity div { min-width:0; overflow-wrap:anywhere; }
-  .tg-identity strong { font-size:16px; font-weight:600; }
+  .tg-identity div { min-width:0; }
+  .tg-identity :is(strong,small) { display:block; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; }
+  .tg-identity strong { font-size:17px; font-weight:600; }
   .tg-editbar small { display:block; font-size:13px; color:var(--muted); line-height:1.5; overflow-wrap:anywhere; }
-  .tg-editbar .tg-sections { display:grid; grid-template-columns:repeat(auto-fit,minmax(265px,1fr)); padding:18px 0; }
+  .tg-editbar .tg-sections { display:grid; grid-template-columns:repeat(auto-fit,minmax(265px,1fr)); padding:18px 0;
+    overflow:auto; min-height:0; overscroll-behavior:contain; }
+  .tg-preview { background:#10151b; padding:8px; border-radius:8px; }
+  .tg-preview:empty { display:none; }
+  .tg-preview > svg { display:block; width:100%; max-height:24vh; }
+  .tg-preview .tg-rackdev { cursor:default; }
   .tg-editbar section { min-width:0; padding:0 20px; display:grid; gap:13px; align-content:start; }
   .tg-editbar section+section { border-left:1px solid var(--edge); }
   .tg-group-title { min-height:24px; justify-content:space-between; font-weight:600; }
@@ -2176,24 +2187,44 @@ const STYLES = `
   .tg-finish input[type=color] { width:42px; padding:3px; cursor:pointer; }
   .tg-editbar button { padding:9px 15px; border-radius:8px; font-weight:500; white-space:nowrap; }
   .tg-editbar button[type=submit] { color:var(--text-primary-color,#fff); background:var(--accent); border-color:transparent; }
-  .tg-actions { flex-wrap:wrap; }
-  .tg-actions button[data-forget] { color:var(--error-color,#ff8079); background:transparent; border-color:currentColor; }
+  .tg-editbar button[data-dismiss] { display:grid; place-items:center; flex:none; background:none; border:0;
+    width:38px; height:38px; padding:0; border-radius:50%; color:var(--muted); }
+  .tg-editbar button[data-dismiss]:hover { color:inherit; background:var(--secondary-background-color,#262e35); }
+  .tg-editbar footer { flex:none; padding:12px 18px; border-top:1px solid var(--edge); }
+  .tg-actions { flex-wrap:wrap; justify-content:flex-end; }
+  .tg-actions button[data-forget] { margin-right:auto; color:var(--error-color,#ff8079); background:transparent; border-color:currentColor; }
+  .tg-form-status:not(:empty) { font-size:13px; padding:0 0 10px; overflow-wrap:anywhere; max-height:15vh; overflow:auto; color:var(--error-color,#ff9696); }
+  [aria-busy=true] .tg-form-status { color:var(--muted); }
+  .tg-editbar form[aria-busy=true] button { opacity:.65; }
   .tg-editbar .tg-link { border:none; background:transparent; padding:4px 0; font-size:13px; color:var(--accent); }
   .tg-editbar .tg-link:hover { text-decoration:underline; }
   .tg-modes { display:flex; padding:3px; gap:4px; border:1px solid var(--edge); border-radius:10px; }
   .tg-modes button { flex:1; max-width:none; border:none; background:transparent; padding:7px; color:var(--muted); }
   .tg-modes button[aria-pressed=true] { background:color-mix(in srgb,var(--accent) 17%,transparent); color:var(--primary-text-color,#fff); }
   .tg-route { border-left:2px solid var(--accent); padding:1px 10px; overflow-wrap:anywhere; }
-  @container (max-width: 835px) {
-    .tg-editbar .tg-sections { grid-template-columns:1fr; padding:0 16px; }
+  @container (max-width: 880px) {
+    .tg-editbar [data-placed=yes] .tg-sections { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .tg-editbar [data-placed=yes] .tg-sections > section:last-child { grid-column:1/-1; border:0; padding-top:18px; }
+  }
+  @container (max-width: 620px) {
+    .tg-editbar form[data-placed] .tg-sections { grid-template-columns:1fr; padding:0 16px; }
     .tg-editbar section { padding:14px 0; }
     .tg-editbar section+section { border-left:0; border-top:1px solid var(--edge); }
-    .tg-editbar header { padding:12px 16px; flex-wrap:wrap; }
+    .tg-editbar header { padding:12px 16px; }
+    .tg-editbar footer { padding:10px 12px max(10px,env(safe-area-inset-bottom)); }
   }
   @container (max-width: 490px) {
-    .tg-actions { width:100%; }
-    .tg-actions button { flex:1; }
+    .tg-actions { gap:7px; }
+    .tg-editbar .tg-actions button { padding:10px; flex:1; }
     .tg-editbar .tg-pair { gap:8px; }
+  }
+  @media (max-width:640px) {
+    dialog.tg-editbar, dialog.tg-editbar:has(form[data-placed=yes]) {
+      width:100%; height:100vh; height:100dvh; max-height:none; border:0; border-radius:0; margin:0; }
+    .tg-editbar form { height:100%; max-height:none; }
+    .tg-editbar .tg-sections { flex:1; align-content:start; }
+    .tg-editbar header { padding-top:max(12px,env(safe-area-inset-top)); }
+    .tg-editbar input,.tg-editbar select { font-size:16px; }
   }
   input, select, button { background:var(--secondary-background-color,#262e35); border:1px solid var(--divider-color,#7a889a); color:var(--primary-text-color,#eff4fb); font:inherit; max-width:240px; border-radius:6px; padding:7px; }
   button { cursor:pointer; }
@@ -2302,6 +2333,7 @@ class TopographCard extends HTMLElement {
 
   disconnectedCallback() {
     this._drag = null;
+    if (this._bar?.open) this._closeEditor(false);
     if (this._unsub) {
       this._unsub();
       this._unsub = null;
@@ -2360,9 +2392,10 @@ class TopographCard extends HTMLElement {
     if (this._built) return;
     this.shadowRoot.innerHTML = `<style>${STYLES}</style><ha-card>
       <div class="tg-summary"></div><div class="tg-loading" role="status"></div><div class="tg-access"></div>
-      <div class="tg-editbar"></div><div role="status" class="tg-status"></div>
-      <div class="tg-wrap"></div><div class="tg-footer"></div><div class="tg-key"></div></ha-card>
+      <div class="tg-wrap"></div><div role="status" class="tg-status"></div>
+      <div class="tg-footer"></div><div class="tg-key"></div></ha-card>
       <dialog aria-labelledby="tg-switch-title"></dialog>
+      <dialog class="tg-editbar" aria-labelledby="tg-edit-title"></dialog>
       <dialog class="tg-release" aria-labelledby="tg-release-title"></dialog>`;
     const root = this.shadowRoot;
     this._summaryBar = root.querySelector(".tg-summary");
@@ -2378,6 +2411,10 @@ class TopographCard extends HTMLElement {
       }
     });
     this._bar.addEventListener("submit", (ev) => this._saveForm(ev));
+    this._bar.addEventListener("cancel", ev => {
+      ev.preventDefault();
+      if (!this._bar.querySelector("form[aria-busy=true]")) this._closeEditor();
+    });
     this._wrap.addEventListener("pointerdown", (ev) => this._onPointerDown(ev));
     this._wrap.addEventListener("pointermove", (ev) => this._onPointerMove(ev));
     this._wrap.addEventListener("pointerup", (ev) => this._finish(ev));
@@ -2429,18 +2466,19 @@ class TopographCard extends HTMLElement {
     if (ev.target.closest("[data-toggle]")) {
       this._suppressClick = 0;
       this._edit = !this._editing();
-      this._bar.replaceChildren();
+      if (this._bar.open) this._closeEditor(false);
       this._notice.textContent = "";
       this._render(true);
       return;
     }
-    if (ev.target.closest("[data-close]")) {
-      this._bar.replaceChildren();
-      this._render(true);
+    if (this._bar.contains(ev.target)) {
+      if (ev.target.closest("[data-close],[data-dismiss]")) return this._closeEditor();
+      const slot = Number(ev.target.closest("[data-bay]")?.dataset.bay);
+      if (slot) this._bar.querySelector("form").bayEditor.focus(slot);
       return;
     }
     const id = ev.target.closest("[data-id]")?.dataset.id;
-    if (!id || this._drag || Date.now() < this._suppressClick) return;
+    if (!id || this._drag || (ev.type === "click" && Date.now() < this._suppressClick)) return;
     const slot = Number(ev.target.closest("[data-bay]")?.dataset.bay);
     if (this._editing()) return this._inspect(id,slot);
     if (this._config.tap_action !== "none") {
@@ -2475,12 +2513,19 @@ class TopographCard extends HTMLElement {
     }
   }
 
+  _closeEditor(refresh = true) {
+    const id = this._item?.id;
+    this._bar.close();
+    this._bar.replaceChildren();
+    this._item = null;
+    if (!refresh) return;
+    this._render(true);
+    const origin = [...this._wrap.querySelectorAll("[data-id]")].find(el => el.dataset.id === id);
+    (origin || this.shadowRoot.querySelector("[data-toggle]"))?.focus({preventScroll:true});
+  }
+
   _inspect(id,slot) {
-    if (this._item?.id === id && this._bar.querySelector("form")) {
-      if (slot) return this._bar.querySelector("form").bayEditor.focus(slot);
-      this._bar.scrollIntoView({block:"nearest"});
-      return;
-    }
+    if (this._bar.open) return;
     const t = (no, en) => this._t(no, en);
     const entries = flatten(this._visibleTree, true);
     const item = entries.find((e) => e.node.id === id);
@@ -2520,13 +2565,11 @@ class TopographCard extends HTMLElement {
     this._bar.innerHTML = `<form>
       <header>
         <div class="tg-identity"><svg width="24" height="24" aria-hidden="true">${rackIcon(n,0,0)}</svg>
-          <div><strong>${esc(n.name || n.ip || n.id)}</strong>${address ? `<small>${esc(address)}</small>` : ""}</div>
+          <div><strong id="tg-edit-title">${esc(n.name || n.ip || n.id)}</strong>${address ? `<small title="${esc(address)}">${esc(address)}</small>` : ""}</div>
         </div>
-        <div class="tg-actions">
-          <button type="button" data-forget hidden>${t("Glem enhet","Forget device")}</button>
-          <button type="button" data-close>${t("Avbryt","Cancel")}</button>
-          <button type="submit">${t("Lagre","Save")}</button>
-        </div>
+        <button autofocus type="button" data-dismiss aria-label="${t("Lukk","Close")}">
+          <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
       </header>
       <div class="tg-sections">
       <section>
@@ -2612,6 +2655,7 @@ class TopographCard extends HTMLElement {
       <div class="tg-group-title">${t("Rackplassering","Rack position")}
         <button type="button" class="tg-link" data-unmount>${t("Ta ut av rack","Remove from rack")}</button>
       </div>
+      <div class="tg-preview"></div>
       <fieldset class="tg-pair">
         <label>${t("Plass (U)", "Rack U")}<input name="unit" type="number" required min="1" max="${total}" value="${shownUnit || ""}"/></label>
         <label>${t("Høyde (U)", "Height (U)")}<input name="size" type="number" required min="1" max="60" value="${n.size_u || 1}"/></label>
@@ -2676,6 +2720,14 @@ class TopographCard extends HTMLElement {
       </fieldset>
       </section>
       </div>
+      <footer>
+        <div class="tg-form-status" role="status"></div>
+        <div class="tg-actions">
+          <button type="button" data-forget hidden>${t("Glem enhet","Forget device")}</button>
+          <button type="button" data-close>${t("Avbryt","Cancel")}</button>
+          <button type="submit">${t("Lagre","Save")}</button>
+        </div>
+      </footer>
     </form>`;
     this._item = n;
     this._notice.textContent = "";
@@ -2882,8 +2934,8 @@ class TopographCard extends HTMLElement {
     };
     this._initialRackUnit = shownUnit;
     update();
+    this._bar.showModal();
     if (slot && form.bayEditor.active) return form.bayEditor.focus(slot);
-    this._bar.scrollIntoView({ block: "nearest" });
   }
 
   _saveForm(ev) {
@@ -2925,7 +2977,7 @@ class TopographCard extends HTMLElement {
     } else if (f.unit !== undefined &&
         (f.pin || unit !== this._initialRackUnit || size !== (n.size_u || 1))) {
       if (unit && unit + size - 1 > this._layout.rack.totalU) {
-        this._notice.textContent = this._t("Enheten får ikke plass i racket.", "The device extends beyond the rack.");
+        ev.target.querySelector(".tg-form-status").textContent = this._t("Enheten får ikke plass i racket.", "The device extends beyond the rack.");
         return;
       }
       patch.rack_unit = unit;
@@ -2941,7 +2993,7 @@ class TopographCard extends HTMLElement {
       const wired = ["eth", "fiber"].includes(f.kind);
       const port = wired ? f.port?.trim() : "", peer = wired ? f.peer?.trim() : "";
       if (!port && wired) {
-        this._notice.textContent = this._t(
+        ev.target.querySelector(".tg-form-status").textContent = this._t(
           "Oppgi port på valgt enhet.",
           "Enter a port on the selected device.",
         );
@@ -2955,11 +3007,9 @@ class TopographCard extends HTMLElement {
       }
     } else if (n.manual_link) patch.link = null;
     if (!Object.keys(patch).length) {
-      this._bar.replaceChildren();
-      this._render(true);
-      return;
+      return this._closeEditor();
     }
-    this._sendPlacement(n.id, patch);
+    this._sendPlacement(n.id, patch, ev.target);
   }
 
   _onPointerDown(ev) {
@@ -3049,6 +3099,11 @@ class TopographCard extends HTMLElement {
       !!node.last_seen && this._forgettable?.[node.id] === node.last_seen;
   }
 
+  _editorBusy(form, busy) {
+    form.setAttribute("aria-busy", String(busy));
+    for (const el of form.querySelectorAll("header, .tg-sections, .tg-actions")) el.inert = busy;
+  }
+
   async _forgetDevice(node, form) {
     if (!this._canForget(node)) return;
     const t = (no,en) => this._t(no,en);
@@ -3061,23 +3116,24 @@ class TopographCard extends HTMLElement {
         "Remove the last known connection from the map. Saved settings are kept. The device will reappear if detected again.")}</p>`;
     if (!await this._confirmAction(title,content,t("Glem enhet","Forget device"),true)) return;
     const changed = t("Enheten er oppdatert. Ingen historikk ble slettet.","The device changed. No history was deleted.");
+    if (!this._bar.contains(form)) return;
+    const notice = form.querySelector(".tg-form-status");
     if (!this._canForget(node)) {
-      this._notice.textContent = changed;
+      notice.textContent = changed;
       return;
     }
     const msg = {type:"topograph/forget_device",node_id:node.id,last_seen:node.last_seen};
     if (this._config.entry_id) msg.entry_id = this._config.entry_id;
-    const button = form.querySelector("[data-forget]");
-    button.disabled = true;
-    this._notice.textContent = t("Fjerner siste tilkobling…","Removing last connection…");
+    this._editorBusy(form,true);
+    notice.textContent = t("Fjerner siste tilkobling…","Removing last connection…");
     try {
       await this._hass.connection.sendMessagePromise(msg);
-      if (this._bar.contains(form)) this._bar.replaceChildren();
+      if (this._bar.contains(form)) this._closeEditor();
       this._notice.textContent = t("Siste tilkobling er fjernet. Enheten kan oppdages på nytt.",
         "Last connection removed. The device can be discovered again.");
     } catch (e) {
-      button.disabled = false;
-      this._notice.textContent = e.code === "device_changed" ? changed :
+      this._editorBusy(form,false);
+      notice.textContent = e.code === "device_changed" ? changed :
         t("Kunne ikke glemme enheten. Prøv igjen.","Could not forget the device. Try again.");
     }
   }
@@ -3108,7 +3164,7 @@ class TopographCard extends HTMLElement {
     return dialog.returnValue === "confirm";
   }
 
-  async _sendPlacement(id, patch) {
+  async _sendPlacement(id, patch, form = null) {
     const msg = { type: "topograph/set_placement", node_id: id, ...patch };
     if (this._config.entry_id) msg.entry_id = this._config.entry_id;
     if (patch.rack_unit && this._reserved?.length) {
@@ -3122,18 +3178,22 @@ class TopographCard extends HTMLElement {
         msg.release = Object.fromEntries(conflicts.map(c => [c.id, c.slot]));
       }
     }
-    this._notice.textContent = this._t("Lagrer…", "Saving…");
+    if (form && !this._bar.contains(form)) return;
+    const notice = form ? form.querySelector(".tg-form-status") : this._notice;
+    if (form) this._editorBusy(form,true);
+    notice.textContent = this._t("Lagrer…", "Saving…");
     try {
       await this._hass.connection.sendMessagePromise(msg);
       this._notice.textContent = patch.clear_reservation
         ? this._t("Rackplassen er frigjort.", "Rack position released.") : this._t("Lagret", "Saved");
-      if (!patch.clear_reservation) this._bar.replaceChildren();
+      if (form && this._bar.contains(form)) this._closeEditor();
     } catch (e) {
+      if (form) this._editorBusy(form,false);
       const occupied = /^U(\d+) is occupied$/.exec(e.message);
       const reason = occupied ? this._t(`U${occupied[1]} er opptatt.`, e.message) :
         e.message === "Rack positions changed" ? this._t("Rackplasseringene er endret. Prøv igjen.", e.message) :
           e.message || e.code || "";
-      this._notice.textContent = this._t("Kunne ikke lagre. ", "Save failed. ") + reason;
+      notice.textContent = this._t("Kunne ikke lagre. ", "Save failed. ") + reason;
     }
   }
 
@@ -3147,6 +3207,7 @@ class TopographCard extends HTMLElement {
     const cfg = { ...this._config, edit: this._editing(), expanded: this._expanded, nb: this._nb(),
       neighborsOpen: this._wrap.querySelector(".tg-neighbors")?.open };
     const rack = cfg.layout === "rack";
+    if (!cfg.edit && this._bar.open) this._closeEditor(false);
     const form = this._bar.querySelector("form");
     const fields = form?.elements;
     if (form) form.querySelector("[data-forget]").hidden = !this._canForget(this._item);
@@ -3235,9 +3296,16 @@ class TopographCard extends HTMLElement {
         ${pending.map((n) => `<div>${esc(n.name)} · ${esc(n.ip)} · ${esc(n.access_driver)}</div>`).join("")}
         <a href="/config/integrations">${t("Gi lesetilgang under Oppdaget i Home Assistant", "Grant read access under Discovered in Home Assistant")}</a></details>`;
     } else access.replaceChildren();
-    if (!rack) this._bar.replaceChildren();
     this._boxes = rack ? [...this._layout.rackBoxes, ...this._layout.flankBoxes,
       ...unlocated.map(node => ({node}))] : [];
+    if (form) {
+      // Keep the dashboard still while the dialog previews the edited face.
+      const box = this._layout.rackBoxes.find(b => b.node.id === this._item.id);
+      const preview = form.querySelector(".tg-preview");
+      preview.innerHTML = box && form.dataset.placed === "yes"
+        ? `<svg viewBox="-2 ${box.y+box.inset-2} ${box.w+4} ${box.h-2*box.inset+4}">${rackBoxMarkup(box,cfg,true)}</svg>` : "";
+      return;
+    }
     const conflicts = this._layout?.conflicts.size;
     const overflow = this._layout?.overflow.size;
     const outside = overflow ? t(

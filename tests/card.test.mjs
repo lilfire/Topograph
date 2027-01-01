@@ -385,6 +385,44 @@ check("zero front bays keeps the server face while clearing restores eight trays
   }
 });
 
+check("rack and side devices can open the editor by keyboard even with tap actions off", () => {
+  const tree = {id:"wan",children:[{id:"rack",rack_unit:1,children:[{id:"client",port:"1"}]}]};
+  const svg = T.renderRack(tree,{...OPTS,edit:true,tap_action:"none"});
+  for (const id of ["rack","client"]) {
+    assert.ok(svg.includes(`data-id="${id}" role="button" tabindex="0" aria-haspopup="dialog"`));
+  }
+});
+
+{
+  const status = {}, actions = {};
+  const form = {
+    querySelector:selector=>selector === ".tg-form-status" ? status : null,
+    querySelectorAll:()=>[actions],
+    setAttribute(key,value){ this[key]=value; },
+  };
+  let closed = 0;
+  const card = Object.assign(Object.create(T.TopographCard.prototype), {
+    _hass:{language:"nb",connection:{async sendMessagePromise(){ throw new Error("U7 is occupied"); }}},
+    _config:{}, _notice:{}, _bar:{contains:f=>f === form}, _closeEditor(){ closed++; },
+  });
+  await card._sendPlacement("server",{rack_unit:7},form);
+  check("a failed save keeps the dialog editable and shows the error inside it", () => {
+    assert.equal(closed,0);
+    assert.match(status.textContent,/U7 er opptatt/);
+    assert.equal(actions.inert,false);
+    assert.equal(form["aria-busy"],"false");
+    assert.equal(card._notice.textContent,undefined);
+  });
+  card._hass.connection.sendMessagePromise = async()=>{};
+  const retry = card._sendPlacement("server",{rack_unit:8},form);
+  assert.equal(actions.inert,true);
+  await retry;
+  check("the editor closes after a successful retry", () => {
+    assert.equal(closed,1);
+    assert.equal(card._notice.textContent,"Lagret");
+  });
+}
+
 check("disk entity values stay on the right server and slot, with escaped labels", () => {
   const tree={id:"wan",children:[1,2].map(i=>({
     id:"storage"+i,rack_unit:i*4-3,size_u:4,device_type:"server",drive_bays:16,
