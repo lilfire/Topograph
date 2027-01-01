@@ -198,6 +198,44 @@ def test_ssdp_other_interface_keeps_one_device_on_measured_port(tg, monkeypatch)
     assert not listener._records
 
 
+def test_generic_dhcp_names_use_prefix_owner_and_preserve_manual_names(tg, monkeypatch):
+    m = tg.models
+    monkeypatch.setattr(tg.builder, "lookup_vendor", lambda mac: "Demo Industrial Ltd" if mac else None)
+    macs = ["00:00:5e:00:53:01", "00:00:5e:00:53:02"]
+    ap = m.DriverResult(
+        "ap", wifi=[m.WifiEntry(mac, "radio") for mac in macs],
+        leases=[m.LeaseEntry(mac, f"192.0.2.{i}", "espressif") for i, mac in enumerate(macs, 1)],
+    )
+    a, b = tg.builder.build_topology([ap], observations=[]).children[0].children
+    assert a.name == "Demo 5301" and b.name == "Demo 5302"
+    assert a.vendor == "Demo Industrial Ltd" and a.to_dict()["name_from_vendor"]
+    tree = tg.builder.build_topology([ap], observations=[], placements={a.id: {"name": "Lab"}})
+    renamed = tree.children[0].children[0]
+    assert renamed.name == "Lab" and "name_from_vendor" not in renamed.to_dict()
+
+
+def test_product_announcements_beat_generic_dhcp_in_either_order(tg):
+    m = tg.models
+    mac, ip = "a0:20:a6:00:00:01", "192.0.2.10"
+    sw = m.DriverResult("sw", hosts=[m.HostEntry(mac, "1")],
+                        leases=[m.LeaseEntry(mac, ip, "ESP_000001")])
+    esp = tg.local._mdns_observation(
+        ip, "_esphomelib._tcp.local.", "esp._esphomelib._tcp.local.",
+        {b"friendly_name": b"Lab meter", b"project_name": b"Demo.Power"},
+    )
+    product = m.Observation(ip, "SSDP", vendor="Demo")
+    for observations in ([esp, product], [product, esp]):
+        item = tg.builder.build_topology([sw], observations=observations).children[0].children[0]
+        assert item.name == "Lab meter" and item.model == "Demo.Power"
+        assert item.vendor == "Demo" and item.port == "1" and not item.name_from_vendor
+    model = m.Observation(ip, "SSDP", model="Smart meter")
+    item = tg.builder.build_topology([sw], observations=[model]).children[0].children[0]
+    assert item.name == "Smart meter"
+    sw.leases[0].hostname = "Workshop"
+    item = tg.builder.build_topology([sw], observations=[esp]).children[0].children[0]
+    assert item.name == "Workshop"
+
+
 def test_merge_without_inventing_ports(tg):
     m = tg.models
     mac = "00:00:5e:00:53:01"

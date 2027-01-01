@@ -1,5 +1,4 @@
-# Curated OUI prefixes (prefix,vendor). Not the full IEEE registry — drop the
-# official oui.csv here to replace it. prefix = first 3 MAC octets (6 hex).
+# Short display names (prefix,vendor). Other prefixes use the aiooui registry.
 4C5E0C,MikroTik
 48A98A,MikroTik
 64D154,MikroTik
@@ -51,7 +50,6 @@ B8D4E7,Aruba
 70106F,Hewlett-Packard
 001B21,Intel
 3CFDFE,Intel
-94C691,Intel
 A088B4,Intel
 7C5CF8,Intel
 B827EB,Raspberry Pi
@@ -69,12 +67,10 @@ ACBC32,Apple
 DCA904,Apple
 0012FB,Samsung
 5C0A5B,Samsung
-342387,Samsung
 8C7712,Samsung
 F4F5D8,Google
 546009,Google
 1CF29A,Google
-DAA119,Google
 240AC4,Espressif
 30AEA4,Espressif
 84CCA8,Espressif
@@ -88,7 +84,6 @@ ECFABC,Espressif
 005056,VMware
 001C14,VMware
 000569,VMware
-525400,QEMU/KVM
 00155D,Microsoft Hyper-V
 001132,Synology
 9009D0,Synology

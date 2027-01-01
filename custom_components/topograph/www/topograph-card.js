@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.30";
+const CARD_VERSION = "0.8.31";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -1009,7 +1009,7 @@ function bindEntity(node, id, states) {
   if (!matchesEntity(deviceType(node),id) || !states?.[id] || node.role === "Switch") return;
   node.linkedEntity = id;
   const name = states[id].attributes?.friendly_name;
-  if (name && (!node.name || [node.id,node.mac,node.ip].includes(node.name))) node.entityName = name;
+  if (name && (node.name_from_vendor || !node.name || [node.id,node.mac,node.ip].includes(node.name))) node.entityName = name;
 }
 
 function linkAction(node,opts) {
@@ -1111,7 +1111,7 @@ function deviceTitle(n, opts) {
   const previous = !n.ip && n.last_ip_seen && new Date(n.last_ip_seen * 1000).toLocaleString(opts.nb ? "nb-NO" : "en");
   const source = n.ip && n.observed_via?.includes("ARP broadcast") && (opts.nb ? "ARP fra enheten" : "ARP broadcast");
   const type = typeLabel(n,opts.nb);
-  return `<title>${esc([...new Set([n.entityName || n.name, type, n.linkedEntity, n.model, addressLabel(n,opts.nb), previous, source, n.mac, n.port, n.speed, seenLabel(n,opts.nb)].filter(Boolean))].join(" · "))}</title>`;
+  return `<title>${esc([...new Set([n.entityName || n.name, type, n.linkedEntity, n.vendor, n.model, addressLabel(n,opts.nb), previous, source, n.mac, n.port, n.speed, seenLabel(n,opts.nb)].filter(Boolean))].join(" · "))}</title>`;
 }
 
 function switchDetails(node, parent, nb, admin) {
@@ -2011,7 +2011,7 @@ class TopographCard extends HTMLElement {
       (rackBox && !isServerBox(rackBox) ? "#d8dee5" : "#232a32");
     const total = this._layout.rack.totalU;
     const shownUnit = rackBox ? Math.round(rackBox.y / this._layout.rack.pitch) + 1 : null;
-    const address = [n.ip, n.model, n.mac].find(v=>v && v!==(n.name || n.ip || n.id));
+    const address = [...new Set([n.ip || n.mac,n.vendor,n.model].filter(v=>v && v!==(n.name || n.ip || n.id)))].join(" · ");
     const kindNames = [["eth","Ethernet"],["fiber","Fiber"],["wifi","Wi-Fi"],["virt","VM"]];
     const wired = parent && ["eth", "fiber"].includes(n.link_type);
     const detected = !n.manual_link && parent ? label(item.parent) : null;
@@ -2495,7 +2495,9 @@ class TopographCard extends HTMLElement {
       const draft = all.find(n => n.id === cfg.iconPreview.id);
       if (draft) {
         draft.device_type = fields.device_type.value || null;
-        draft.name = fields.namedItem("name").value.trim() || draft.name;
+        const name = fields.namedItem("name").value.trim();
+        if (name && name !== draft.name) draft.name_from_vendor = false;
+        draft.name = name || draft.name;
         for (const {key} of HOST_ROLES) draft[key] = fields[key].checked;
         if (!fields.location.disabled) draft.location = fields.location.value.trim();
         if (!fields.drive_bays.disabled) draft.drive_bays = fields.drive_bays.value === "" ? null : fields.drive_bays.valueAsNumber;

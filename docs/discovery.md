@@ -38,7 +38,9 @@ The topology view groups devices with unknown physical links separately. A manag
 | Wireless registration | RouterOS `/interface/wifi/registration-table`, CAPsMAN | Wi-Fi client → AP, band |
 | Neighbours | LLDP-MIB, RouterOS `/ip/neighbor` | switch ↔ switch uplinks |
 | ARP (fallback only) | SNMP `ipNetToMedia`, RouterOS `/ip/arp` | MAC → IP when no DHCP |
-| OUI | bundled `oui.csv` | MAC → vendor |
+| OUI | local `aiooui` registry and bundled short names | MAC prefix → network hardware vendor |
+
+Topograph looks up vendor prefixes locally. The prefix owner can be the manufacturer of a network module. The device's own product announcements can provide a more specific name, model or manufacturer. A generic DHCP name such as `espressif` yields to those details. When only a manufacturer is known, the map uses its name and the final four MAC digits. Names saved in the editor take priority. Randomized addresses do not identify a manufacturer.
 
 ## Discovery confidence
 

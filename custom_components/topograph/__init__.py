@@ -39,7 +39,7 @@ from .discovery import create_driver
 from .discovery.local import LocalDiscovery
 from .frontend import async_register_card
 from .history import PortHistory
-from .oui import _oui_table
+from .oui import _oui_table, async_load_vendors
 from .websocket_api import async_register_websocket
 
 _LOGGER = logging.getLogger(__name__)
@@ -67,6 +67,8 @@ CONFIG_SCHEMA = vol.Schema(
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Stash the optional YAML override layer for entries to pick up."""
     domain_conf = config.get(DOMAIN) or {}
+    await hass.async_add_executor_job(_oui_table)
+    await async_load_vendors()
     hass.data[_YAML_KEY] = {
         CONF_OVERRIDES: domain_conf.get(CONF_OVERRIDES, []),
         CONF_MANUAL_NODES: domain_conf.get(CONF_MANUAL_NODES, []),
@@ -94,7 +96,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if platform == PLATFORM_LOCAL
         else [create_driver(hass, platform, dict(entry.data))]
     )
-    await hass.async_add_executor_job(_oui_table)
     coordinator = TopographCoordinator(
         hass,
         drivers,

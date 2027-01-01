@@ -36,7 +36,7 @@ Topograph/
 - **Fail soft**: a source error greys a subtree, never crashes setup.
 
 ### Tests
-Run the Python suite with `python -m pip install pytest "pysnmp>=7.1.27,<8" cryptography` followed by `python -m pytest tests/ -q`. The SNMP tests start a temporary agent on loopback and exercise v2c and v3 without connecting to network equipment.
+Run the Python suite with `python -m pip install pytest "aiooui>=0.1.5,<0.2" "librouteros>=4.2.2,<5" "pysnmp>=7.1.27,<8" cryptography` followed by `python -m pytest tests/ -q`. The SNMP tests start a temporary agent on loopback and exercise v2c and v3 without connecting to network equipment.
 
 - Ship fixtures (recorded API/SNMP dumps) per driver.
 - Unit-test `builder.py` against fixture tables → expected tree.

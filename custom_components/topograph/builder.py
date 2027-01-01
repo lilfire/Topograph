@@ -270,6 +270,9 @@ def build_topology(
                 )
             )
 
+    for node in root.walk():
+        if node is not root and node.link_type != "virt":
+            _finish_name(node)
     apply_overrides(root, overrides, manual_nodes, placements)
     return root
 
@@ -370,6 +373,39 @@ def _downstream_switches(root: Node, sources: dict[str, Node], results: list[Dri
                 switch.children.append(member)
 
 
+_GENERIC = re.compile(
+    r"(?:unknown|unnamed|device|espressif(?: inc\.?)?|esp(?:32|8266|home)?)(?:[-_ ][0-9a-f]{4,12})?(?:\.local\.?)?",
+    re.IGNORECASE,
+)
+
+
+def _generic_name(node: Node, name: str | None) -> bool:
+    """A bare vendor, address or firmware placeholder can yield to a product name."""
+    return (
+        not name or name in (node.mac, node.ip)
+        or name.casefold() == (node.vendor or "").casefold()
+        or bool(_GENERIC.fullmatch(name))
+    )
+
+
+def _finish_name(node: Node) -> None:
+    """Resolve display fallbacks before applying explicit names."""
+    node.vendor = node.vendor or lookup_vendor(node.mac)
+    if not _generic_name(node, node.name):
+        return
+    if node.model and not _generic_name(node, node.model):
+        node.name = node.model
+    elif node.vendor:
+        node.name_from_vendor = True
+        node.name = node.vendor
+        if key := mac_to_id(node.mac):
+            # Fit a stable, recognisable suffix even on narrow Wi-Fi cards.
+            label = node.vendor if len(node.vendor) <= 15 else node.vendor.split()[0].rstrip(",.")
+            node.name = f"{label} {key[-4:].upper()}"
+    elif not node.name:
+        node.name = node.model or node.role or node.ip or node.mac
+
+
 def _add_sightings(root: Node, observations: list[Observation]) -> None:
     """Prefer authenticated port data and coalesce announcements by MAC or IP."""
     by_mac = {n.mac: n for n in root.walk() if n.mac}
@@ -390,10 +426,17 @@ def _add_sightings(root: Node, observations: list[Observation]) -> None:
         if node.mac:
             by_mac[node.mac] = node
         by_ip[item.ip] = node
-        if item.name and node.name in (None, node.mac, node.ip, node.vendor):
+        generic = _generic_name(node, node.name)
+        # Device announcements can identify the product behind a Wi-Fi module.
+        if item.vendor and (not node.vendor or node.vendor == lookup_vendor(node.mac)):
+            node.vendor = item.vendor
+        node.vendor = node.vendor or lookup_vendor(node.mac)
+        if generic and item.name and not _generic_name(node, item.name):
             node.name = item.name
-        node.model = node.model or item.model
-        node.vendor = node.vendor or item.vendor or lookup_vendor(node.mac)
+        elif generic:
+            node.name = node.vendor or node.name or item.name
+        if item.model and _generic_name(node, node.model):
+            node.model = item.model
         if not node.role or item.role == "Router":
             node.role = item.role
         if item.via not in node.observed_via:
@@ -505,6 +548,8 @@ def _norm(mac: str | None) -> str | None:
 
 def _apply_fields(node: Node, data: dict) -> None:
     """Copy settable fields from a config dict onto a node."""
+    if data.get("name") is not None:
+        node.name_from_vendor = False
     for key in _SETTABLE:
         if key in data and data[key] is not None:
             setattr(node, key, data[key])

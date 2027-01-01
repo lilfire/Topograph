@@ -3,10 +3,8 @@
 The builder joins tables on MAC, so every driver and the builder must agree on
 one canonical form: lowercase, colon-separated, e.g. ``00:00:5e:00:53:ab``.
 
-Vendor lookup reads an optional bundled ``oui.csv`` (``prefix,vendor`` with a
-6-hex-digit prefix) if present. M1 ships without the full IEEE registry, so the
-lookup degrades to ``None`` when the file is absent — nodes simply carry no
-vendor until the registry is bundled (tracked for a later milestone).
+Use short display names for familiar hardware and aiooui's local IEEE table
+for other globally assigned prefixes. No address leaves Home Assistant.
 """
 
 from __future__ import annotations
@@ -17,10 +15,30 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+import aiooui
+
 _LOGGER = logging.getLogger(__name__)
 
 _OUI_PATH = Path(__file__).parent / "oui.csv"
 _HEX_ONLY = re.compile(r"[^0-9a-fA-F]")
+_ALIASES = {
+    "routerboard.com": "MikroTik",
+    "espressif inc.": "Espressif",
+    "espressif systems (shanghai) co., ltd.": "Espressif",
+    "apple, inc.": "Apple",
+    "ubiquiti inc": "Ubiquiti",
+    "intel corporate": "Intel",
+    "raspberry pi trading ltd": "Raspberry Pi",
+    "raspberry pi (trading) ltd": "Raspberry Pi",
+}
+
+
+async def async_load_vendors() -> None:
+    """Load the packaged registry off the event loop before building a map."""
+    try:
+        await aiooui.async_load()
+    except (OSError, ValueError, RuntimeError):
+        _LOGGER.warning("Cannot load MAC registry, using bundled short names only")
 
 
 def normalize_mac(mac: str | None) -> str | None:
@@ -62,9 +80,21 @@ def _oui_table() -> dict[str, str]:
 
 
 def lookup_vendor(mac: str | None) -> str | None:
-    """Return the manufacturer for a MAC's OUI prefix, or ``None``."""
+    """Return the MAC prefix owner, which can be the network module maker."""
     canonical = normalize_mac(mac)
-    if not canonical:
+    if not canonical or canonical == "00:00:00:00:00:00":
         return None
     prefix = canonical.replace(":", "")[:6]
-    return _oui_table().get(prefix)
+    if prefix == "525400":  # Known virtual NIC convention, not an IEEE assignment.
+        return "QEMU/KVM"
+    if int(prefix[:2], 16) & 3:
+        return None
+    if short := _oui_table().get(prefix):
+        return short
+    try:
+        owner = aiooui.get_vendor(canonical)
+    except RuntimeError:  # Registry unavailable during setup.
+        return None
+    if not owner or owner.casefold() in {"private", "ieee registration authority", "icann, iana department"}:
+        return None
+    return _ALIASES.get(owner.casefold(), owner)

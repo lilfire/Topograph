@@ -854,6 +854,10 @@ check("entity shortcuts preserve network identity, connectivity and custom names
     assert.ok(svg.includes('data-id="client" role="button"') && !svg.includes("<camera>"));
     assert.ok(!render(tree,{...OPTS,tap_action:"none"}).includes('data-id="client" role="button"'));
   }
+  const fallback={id:"lab",name:"Demo A1B2",name_from_vendor:true,vendor:"Demo Industrial",device_type:"camera"};
+  T.bindEntity(fallback,id,states);
+  assert.equal(fallback.entityName,n.entityName);
+  assert.ok(T.renderRack({id:"wan",children:[fallback]},OPTS).includes("Demo Industrial"));
   const renamed={name:"Manual label",device_type:"camera"};
   T.bindEntity(renamed,id,states);
   assert.ok(!renamed.entityName && renamed.linkedEntity===id);

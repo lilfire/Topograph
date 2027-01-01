@@ -12,7 +12,8 @@ Everything resolves to a single **topology tree** of nodes. The root is the WAN/
 | `name` | DHCP hostname / override | Display name. |
 | `ip` | DHCP / ARP | IPv4 (or list). |
 | `mac` | bridge/FDB | Canonical MAC. |
-| `vendor` | OUI | Manufacturer from MAC prefix. |
+| `vendor` | mDNS, SSDP, OUI | Advertised manufacturer or the registered owner of the network interface prefix. |
+| `name_from_vendor` | builder | True when the name is a fallback label. A linked entity can supply a friendlier display name. |
 | `model` | driver / override | Hardware model where known. |
 | `parent` | builder | Parent node `id`. |
 | `port` | bridge/FDB | Port on the parent this node uses (e.g. `ether7`, `24`). |

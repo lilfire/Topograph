@@ -77,6 +77,28 @@ def _mac(value: str) -> str | None:
     return mac
 
 
+def _mdns_observation(ip: str, service: str, instance: str, properties: dict) -> Observation:
+    """Read advertised product details instead of a generic service instance."""
+    kind = service.split(".")[0]
+    name = _label(instance.removesuffix("." + service))
+    model = _label(properties.get(b"model"))
+    if kind == "_esphomelib":
+        name = _label(properties.get(b"friendly_name")) or name
+        model = _label(properties.get(b"project_name")) or model
+    elif kind == "_googlecast":
+        name = _label(properties.get(b"fn")) or name
+    if kind in ("_hap", "_googlecast"):
+        model = model or _label(properties.get(b"md"))
+    return Observation(
+        ip,
+        "mDNS-SNMP" if kind == "_snmp" else "mDNS",
+        name=name,
+        model=model,
+        vendor=_label(properties.get(b"manufacturer")),
+        role=_SERVICES.get(kind),
+    )
+
+
 def _arp_sender(data: bytes, addr: tuple) -> tuple[str, str] | None:
     """Accept only an inbound Ethernet broadcast request from its stated sender."""
     if len(addr) < 5 or addr[2] != 1 or len(data) != _ARP_REQUEST.size:  # PACKET_BROADCAST
@@ -375,17 +397,7 @@ class LocalDiscovery(asyncio.DatagramProtocol):
             return
         for address in info.parsed_addresses(IPVersion.V4Only):
             if ip := _address(address):
-                self._store(
-                    key,
-                    Observation(
-                        ip,
-                        "mDNS-SNMP" if service.startswith("_snmp.") else "mDNS",
-                        name=_label(name.removesuffix("." + service)),
-                        model=_label(info.properties.get(b"model")),
-                        vendor=_label(info.properties.get(b"manufacturer")),
-                        role=_SERVICES.get(service.split(".")[0]),
-                    ),
-                )
+                self._store(key, _mdns_observation(ip, service, name, info.properties))
                 break
 
     async def async_collect(self) -> list[Observation]:

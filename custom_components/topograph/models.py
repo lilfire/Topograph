@@ -166,6 +166,7 @@ class Node:
     docker_host: bool | None = None
     drive_bays: int | None = None
     location: str | None = None
+    name_from_vendor: bool = False
     children: list[Node] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
@@ -215,6 +216,8 @@ class Node:
             data["children"] = [child.to_dict() for child in self.children]
         if self.pending:
             data["pending"] = True
+        if self.name_from_vendor:
+            data["name_from_vendor"] = True
         if self.rack_hidden:
             data["rack_hidden"] = True
         if self.manual_link:

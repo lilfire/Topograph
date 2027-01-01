@@ -9,6 +9,7 @@ those modules import and run in plain CI without the HA test harness.
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import pathlib
 import sys
@@ -76,6 +77,7 @@ def tg() -> SimpleNamespace:
     const = _load("const", "const.py")
     models = _load("models", "models.py")
     oui = _load("oui", "oui.py")
+    asyncio.run(oui.async_load_vendors())
     builder = _load("builder", "builder.py")
     _load("discovery.base", "discovery/base.py")
     local = _load("discovery.local", "discovery/local.py")
