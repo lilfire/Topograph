@@ -149,6 +149,7 @@ class Node:
     # on every node so the rack layout can read them once populated.
     rack_unit: int | None = None
     size_u: int | None = None
+    face_color: str | None = None
     port_count: int | None = None
     manual_link: bool = False
     rack_hidden: bool = False
@@ -157,7 +158,7 @@ class Node:
     pending: bool = False
     image: str | None = None
     icon: str | None = None
-    children: list["Node"] = field(default_factory=list)
+    children: list[Node] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialise to the JSON shape the sensor attribute and card expect.
@@ -186,6 +187,7 @@ class Node:
             "rack_unit",
             "is_vm",
             "size_u",
+            "face_color",
             "port_count",
             "access_driver",
             "image",

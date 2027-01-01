@@ -41,6 +41,7 @@ def update_placements(placements, index, msg):
     current = dict(placements.get(node_id, {}))
     fields = {
         "rack_hidden",
+        "face_color",
         "is_vm",
         "rack_unit",
         "size_u",

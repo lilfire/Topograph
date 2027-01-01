@@ -24,6 +24,11 @@ def test_advertised_hp_switch_and_forwarding_table(tg):
     root = tg.builder.build_topology([core], observations=[])
     [switch] = root.children[0].children
     assert switch.role == "Switch" and switch.name == switch.model == "HP 1810-48G"
+    painted = tg.builder.build_topology(
+        [core], observations=[], placements={switch.id: {"face_color": "#20252a"}}
+    )
+    assert painted.children[0].children[0].to_dict()["face_color"] == "#20252a"
+    assert "face_color" not in switch.to_dict()
     assert switch.port == uplink and switch.peer_port is None
     assert switch.port_count == 48 and suggested_driver(switch) == "snmp"
     [client] = switch.children

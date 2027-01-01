@@ -408,6 +408,7 @@ _SETTABLE = (
     "peer_port",
     "rack_unit",
     "rack_hidden",
+    "face_color",
     "is_vm",
     "size_u",
     "port_count",

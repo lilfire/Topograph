@@ -142,6 +142,27 @@ check("rack placement + port cells + PoE", () => {
   assert.ok(tagsBalanced(svg, "svg") && tagsBalanced(svg, "g"));
 });
 
+check("face colors follow the selected device and preserve port and status colors", () => {
+  const hp = {id:"hp",name:"Switch",model:"HP 1810-48G",rack_unit:1,role:"Switch",
+    status:"up",port_count:48,children:[{id:"client",port:"2",link_type:"eth",status:"up"}]};
+  const tree = {id:"wan",children:[hp,{id:"gw",name:"Router",role:"Router",rack_unit:2,port_count:8}]};
+  const render = preview => T.renderRack(tree,{...OPTS,preview});
+  const auto = render();
+  assert.ok(auto.includes('fill="#343c45"') && auto.includes('fill="url(#tg-silver)"'));
+  assert.ok(auto.includes('fill="#ffffff">HP 1810-48G</text>'));
+  assert.ok(auto.includes('fill="#ffffff" font-size="9"'));
+  const preview = render({id:"hp",color:"#fffdd0"});
+  assert.ok(preview.includes('fill="#fffdd0"') && preview.includes('fill="#000000">HP 1810-48G</text>'));
+  assert.ok(preview.includes('fill="#000000" font-size="9"'));
+  assert.equal(render(),auto);
+  hp.face_color="#FFFDD0";
+  assert.equal(render(),preview);
+  assert.equal(render({id:"hp",color:null}),auto);
+  assert.equal((preview.match(/stroke="#2ed573"/g)||[]).length,(auto.match(/stroke="#2ed573"/g)||[]).length);
+  hp.face_color='red" onclick="bad';
+  assert.equal(render(),auto);
+});
+
 check("server panels stay inside the faceplate even with wide cable lanes", () => {
   for (const size of [1, 2, 4]) {
     const storage = {id:"storage", name:"Example storage server", ip:"192.0.2.4",

@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.18";
+const CARD_VERSION = "0.8.19";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -768,7 +768,28 @@ function clipped(value, limit) {
   return esc(chars.length > limit ? chars.slice(0, limit - 1).join("") + "…" : chars.join(""));
 }
 
-function rackIcon(node, x, y) {
+const GRAPHITE = "#343c45";
+
+function validFaceColor(value) {
+  return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : null;
+}
+
+function faceColor(node, opts) {
+  const hp = /\b(?:J9660A|V?1810-48G)\b/i.test(node.model || "");
+  const value = opts?.preview && opts.preview.id === node.id ? opts.preview.color : node.face_color;
+  return validFaceColor(value) || (hp ? GRAPHITE : null);
+}
+
+function faceInk(hex) {
+  if (!hex) return null;
+  const [r,g,b] = hex.slice(1).match(/../g).map(pair => {
+    const c = parseInt(pair,16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126*r + 0.7152*g + 0.0722*b > 0.179 ? "#000000" : "#ffffff";
+}
+
+function rackIcon(node, x, y, ink = null) {
   const hint = [node.role, node.name, node.model].join(" ").toLowerCase();
   const d = /camera|kamera|cam\b/.test(hint)
     ? "M2 7h13v10H2z M15 10l7-4v12l-7-4"
@@ -781,10 +802,11 @@ function rackIcon(node, x, y) {
           : /phone|mobile|tablet/.test(hint)
             ? "M6 2h12v20H6z M10 19h4"
             : "M2 4h20v13H2z M12 17v4M7 21h10";
-  return `<path transform="translate(${x} ${y})" d="${d}" stroke="#25c4ee" fill="none" stroke-width="1.8" stroke-linejoin="round"/>`;
+  return `<path transform="translate(${x} ${y})" d="${d}" stroke="${ink || "#25c4ee"}" fill="none" stroke-width="1.8" stroke-linejoin="round"/>`;
 }
 
 function rackLabels(node, x, y, width, opts, light = false, detail = "", server = false) {
+  const ink = faceInk(faceColor(node, opts));
   const name = (light && node.model && /^(switch|router)$/i.test(node.name) ? node.model : node.name) || node.ip || node.id;
   const sub = [node.ip, node.model, node.mac, node.vendor].find((t) => t && t !== name);
   const port = server && /^\d+$/.test(node.port) ? "Port " + node.port : node.port;
@@ -800,7 +822,7 @@ function rackLabels(node, x, y, width, opts, light = false, detail = "", server 
     lines
       .map(
         (line, i) => `<text x="1" y="${31 + (i - (lines.length - 1) / 2) * 15}" font-family="Arial,sans-serif"
-      font-size="${server ? (i ? 13 : 16) : (i ? 12 : 14)}" font-weight="${i ? 400 : 700}" fill="${light ? "#152332" : i ? "#aec1d3" : "#f4f7fc"}">${clipped(line, Math.floor(width / (i ? 7 : server ? 9 : 8)))}</text>`,
+      font-size="${server ? (i ? 13 : 16) : (i ? 12 : 14)}" font-weight="${i ? 400 : 700}" fill="${ink || (light ? "#152332" : i ? "#aec1d3" : "#f4f7fc")}">${clipped(line, Math.floor(width / (i ? 7 : server ? 9 : 8)))}</text>`,
       )
       .join("") +
     "</svg>"
@@ -851,6 +873,7 @@ function switchDetails(node, parent, nb, admin) {
 function serverFace(box, opts, detail, color) {
   // Work in chassis coordinates. The extra space in a rack row belongs to cables.
   const {node, w, inset} = box;
+  const finish = faceColor(node, opts);
   const h = box.h - 2 * inset, mid = h / 2;
   const grilleX = 334, grilleW = w - grilleX - 54;
   const trays = Array.from({length:8}, (_,i) => {
@@ -872,29 +895,35 @@ function serverFace(box, opts, detail, color) {
     </g>`;
   }).join("");
   return `<svg class="tg-server" y="${box.y + inset}" width="${w}" height="${h}" overflow="hidden">
-    <rect x="1" y="1" width="${w-2}" height="${h-2}" rx="5" fill="url(#tg-dark)" stroke="${color}" stroke-opacity=".65" stroke-width="1.5" stroke-dasharray="${box.suggested ? "6 4" : "none"}"/>
+    <rect x="1" y="1" width="${w-2}" height="${h-2}" rx="5" fill="${finish || "url(#tg-dark)"}" stroke="${color}" stroke-opacity=".65" stroke-width="1.5" stroke-dasharray="${box.suggested ? "6 4" : "none"}"/>
     ${ears}
     <rect x="${grilleX-4}" y="6" width="${grilleW+8}" height="${h-12}" rx="4" fill="#0b1015" stroke="#414b55"/>
     ${trays}
-    ${rackIcon(node, 49, mid - 12)}
+    ${rackIcon(node, 49, mid - 12, faceInk(finish))}
     ${rackLabels(node, 84, mid, grilleX-94, opts, false, detail, true)}
   </svg>`;
 }
 
+function isServerBox(box) {
+  return !box.cells.length && ((box.node.size_u || 1) > 1 || box.node.role === "File server");
+}
+
 function rackBoxMarkup(box, opts) {
   const { node: n, x, y, w, h, cy, cells } = box;
-  const server = !cells.length && ((n.size_u || 1) > 1 || n.role === "File server");
+  const server = isServerBox(box);
+  const finish = faceColor(n, opts), ink = faceInk(finish);
   const color = STATUS_COLOR[n.status] || STATUS_FALLBACK;
   const grid = cells
     .map((c) => {
       const lit = c.links.length > 0;
       const label = c.short;
       const active = c.links.some(n => n.status === "up");
-      const stroke = active ? STATUS_COLOR.up : lit ? STATUS_COLOR[c.links[0].status] || STATUS_FALLBACK : "#52606d";
+      const stroke = active ? STATUS_COLOR.up : lit ? STATUS_COLOR[c.links[0].status] || STATUS_FALLBACK :
+        ink === "#ffffff" ? "#8493a3" : "#52606d";
       return `<g data-socket="${esc(c.links.map(n => n.id).join(" "))}"><title>${esc(c.label)} ${esc(c.links.map((n) => n.name || n.ip).join(", "))}</title>
       <rect x="${c.x - c.width / 2}" y="${c.y - 8}" width="${c.width}" height="16" rx="1" fill="#17202b" stroke="${stroke}" stroke-width="${lit ? 2 : 1}"/>
       <path d="M${c.x - 4} ${c.y - 5}h8" stroke="${active ? "#63ee8a" : "#525c64"}" stroke-width="2"/>
-      <text x="${c.x}" y="${c.y + (c.bottom ? 17 : -10)}" fill="#162632" font-size="9" text-anchor="middle">${esc(label)}</text>
+      <text x="${c.x}" y="${c.y + (c.bottom ? 17 : -10)}" fill="${ink || "#162632"}" font-size="9" text-anchor="middle">${esc(label)}</text>
       ${c.links.some((n) => n.poe) ? `<circle cx="${c.x + 6}" cy="${c.y - 6}" r="2.5" fill="#ffd32a"/>` : ""}</g>`;
     })
     .join("");
@@ -905,7 +934,7 @@ function rackBoxMarkup(box, opts) {
     clickable ? total + (opts.nb ? (total === 1 ? " enhet · Vis" : " enheter · Se alle") :
     (total === 1 ? " device · View" : " devices · View")) : "";
   const face = server ? serverFace(box, opts, detail, color) : `
-    <rect x="0" y="${y + box.inset}" width="${w}" height="${h - box.inset * 2}" rx="4" stroke="${color}" stroke-width="1.5" stroke-dasharray="${box.suggested ? "6 4" : "none"}" fill="url(#tg-silver)"/>
+    <rect x="0" y="${y + box.inset}" width="${w}" height="${h - box.inset * 2}" rx="4" stroke="${color}" stroke-width="1.5" stroke-dasharray="${box.suggested ? "6 4" : "none"}" fill="${finish || "url(#tg-silver)"}"/>
     <rect x="10" y="${cy - 13}" width="4" height="26" rx="2" fill="${color}"/>
     ${rackLabels(n, 20, cy, 147, opts, true, detail)}
     ${opts.show_ports ? grid : ""}`;
@@ -913,14 +942,15 @@ function rackBoxMarkup(box, opts) {
 }
 
 function flankCardMarkup(b, opts) {
+  const finish = faceColor(b.node, opts);
   const n = b.node,
     stroke = b.conflict || b.overflow ? "#ffc442" : STATUS_COLOR[n.status] || STATUS_FALLBACK;
   const detail = b.overflow ? "U" + n.rack_unit + (opts.nb ? " · utenfor rack" : " · outside rack") :
     b.conflict ? "U" + n.rack_unit + (opts.nb ? " · konflikt" : " · conflict") :
     n.access_driver ? "● " + n.access_driver + " · login" : "";
   return `<g class="tg-node" data-id="${esc(n.id)}">${deviceTitle(n,opts)}
-    <rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="8" fill="#191d23" stroke="${stroke}" stroke-width="1.6"/>
-    ${rackIcon(n, b.x + 10, b.cy - 12)}
+    <rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="8" fill="${finish || "#191d23"}" stroke="${stroke}" stroke-width="1.6"/>
+    ${rackIcon(n, b.x + 10, b.cy - 12, faceInk(finish))}
     ${rackLabels(b.h < 50 ? {...n, port:null, speed:null, band:null, link_type:null} : n, b.x + 43, b.cy, b.w - 48, opts, false, detail)}</g>`;
 }
 
@@ -1113,6 +1143,8 @@ const STYLES = `
   .tg-editbar form { display:flex; flex-wrap:wrap; gap:8px; padding:10px; align-items:end; }
   .tg-editbar label { display:grid; gap:4px; font-size:12px; }
   .tg-editbar strong { width:100%; }
+  .tg-finish { display:flex; align-items:end; gap:4px; }
+  .tg-finish input[type=color] { width:38px; height:34px; padding:2px; cursor:pointer; }
   input, select, button { background:var(--secondary-background-color,#262e35); border:1px solid var(--divider-color,#7a889a); color:var(--primary-text-color,#eff4fb); font:inherit; max-width:240px; border-radius:6px; padding:7px; }
   button { cursor:pointer; }
   button:hover {border-color:var(--primary-color,#2a98c0);}
@@ -1315,6 +1347,7 @@ class TopographCard extends HTMLElement {
     }
     if (ev.target.closest("[data-close]")) {
       this._bar.replaceChildren();
+      this._render(true);
       return;
     }
     const id = ev.target.closest("[data-id]")?.dataset.id;
@@ -1350,9 +1383,26 @@ class TopographCard extends HTMLElement {
       .filter((v) => !exclude.has(v.id))
       .sort((a, b) => (a.rack_unit || 99) - (b.rack_unit || 99));
     const label = (v) => [v.name, v.ip !== v.name ? v.ip : null].filter(Boolean).join(" · ") || v.id;
+    const presets = [
+      ["", t("Automatisk","Automatic")], [GRAPHITE,t("Grafitt","Graphite")],
+      ["#17191d",t("Svart","Black")], ["#c6cdd4",t("Sølv","Silver")],
+      ["#fafafa",t("Hvit","White")], ["#1b3959",t("Mørkeblå","Navy")],
+      ["custom",t("Egen farge","Custom")],
+    ];
+    const savedColor = validFaceColor(n.face_color);
+    const preset = !savedColor ? "" : presets.some(([v])=>v===savedColor) ? savedColor : "custom";
+    const rackBox = this._layout.rackBoxes.find(b => b.node.id === id);
+    const defaultColor = faceColor({...n, face_color:null}) ||
+      (rackBox && !isServerBox(rackBox) ? "#d8dee5" : "#232a32");
     this._bar.innerHTML = `<form>
       <strong>${esc(label(n))}</strong>
       <label>${t("Navn", "Name")}<input name="name" maxlength="96" value="${esc(n.name)}"/></label>
+      <div class="tg-finish">
+        <label>${t("Frontfarge","Faceplate color")}<select name="finish">
+          ${presets.map(([v,title])=>`<option value="${v}" ${v===preset ? "selected" : ""}>${title}</option>`).join("")}
+        </select></label>
+        <input type="color" name="paint" aria-label="${t("Egen frontfarge","Custom faceplate color")}" value="${savedColor || defaultColor}"/>
+      </div>
       ${!n.children?.length && n.link_type !== "virt" && !n.access_driver && !n.pending && !["Switch", "Router", "Access point"].includes(n.role) ?
         `<label>${t("Enhetstype", "Device type")}<select name="vm">
           <option value="">${t("Automatisk", "Automatic")}${vmMatch({...n,is_vm:null}) ? " (VM)" : ""}</option>
@@ -1380,6 +1430,16 @@ class TopographCard extends HTMLElement {
       <button type="button" data-close>${t("Avbryt", "Cancel")}</button>
     </form>`;
     this._item = n;
+    const {finish, paint} = this._bar.querySelector("form").elements;
+    finish.onchange = () => {
+      if (finish.value !== "custom") paint.value = finish.value || defaultColor;
+      this._render(true);
+    };
+    paint.oninput = () => {
+      finish.value = "custom";
+      this._render(true);
+    };
+    this._render(true);
     this._bar.scrollIntoView({ block: "nearest" });
   }
 
@@ -1387,15 +1447,18 @@ class TopographCard extends HTMLElement {
     ev.preventDefault();
     const f = Object.fromEntries(new FormData(ev.target)),
       n = this._item;
-    const patch = { rack_unit: +f.unit || null, size_u: +f.size, port_count: +f.count || null };
-    if (patch.rack_unit && patch.rack_unit + patch.size_u - 1 > this._layout.rack.totalU) {
-      if (patch.rack_unit !== n.rack_unit || patch.size_u !== (n.size_u || 1)) {
+    const patch = {};
+    const unit = +f.unit || null, size = +f.size, count = +f.count || null;
+    const finish = f.finish ? f.paint : null;
+    if (finish !== validFaceColor(n.face_color)) patch.face_color = finish;
+    if (count !== (n.port_count || null)) patch.port_count = count;
+    if (unit !== (n.rack_unit || null) || size !== (n.size_u || 1)) {
+      if (unit && unit + size - 1 > this._layout.rack.totalU) {
         this._notice.textContent = this._t("Enheten får ikke plass i racket.", "The device extends beyond the rack.");
         return;
       }
-      // A smaller view should still allow unrelated edits to a saved device.
-      delete patch.rack_unit;
-      delete patch.size_u;
+      patch.rack_unit = unit;
+      patch.size_u = size;
     }
     if (patch.rack_unit) patch.rack_hidden = null;
     if (f.vm !== undefined) {
@@ -1411,10 +1474,18 @@ class TopographCard extends HTMLElement {
         );
         return;
       }
-      patch.link = { parent: f.parent, type: f.kind };
-      if (f.port.trim()) patch.link.port = f.port.trim();
-      if (f.peer.trim()) patch.link.peer_port = f.peer.trim();
+      if (!n.manual_link || f.parent !== n.parent || f.kind !== n.link_type ||
+          f.port.trim() !== (n.port || "") || f.peer.trim() !== (n.peer_port || "")) {
+        patch.link = { parent: f.parent, type: f.kind };
+        if (f.port.trim()) patch.link.port = f.port.trim();
+        if (f.peer.trim()) patch.link.peer_port = f.peer.trim();
+      }
     } else if (n.manual_link) patch.link = null;
+    if (!Object.keys(patch).length) {
+      this._bar.replaceChildren();
+      this._render(true);
+      return;
+    }
     this._sendPlacement(n.id, patch);
   }
 
@@ -1562,6 +1633,10 @@ class TopographCard extends HTMLElement {
     if (!force && stamp.every((v, i) => v === this._stamp?.[i])) return;
     this._stamp = stamp;
     const rack = cfg.layout === "rack";
+    const fields = this._bar.querySelector("form")?.elements;
+    if (rack && cfg.edit && fields?.finish) {
+      cfg.preview = {id:this._item.id, color:fields.finish.value ? fields.paint.value : null};
+    }
     const t = (no, en) => this._t(no, en);
     const { tree, docker, vms } = visibleTree(this._tree, cfg);
     this._reserved = cfg.reserved = rack && cfg.edit

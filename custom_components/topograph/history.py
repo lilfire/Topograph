@@ -97,7 +97,9 @@ class PortHistory:
                 if ip and ip not in by_ip:
                     node.ip = ip
                 saved = placements.get(key, {})
-                for field in ("name", "rack_unit", "rack_hidden", "size_u", "is_vm", "port_count"):
+                for field in (
+                    "name", "rack_unit", "rack_hidden", "size_u", "is_vm", "port_count", "face_color",
+                ):
                     if field in saved:
                         setattr(node, field, saved[field])
             if node.name in (None, node.ip, node.mac, node.vendor):

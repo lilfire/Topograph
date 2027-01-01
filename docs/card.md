@@ -57,6 +57,10 @@ To correct a classification, enable **Show virtual machines (VMs)** to reveal hi
 
 The Docker filter matches leaf devices whose MAC is `02:42` followed by the four bytes of their IPv4 address. For an unplaced address seen only in passive address tables, the first three matching IPv4 bytes also qualify. On a measured Ethernet port, a changed last byte also qualifies if the endpoint is unnamed, unplaced, only has passive address data and at least two distinct exact Docker matches share its port and prefix. Explicitly wired devices and management suggestions remain available. This is a heuristic. Containers with other MAC formats stay visible. Turn on **Show likely Docker containers** in the visual editor to restore hidden devices. The filter is local to each card. It leaves sensor data, placements, and discovery intact.
 
+## Device colours
+
+In **Edit rack**, select a device and choose **Faceplate color**. Select a preset or use the colour picker to preview a custom colour. **Save** applies the choice to this device across cards using the same map. **Cancel** discards the preview. **Automatic** restores the default finish, including graphite for the HP 1810-48G. Text and port numbers adjust for contrast. Status borders and cables keep their original colours.
+
 ## Readability features
 
 - **Big, legible text decoupled from rack scale** — scaling the rack down no longer shrinks labels into unreadability.

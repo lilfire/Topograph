@@ -39,6 +39,16 @@ def test_release_without_moving_a_device(rack, key):
     assert saved == expected
 
 
+def test_face_color_is_independent_of_position_and_link(rack):
+    api, index, saved = rack
+    before = deepcopy(saved)
+    msg = {"node_id": "container", "face_color": "#0178b2"}
+    api.update_placements(saved, index, msg)
+    assert saved["container"] == {**before["container"], "face_color": "#0178b2"}
+    api.update_placements(saved, index, {**msg, "face_color": None})
+    assert saved == before
+
+
 @pytest.mark.parametrize("change", ["reappeared", "moved", "resized", "other_edit"])
 def test_release_only_rejects_stale_or_mixed_requests(rack, change):
     api, index, saved = rack
