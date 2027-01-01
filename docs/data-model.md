@@ -22,7 +22,7 @@ Everything resolves to a single **topology tree** of nodes. The root is the WAN/
 | `speed` | driver | Negotiated link speed (`1G`, `100M`…). |
 | `link_type` | builder | `eth` \| `fiber` (legacy) \| `wifi` \| `virt` \| `unknown`. |
 | `medium` | wired ports | Detected `copper`, `fiber`, `dac` or `unknown`. Omitted when neither end reports a medium. |
-| `medium_override` | placement | Optional medium selected for the device. Leaves port discovery intact. |
+| `medium_override` | placement | Cable medium set for the upstream jack in `cable_media`, falling back to a legacy device override. Leaves port discovery intact. |
 | `poe` | driver | PoE delivered on this port (bool / watts). |
 | `status` | driver | `up` \| `down` \| `warn`. |
 | `discovery` | builder | `resolved` \| `inferred` \| `manual` \| `stale`. |

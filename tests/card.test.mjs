@@ -18,7 +18,7 @@ const cardPath = path.join(
 const src = readFileSync(cardPath, "utf8");
 const patched =
   src +
-  "\n;globalThis.__tg = { serviceGrid, serverLayout, mapSummary, rackLegend, renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails, guestDetails, filterGuests, visibleTree, hiddenReservations, editorFields, suggestedType, deviceType, typePicker, iconPicker, driveLayout, entityChoices, entityOptions, bindEntity, TopographCard, DEFAULTS };";
+  "\n;globalThis.__tg = { serviceGrid, serverLayout, mapSummary, rackLegend, nearbyCables, renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails, guestDetails, filterGuests, visibleTree, hiddenReservations, editorFields, suggestedType, deviceType, typePicker, iconPicker, driveLayout, entityChoices, entityOptions, bindEntity, TopographCard, DEFAULTS };";
 
 const sandbox = {
   HTMLElement: class {},
@@ -383,6 +383,26 @@ check("zero front bays keeps the server face while clearing restores eight trays
     server.drive_bays = null;
     assert.equal((render().match(/data-bay=/g)||[]).length,8);
   }
+});
+
+check("select the nearest live wired path and offer other cables in reach", () => {
+  const wire = (y,extra={})=>({points:[[0,y],[50,y]],node:{link_type:"eth",port:"1",...extra}});
+  const cables=[wire(0),wire(4),wire(3,{link_type:"wifi"}),wire(3,{discovery:"stale"}),wire(2,{port:null})];
+  assert.deepEqual([...T.nearbyCables(cables,12,3,6)],[1,0]);
+  assert.deepEqual([...T.nearbyCables(cables,60,3,6)],[]);
+  cables[0].branches=[[[50,0],[50,30]]];
+  assert.deepEqual([...T.nearbyCables(cables,52,25,4)],[0]);
+});
+
+check("rack cable editing is explicitly enabled and names both ports", () => {
+  const tree={id:"wan",children:[{id:"core",rack_unit:1,children:[
+    {id:"edge",link_type:"eth",port:"sfp1",peer_port:"51",rack_unit:2},
+    {id:"phone",link_type:"wifi",port:"radio"}
+  ]}]};
+  assert.ok(!T.renderRack(tree,OPTS).includes("data-wire="));
+  const svg=T.renderRack(tree,{...OPTS,editCables:true,nb:true});
+  assert.equal(svg.match(/data-wire=/g).length,1);
+  assert.match(svg,/Rediger kabel · core · sfp1 · edge · 51/);
 });
 
 check("physical media supplement Ethernet without changing wireless or historical links", () => {

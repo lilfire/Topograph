@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.50";
+const CARD_VERSION = "0.8.51";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -1579,6 +1579,38 @@ function flankCardMarkup(b, opts) {
     ${rackLabels(b.h < 50 ? {...n, port:null, speed:null, band:null, link_type:null, location:null} : n, b.x + 43, b.cy, b.w - 48, opts, false, detail)}</g>`;
 }
 
+function editableCable({node}) {
+  return !!node.port && ["eth","fiber"].includes(node.link_type) && node.discovery !== "stale";
+}
+
+function cableEnds({node,parent,linkIds},nb) {
+  const name = n => n.entityName || n.name || n.model || n.ip || n.id;
+  const shared = linkIds?.length > 1;
+  return [name(parent), node.port, shared
+    ? linkIds.length + (nb ? " enheter via porten" : " devices via port")
+    : name(node), shared ? "" : node.peer_port || ""];
+}
+
+// Transparent hit areas overlap on a dense switch. Use the actual distance
+// to each segment rather than the order of the SVG elements.
+function nearbyCables(cables,x,y,radius) {
+  const hits = [];
+  cables.forEach((wire,index) => {
+    if (!editableCable(wire)) return;
+    let distance = Infinity;
+    for (const points of [wire.points,...(wire.branches || [])]) {
+      for (let i=1;i<points.length;i++) {
+        const [a,b] = points[i-1], [c,d] = points[i];
+        const dx = c-a, dy = d-b;
+        const u = Math.max(0,Math.min(1,((x-a)*dx+(y-b)*dy)/(dx*dx+dy*dy || 1)));
+        distance = Math.min(distance,Math.hypot(x-a-u*dx,y-b-u*dy));
+      }
+    }
+    if (distance <= radius) hits.push({index,distance});
+  });
+  return hits.sort((a,b)=>a.distance-b.distance).map(hit=>hit.index);
+}
+
 function renderRack(tree, opts, layout = computeRack(tree, opts)) {
   const { rack: r, rackBoxes, flankBoxes, cables, bbox, bundles } = layout;
   const empty = !rackBoxes.length && !flankBoxes.length;
@@ -1604,20 +1636,25 @@ function renderRack(tree, opts, layout = computeRack(tree, opts)) {
       <text x="${r.w - 87}" y="${r.pitch / 2 + 6}" text-anchor="middle" font-size="16" font-weight="600" fill="#ffe1a1">${releaseLabel}</text>
     </g>`).join("");
   const wires = cables
-    .map(({ node, parent, lane, points, linkIds = [], branches = [] }) => {
+    .map((wire,index) => {
+      const { node, parent, lane, points, linkIds = [], branches = [] } = wire;
       const s = edgeStyle(node, lane, opts);
       const line = points.map((p) => p.join(",")).join(" ");
       const paths = branches.map(path => "M" + path.map(p => p.join(",")).join(" L")).join(" ");
       const fan = paths ? `<path class="tg-branches" d="${paths}" stroke="${esc(s.color)}" stroke-dasharray="3 3" stroke-width="1.6" fill="none"/>` : "";
       const label = node.link_type === "unknown" ? (opts.nb ? "Ukjent port" : "Unknown port") :
         linkIds.length ? linkIds.length + (opts.nb ? " enheter via porten" : " devices via port") : node.name;
-      return `<g class="tg-wire" data-from="${esc(parent.id)}" data-to="${esc(node.id)}" data-members="${esc(linkIds.join(" "))}">
+      const interactive = opts.editCables && editableCable(wire);
+      const title = cableEnds(wire,opts.nb).filter(Boolean).join(" · ");
+      const action = interactive ? ` data-wire="${index}" role="button" tabindex="0" aria-haspopup="dialog" aria-label="${opts.nb ? "Rediger kabel" : "Edit cable"} · ${esc(title)}"` : "";
+      return `<g class="tg-wire" data-from="${esc(parent.id)}" data-to="${esc(node.id)}" data-members="${esc(linkIds.join(" "))}"${action}>
       ${fan}
       <title>${esc([parent.name, node.port, label, mediumLabel(cableMedium(node),opts.nb), node.manual_link && !linkIds.length ? "Manual" : ""].filter(Boolean).join(" · "))}</title>
       <polyline points="${line}" stroke="#11151b" stroke-width="${s.width+2}" fill="none"/>
       <polyline points="${line}" stroke="${esc(s.color)}" stroke-width="${Math.max(2.2,s.width)}" fill="none" stroke-linejoin="round" stroke-dasharray="${s.dash || "none"}"/>
       ${[points[0], points[points.length - 1]].map(([x, y]) => `<rect x="${x - 4}" y="${y - 4}" width="8" height="8" fill="${esc(s.color)}" stroke="#11151b"/>`).join("")}
-      ${node.manual_link ? `<circle cx="${points[0][0]}" cy="${points[0][1]}" r="7" fill="none" stroke="white" stroke-width="1.6"/>` : ""}</g>`;
+      ${node.manual_link ? `<circle cx="${points[0][0]}" cy="${points[0][1]}" r="7" fill="none" stroke="white" stroke-width="1.6"/>` : ""}
+      ${interactive ? `<path class="tg-hit" d="M${points.map(p=>p.join(",")).join(" L")} ${paths}" vector-effect="non-scaling-stroke"/>` : ""}</g>`;
     })
     .join("");
   return `<svg class="tg-svg tg-elevation ${opts.edit ? "tg-edit" : ""}" viewBox="${bbox.minX} ${bbox.minY} ${width} ${height}" style="min-width:${Math.round(width * 0.73)}px">
@@ -2109,6 +2146,11 @@ const STYLES = `
   .tg-wrap.rack { background: #191c20; color: #c1d0dc; border-radius: 9px; }
   .tg-edit [data-id] { touch-action: none; user-select: none; -webkit-user-select: none; }
   .tg-cables { pointer-events:none; }
+  .tg-hit { fill:none; stroke:transparent; stroke-width:13; pointer-events:stroke; cursor:pointer; }
+  @media (pointer:coarse) { .tg-hit { stroke-width:23; } }
+  .tg-wire:is(.tg-selected,:focus-visible) { outline:none; }
+  .tg-wire:is(.tg-selected,:focus-visible) rect { stroke:#fff; stroke-width:1.5; }
+  .tg-wire:is(.tg-selected,:focus-visible) polyline:nth-of-type(2) { stroke-width:4; }
   .tg-key { display:flex; flex-wrap:wrap; gap:7px 28px; margin:4px 0; padding:10px 14px;
     color:#e3ebf3; background:#1c232c; border-radius:8px; font-size:13px; line-height:1.4; }
   .tg-key div,.tg-key span { display:flex; align-items:center; gap:6px; }
@@ -2143,7 +2185,29 @@ const STYLES = `
   .tg-release p { line-height:1.5; }
   .tg-last-link { padding:12px; border-radius:8px; background:var(--secondary-background-color,#111820); }
   .tg-last-link span { display:block; font-size:13px; color:var(--secondary-text-color,#b8c6d3); }
-  dialog:not(.tg-editbar) div { overflow:auto; margin-top:10px; max-height:50vh; }
+  dialog:not(.tg-editbar,.tg-wire-editor) div { overflow:auto; margin-top:10px; max-height:50vh; }
+  dialog.tg-wire-editor { width:min(430px,94vw); max-height:92dvh; box-sizing:border-box; font-size:14px;
+    --accent:var(--primary-color,#2dc2e7); --edge:var(--divider-color,#455565); }
+  .tg-wire-editor header,.tg-wire-editor footer,.tg-wire-editor label { display:flex; gap:10px; align-items:center; }
+  .tg-wire-editor h3 { margin:0; flex:1; font-size:18px; }
+  .tg-wire-editor header button { border:none; background:transparent; font-size:22px; line-height:1; }
+  .tg-wire-editor select { width:100%; max-width:none; margin:6px 0 0; text-overflow:ellipsis; }
+  .tg-wire-editor small { display:block; color:var(--secondary-text-color,#b4c3d2); line-height:1.5; margin-top:8px; font-size:13px; }
+  .tg-wire-editor section { padding:12px; margin:14px 0; border-radius:10px; background:#111a23; color:#ecf6ff; }
+  .tg-wire-editor section div { display:flex; align-items:center; gap:10px; overflow-wrap:anywhere; }
+  .tg-wire-editor section b { flex:1; min-width:0; font-weight:500; }
+  .tg-wire-editor code { max-width:45%; padding:4px 6px; border-radius:5px; background:#263644; color:#bfeaff; }
+  .tg-wire-editor section div::before { content:""; height:8px; width:8px; flex:none; border:2px solid #40cbea; border-radius:3px; }
+  .tg-wire-editor section div+div { margin-top:14px; position:relative; }
+  .tg-wire-editor section div+div::after { content:""; position:absolute; bottom:calc(50% + 6px); left:5px; height:19px; background:#40cbea; width:2px; }
+  .tg-wire-editor label { border:1px solid var(--edge); border-radius:8px; padding:10px; cursor:pointer; margin-top:6px; }
+  .tg-wire-editor label:has(:checked) { border-color:var(--accent); background:color-mix(in srgb,var(--accent) 9%,transparent); }
+  .tg-wire-editor input { accent-color:var(--accent); margin:0; }
+  .tg-wire-editor label svg { margin-left:auto; flex:none; }
+  .tg-wire-editor footer { justify-content:flex-end; margin-top:16px; }
+  .tg-wire-editor footer button { padding:9px 16px; }
+  .tg-wire-editor [type=submit] { background:var(--accent); border-color:transparent; color:var(--text-primary-color,#fff); }
+  .tg-wire-editor [role=status]:not(:empty) { margin-top:10px; color:var(--error-color,#ff968f); }
   dialog table { width:100%; border-spacing:0; font-size:14px; text-align:left; }
   dialog th { position:sticky; top:0; background:var(--secondary-background-color,#262e35); }
   dialog td, dialog th { white-space:nowrap; padding:9px; border-bottom:1px solid var(--divider-color,#455262); }
@@ -2403,6 +2467,7 @@ class TopographCard extends HTMLElement {
 
   disconnectedCallback() {
     this._drag = null;
+    if (this._wireEditor?.open) this._wireEditor.close();
     if (this._bar?.open) this._closeEditor(false);
     if (this._unsub) {
       this._unsub();
@@ -2466,12 +2531,14 @@ class TopographCard extends HTMLElement {
       <div class="tg-footer"></div></ha-card>
       <dialog aria-labelledby="tg-switch-title"></dialog>
       <dialog class="tg-editbar" aria-labelledby="tg-edit-title"></dialog>
+      <dialog class="tg-wire-editor" aria-labelledby="tg-cable-title"></dialog>
       <dialog class="tg-release" aria-labelledby="tg-release-title"></dialog>`;
     const root = this.shadowRoot;
     this._summaryBar = root.querySelector(".tg-summary");
     this._footer = root.querySelector(".tg-footer");
     this._wrap = root.querySelector(".tg-wrap");
     this._bar = root.querySelector(".tg-editbar");
+    this._wireEditor = root.querySelector(".tg-wire-editor");
     this._notice = root.querySelector(".tg-status");
     root.addEventListener("click", (ev) => this._onClick(ev));
     root.addEventListener("keydown", (ev) => {
@@ -2486,7 +2553,11 @@ class TopographCard extends HTMLElement {
       if (!this._bar.querySelector("form[aria-busy=true]")) this._closeEditor();
     });
     this._wrap.addEventListener("pointerdown", (ev) => this._onPointerDown(ev));
-    this._wrap.addEventListener("pointermove", (ev) => this._onPointerMove(ev));
+    this._wrap.addEventListener("pointermove", ev => {
+      if (this._drag) return this._onPointerMove(ev);
+      const wire = ev.target.closest("[data-wire]");
+      if (wire && ev.pointerType !== "touch") this._highlightCable(this._cableHits(ev,wire)[0]);
+    });
     this._wrap.addEventListener("pointerup", (ev) => this._finish(ev));
     for (const event of ["pointercancel", "lostpointercapture"]) {
       this._wrap.addEventListener(event, (ev) => this._finish(ev, true));
@@ -2503,6 +2574,7 @@ class TopographCard extends HTMLElement {
       }
     });
     this._wrap.addEventListener("pointerout", (ev) => {
+      if (ev.target.closest("[data-wire]") && !this._wireEditor.open) this._highlightCable(null);
       if (ev.target.closest("[data-id], [data-bundle]"))
         for (const wire of this._wrap.querySelectorAll(".tg-wire")) wire.style.opacity = "";
     });
@@ -2520,6 +2592,10 @@ class TopographCard extends HTMLElement {
   }
 
   _onClick(ev) {
+    const wire = ev.target.closest("[data-wire]");
+    if (wire && !this._drag && this._hass?.user?.is_admin) {
+      return this._editCable(this._cableHits(ev,wire));
+    }
     const reservedId = ev.target.closest("[data-reservation]")?.dataset.reservation;
     if (reservedId) {
       if (this._editing() && !this._drag && Date.now() >= (this._suppressClick || 0)) {
@@ -2583,6 +2659,109 @@ class TopographCard extends HTMLElement {
     }
   }
 
+  _cableHits(ev,wire) {
+    const index = Number(wire.dataset.wire);
+    if (ev.type === "keydown" || ev.detail === 0) return [index];
+    const matrix = wire.getScreenCTM();
+    if (!matrix) return [index];
+    const point = new DOMPoint(ev.clientX,ev.clientY).matrixTransform(matrix.inverse());
+    const radius = (ev.pointerType === "touch" ? 12 : 6.5) / Math.hypot(matrix.a,matrix.b);
+    const hits = nearbyCables(this._layout.cables,point.x,point.y,radius);
+    return hits.length ? hits : [index];
+  }
+
+  _highlightCable(index) {
+    if (index != null && this._highlighted === index) return;
+    this._highlighted = index;
+    for (const wire of this._wrap.querySelectorAll(".tg-wire")) {
+      const selected = index != null && wire.dataset.wire === String(index);
+      wire.style.opacity = index == null || selected ? "" : "0.15";
+      wire.classList.toggle("tg-selected",selected);
+    }
+  }
+
+  _editCable(indices) {
+    const dialog = this._wireEditor;
+    const nb = this._nb(), t = (no,en) => nb ? no : en;
+    if (dialog.open) return;
+    const choices = indices.map(index => {
+      const wire = this._layout.cables[index];
+      return {wire,index,ends:cableEnds(wire,nb)};
+    });
+    dialog.innerHTML = `<form>
+      <header><h3 id="tg-cable-title">${t("Rediger kabel","Edit cable")}</h3>
+        <button type="button" autofocus aria-label="${t("Lukk","Close")}">×</button></header>
+      ${choices.length > 1 ? `<small>${t("Flere kabler her. Velg forbindelse.","Nearby cables. Choose a connection.")}</small>
+        <select name="wire" aria-label="${t("Velg kabel","Select cable")}">${choices.map(({ends},i) =>
+          `<option value="${i}">${esc(ends.filter(Boolean).join(" · "))}</option>`).join("")}</select>` : ""}
+      <section></section>
+      <div class="tg-media"></div>
+      <small data-scope></small>
+      <div role="status"></div>
+      <footer><button type="button">${t("Avbryt","Cancel")}</button>
+        <button type="submit">${t("Lagre","Save")}</button></footer>
+    </form>`;
+    const form = dialog.querySelector("form");
+    const notice = form.querySelector("[role=status]");
+    let current;
+    const select = () => {
+      current = choices[Number(form.elements.wire?.value || 0)];
+      const {wire:{node},ends:[from,port,to,peer]} = current;
+      this._highlightCable(current.index);
+      notice.textContent = "";
+      form.querySelector("[data-scope]").textContent = t(
+        `Lagres på ${from} · ${port}. Portkartleggingen fortsetter som før.`,
+        `Saved on ${from} · ${port}. Port discovery is unchanged.`);
+      form.querySelector("section").innerHTML = [[from,port],[to,peer]].map(([name,jack]) =>
+        `<div><b>${esc(name)}</b>${jack ? `<code>${esc(jack)}</code>` : ""}</div>`).join("");
+      const saved = node.medium_override || (node.link_type === "fiber" ? "fiber" : "");
+      const auto = t("Automatisk","Automatic") + " · " + (mediumLabel(node.medium,nb) || t("Ikke rapportert","Not reported"));
+      form.querySelector(".tg-media").innerHTML = ["","copper","fiber","dac","unknown"].map(medium => {
+        const style = edgeStyle({...node,link_type:"eth",medium_override:medium},current.wire.lane,
+          {...this._config,cable_style:"alternating"});
+        return `<label><input type="radio" name="medium" value="${medium}" ${saved===medium?"checked":""}/>
+          ${medium ? mediumLabel(medium,nb) : auto}
+          <svg width="44" height="10" aria-hidden="true"><path d="M0 5h44" stroke="${esc(style.color)}"
+            stroke-width="${style.width}" stroke-dasharray="${style.dash || "none"}"/></svg></label>`;
+      }).join("");
+    };
+    if (form.elements.wire) form.elements.wire.onchange = select;
+    select();
+    for (const button of form.querySelectorAll("[type=button]")) button.onclick = () => dialog.close();
+    dialog.oncancel = ev => { if (form.inert) ev.preventDefault(); };
+    dialog.onclose = () => {
+      if (dialog.open) return; // A new cable may already be open when the close event arrives.
+      dialog.replaceChildren();
+      dialog.onclose = dialog.oncancel = null;
+      this._highlightCable(null);
+      if (!this.isConnected) return;
+      this._render(true);
+      const {parent,node} = current.wire;
+      const index = this._layout?.cables?.findIndex(w => w.parent.id===parent.id && w.node.port===node.port);
+      this._wrap.querySelector(`[data-wire="${index}"]`)?.focus({preventScroll:true});
+    };
+    form.onsubmit = async ev => {
+      ev.preventDefault();
+      if (form.inert || !this._hass?.user?.is_admin) return;
+      const {node,parent} = current.wire;
+      const cable = {port:node.port,peer:node.id,peer_port:node.peer_port || null,medium:form.elements.medium.value || null};
+      const msg = {type:"topograph/set_placement",node_id:parent.id,cable};
+      if (this._config.entry_id) msg.entry_id = this._config.entry_id;
+      form.inert = true;
+      notice.textContent = t("Lagrer…","Saving…");
+      try {
+        await this._hass.connection.sendMessagePromise(msg);
+        if (dialog.contains(form)) dialog.close();
+      } catch (e) {
+        form.inert = false;
+        notice.textContent = e.message === "Cable endpoints changed"
+          ? t("Forbindelsen har endret seg. Lukk og velg kabelen på nytt.","Connection changed. Close and select the cable again.")
+          : t("Kunne ikke lagre kabeltypen. Prøv igjen.","Could not save cable type. Try again.");
+      }
+    };
+    dialog.showModal();
+  }
+
   _closeEditor(refresh = true) {
     const id = this._item?.id;
     this._bar.close();
@@ -2627,11 +2806,9 @@ class TopographCard extends HTMLElement {
     const shownUnit = rackBox ? Math.round(rackBox.y / this._layout.rack.pitch) + 1 : null;
     const address = [...new Set([n.ip || n.mac,n.hostname,n.vendor,n.model].filter(v=>v && v!==(n.name || n.ip || n.id)))].join(" · ");
     const kindNames = [["eth",t("Kablet","Wired")],["wifi","Wi-Fi"],["virt","VM"]];
-    const legacyFiber = n.manual_link && n.link_type === "fiber";
-    const selectedMedium = n.medium_override || (legacyFiber ? "fiber" : "");
     const wired = parent && ["eth", "fiber"].includes(n.link_type);
     const detected = !n.manual_link && parent ? label(item.parent) : null;
-    const signal = [n.guestKind === "docker" ? "Docker" : wired ? "Ethernet" : kindNames.find(([k])=>k===n.link_type)?.[1],
+    const signal = [n.guestKind === "docker" ? "Docker" : wired ? mediumLabel(cableMedium(n),this._nb()) || "Ethernet" : kindNames.find(([k])=>k===n.link_type)?.[1],
       n.link_type === "wifi" ? (n.band && n.band + " GHz") : n.port && "Port " + n.port,
       n.speed, seenLabel(n,this._nb())].filter(Boolean).join(" · ");
     this._bar.innerHTML = `<form>
@@ -2790,14 +2967,7 @@ class TopographCard extends HTMLElement {
           <label>${t("Egen port", "Local port")}<input name="peer" maxlength="40" value="${esc(wired ? n.peer_port : "")}"/></label>
         </fieldset>
       </fieldset>
-      <label data-medium>${t("Kabeltype","Cable medium")}
-        <select name="medium_override">
-          <option value="">${t("Automatisk","Automatic")}</option>
-          ${["copper","fiber","dac","unknown"].map(k =>
-            `<option value="${k}" ${selectedMedium===k ? "selected" : ""}>${mediumLabel(k,this._nb())}</option>`).join("")}
-        </select>
-        <small></small>
-      </label>
+      <small data-medium>${t("Trykk på kabelen i kartet for å endre kabeltype.","Select the cable on the map to change its medium.")}</small>
       </section>
       </div>
       <footer>
@@ -2970,16 +3140,7 @@ class TopographCard extends HTMLElement {
       show(form.querySelector(".tg-route"), !manual);
       show(form.querySelector("[data-manual]"), manual);
       show(form.querySelector("[data-ports]"), fields.wired && !!form.elements.parent.value);
-      const medium = form.elements.medium_override;
-      medium.disabled = manual ? !fields.wired : !wired;
-      show(form.querySelector("[data-medium]"), !medium.disabled);
-      const samePort = manual ? (form.elements.parent.value === parent &&
-        port.value.trim() === (n.port || "") && form.elements.peer.value.trim() === (n.peer_port || "")) : !n.manual_link;
-      medium.options[0].textContent = t("Automatisk","Automatic") + (samePort ?
-        " · " + (mediumLabel(n.medium,this._nb()) || t("Ikke rapportert","Not reported")) : "");
-      form.querySelector("[data-medium] small").textContent = manual
-        ? t("Gjelder valgt forbindelse.","Applies to this connection.")
-        : t("Porten oppdages fortsatt automatisk. Valget følger enheten.","Port discovery stays automatic. The choice follows this device.");
+      show(form.querySelector("[data-medium]"), editableCable({node:n}) && (manual ? fields.wired : wired));
       for (const btn of form.querySelectorAll("[data-mode]")) {
         btn.setAttribute("aria-pressed",String((btn.dataset.mode==="manual") === manual));
       }
@@ -3010,7 +3171,6 @@ class TopographCard extends HTMLElement {
     }
     if (vm) vm.onchange = update;
     kind.onchange = update;
-    port.oninput = form.elements.peer.oninput = update;
     form.elements.parent.onchange = () => {
       port.value = wired && form.elements.parent.value === parent ? n.port || "" : "";
       update();
@@ -3080,14 +3240,9 @@ class TopographCard extends HTMLElement {
       if (vm !== (n.is_vm ?? null)) patch.is_vm = vm;
     }
     if (f.name.trim() !== (n.name || "")) patch.name = f.name.trim() || null;
-    const legacyFiber = n.manual_link && n.link_type === "fiber";
-    const keepFiber = legacyFiber && f.kind === "eth" && f.medium_override === "fiber" && !n.medium_override;
-    if (f.medium_override !== undefined) {
-      const medium = keepFiber ? null : f.medium_override || null;
-      if (medium !== (n.medium_override || null)) patch.medium_override = medium;
-    } else if (n.medium_override && f.parent) patch.medium_override = null;
     if (f.parent) {
-      if (keepFiber) f.kind = "fiber";
+      if (n.manual_link && n.link_type === "fiber" && f.kind === "eth" && f.parent === n.parent &&
+          f.port?.trim() === n.port && (f.peer?.trim() || "") === (n.peer_port || "")) f.kind = "fiber";
       const wired = ["eth", "fiber"].includes(f.kind);
       const port = wired ? f.port?.trim() : "", peer = wired ? f.peer?.trim() : "";
       if (!port && wired) {
@@ -3297,7 +3452,7 @@ class TopographCard extends HTMLElement {
 
   _render(force = false) {
     this._ensureShell();
-    if (this._drag || !this._config) return;
+    if (this._drag || this._wireEditor.open || !this._config) return;
     if (!this._tree) {
       this._wrap.textContent = this._t("Venter på nettverkskart…", "Waiting for topology…");
       return;
@@ -3305,6 +3460,7 @@ class TopographCard extends HTMLElement {
     const cfg = { ...this._config, edit: this._editing(), expanded: this._expanded, nb: this._nb(),
       neighborsOpen: this._wrap.querySelector(".tg-neighbors")?.open };
     const rack = cfg.layout === "rack";
+    cfg.editCables = rack && !!this._hass?.user?.is_admin && (cfg.edit || cfg.tap_action !== "none");
     if (!cfg.edit && this._bar.open) this._closeEditor(false);
     const form = this._bar.querySelector("form");
     const fields = form?.elements;
@@ -3419,6 +3575,7 @@ class TopographCard extends HTMLElement {
         ? t("Trykk på en gul rad for å frigjøre den, eller dra en enhet dit.", "Select an amber row to release it, or drag a device onto it.")
         : "";
     this._wrap.classList.toggle("rack", rack);
+    this._highlighted = null;
     this._wrap.innerHTML = rack ? renderRack(tree, cfg, this._layout) : renderTopology(tree, cfg);
     const summary = mapSummary(mapped, {
       unlocated:unlocated.length, docker, vms, nb:cfg.nb, edit:cfg.edit, placementHint:hint,

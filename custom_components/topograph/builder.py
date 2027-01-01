@@ -294,6 +294,10 @@ def build_topology(
     for node in root.walk():
         if node.link_type not in ("eth", "fiber"):
             continue
+        if node.parent and node.port and placements:
+            choice = placements.get(node.parent, {}).get("cable_media", {}).get(node.port)
+            if choice:
+                node.medium_override = choice
         readings = {
             media.get(device, {}).get(port)
             for device, port in ((node.parent, node.port), (node.id, node.peer_port))

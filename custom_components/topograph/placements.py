@@ -81,9 +81,52 @@ def _clear_unit(placements, node_id):
         del placements[node_id]
 
 
+def _update_cable(placements, index, node_id, cable):
+    """Bind the physical cable to its source jack, never to a learned MAC."""
+    port = cable["port"]
+    peers = [
+        child for child in index[node_id].children
+        if child.port == port and child.link_type in ("eth", "fiber")
+        and child.discovery != "stale"
+    ]
+    if not any(n.id == cable["peer"] and n.peer_port == cable["peer_port"] for n in peers):
+        raise ValueError("Cable endpoints changed")
+    saved = dict(placements.get(node_id, {}))
+    media = dict(saved.get("cable_media", {}))
+    if cable["medium"] is None:
+        media.pop(port, None)
+    else:
+        media[port] = cable["medium"]
+    if media:
+        saved["cable_media"] = media
+    else:
+        saved.pop("cable_media", None)
+    if saved:
+        placements[node_id] = saved
+    else:
+        placements.pop(node_id, None)
+    # Retire earlier device-level choices for this cable only. Keep manual
+    # endpoint assignments when reverting legacy fiber links to auto.
+    for peer in peers:
+        previous = dict(placements.get(peer.id, {}))
+        previous.pop("medium_override", None)
+        link = previous.get("link")
+        if link and link["type"] == "fiber" and link["parent"] == node_id and link.get("port") == port:
+            previous["link"] = {**link, "type": "eth"}
+        if previous:
+            placements[peer.id] = previous
+        else:
+            placements.pop(peer.id, None)
+
+
 def update_placements(placements, index, msg):
     """Validate against saved positions even when a refresh is still pending."""
     node_id = msg["node_id"]
+    if "cable" in msg:
+        if msg.keys() - {"id", "type", "entry_id", "node_id", "cable"}:
+            raise ValueError("Edit the cable separately")
+        _update_cable(placements, index, node_id, msg["cable"])
+        return placements
     if "clear_reservation" in msg:
         if msg.keys() - {"id", "type", "entry_id", "node_id", "clear_reservation"}:
             raise ValueError("Clear a rack position separately from other edits")

@@ -23,6 +23,52 @@ def rack(tg):
     return placements, index, saved
 
 
+def test_cable_choice_stays_with_one_port_and_validates_both_ends(rack, tg):
+    api, index, saved = rack
+    m = tg.models
+    core = m.DriverResult("box", port_count=48, neighbors=[m.NeighborEntry("sfp1", "edge", "51")])
+    edge = m.DriverResult("edge", port_media={"51":"fiber"})
+    def build():
+        return {n.id:n for n in tg.builder.build_topology([core,edge],placements=saved).walk()}
+    saved["box"] = {"name":"Core", "rack_unit":1, "cable_media":{"sfp2":"copper"}}
+    saved["edge"] = {"name":"Edge", "medium_override":"fiber"}
+    msg = {"node_id":"box","cable":{"peer":"edge","port":"sfp1","peer_port":"51","medium":"dac"}}
+    api.update_placements(saved, build(), msg)
+    assert saved["box"]["cable_media"] == {"sfp1":"dac","sfp2":"copper"}
+    assert saved["edge"] == {"name":"Edge"}
+    node = build()["edge"]
+    assert node.medium_override == "dac" and node.medium == "fiber" and not node.manual_link
+    before = deepcopy(saved)
+    for attr, new in [("remote_port","52"),("local_port","sfp2")]:
+        previous = getattr(core.neighbors[0],attr)
+        setattr(core.neighbors[0],attr,new)
+        with pytest.raises(ValueError,match="Cable endpoints changed"):
+            api.update_placements(saved, build(), msg)
+        if attr == "local_port":
+            assert build()["edge"].medium_override == "copper"
+        setattr(core.neighbors[0],attr,previous)
+        assert saved == before
+    msg["cable"]["medium"] = None
+    api.update_placements(saved, build(), msg)
+    assert saved["box"] == {"name":"Core", "rack_unit":1, "cable_media":{"sfp2":"copper"}}
+    assert build()["edge"].medium_override is None
+
+
+def test_shared_port_choice_is_independent_of_clients(rack, tg):
+    api, _, saved = rack
+    m = tg.models
+    core = m.DriverResult("box", hosts=[m.HostEntry(f"00:00:5e:00:53:0{i}", "7") for i in range(3)])
+    index = {n.id:n for n in tg.builder.build_topology([core]).walk()}
+    peer = index["box"].children[0].id
+    msg = {"node_id":"box","cable":{"peer":peer,"port":"7","peer_port":None,"medium":"fiber"}}
+    api.update_placements(saved, index, msg)
+    core.hosts = core.hosts[1:]
+    clients = tg.builder.build_topology([core], placements=saved).children[0].children
+    assert len(clients) == 2
+    assert all(n.medium_override == "fiber" and n.port == "7" for n in clients)
+    assert peer not in saved
+
+
 def test_medium_is_independent_of_port_and_placement(rack):
     api, index, saved = rack
     original = deepcopy(saved)
