@@ -8,6 +8,10 @@ Topograph builds topology by **joining tables that each hold one piece of the pu
 
 The automatic map listens for MikroTik MNDP advertisements on UDP 5678, browses common DNS-SD services with mDNS, and receives SSDP announcements. On Linux it also reads complete IPv4 neighbors and the default gateway from the kernel. It does not use Home Assistant's device registry as its inventory. Device roles are hints from advertisements and routing information. The map never tries credentials.
 
+When a measured port or Wi-Fi client lacks an IP, the automatic map can also listen for incoming ARP broadcast requests on the Home Assistant host. It uses only the sender's IPv4 address when the Ethernet and ARP sender MACs agree and match that client. It ignores the requested address, conflicting claims and IPs already on the map. The listener sends no probes, creates no devices and closes when there are no missing addresses to resolve.
+
+The topology sensor reports `summary.arp_listener` as `idle`, `listening` or `unavailable`. This fallback requires Linux packet sockets and existing permission to open them. The other sources continue to work without it. The map marks a match with `ARP broadcast` in `observed_via` for up to five minutes. With port history enabled, the card labels a previous address separately. A new port sample alone cannot refresh the address timestamp.
+
 Topograph associates SSDP announcements with the IPv4 sender reported by Home Assistant. The `LOCATION` URL can point to a different network interface. Topograph only uses the UPnP description when the URL host matches the sender. It skips announcements without a usable IPv4 sender.
 
 The topology view groups devices with unknown physical links separately. A managed source can later place a device by MAC or IP. The local map reuses the source's latest results. Cached neighbors can remain visible after a device disconnects. Silent devices, IPv6-only hosts and other broadcast domains may be absent.

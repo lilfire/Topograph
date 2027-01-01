@@ -102,6 +102,8 @@ class TopographCoordinator(DataUpdateCoordinator[TopographData]):
             manual_nodes=self.manual_nodes,
             placements=self.placements,
         )
+        if self.local:
+            self.local.fill_missing_ips(root)
         changes = self._apply_stale(root)
         if self.history:
             self.history.apply(root, results, self.placements)
@@ -111,10 +113,13 @@ class TopographCoordinator(DataUpdateCoordinator[TopographData]):
                 node.access_driver = suggested_driver(node) if node.ip not in managed else None
         if any(changes.values()):
             self.hass.bus.async_fire(EVENT_TOPOLOGY_CHANGED, changes)
+        summary = self._summarise(root, results)
+        if self.local:
+            summary["arp_listener"] = self.local.arp_status
         return TopographData(
             root=root,
             tree=root.to_dict(),
-            summary=self._summarise(root, results),
+            summary=summary,
             changes=changes,
             index={node.id: node for node in root.walk()},
         )
@@ -127,7 +132,7 @@ class TopographCoordinator(DataUpdateCoordinator[TopographData]):
         """
         try:
             result = await driver.async_fetch()
-        except Exception:  # noqa: BLE001 - a bad driver must not kill the poll
+        except Exception:  # A bad driver must not kill the poll.
             _LOGGER.exception("Driver %s crashed during fetch", driver.platform)
             if driver.startup_result is not None:
                 return [replace(driver.startup_result, pending=False)]

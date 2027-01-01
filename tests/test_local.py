@@ -238,6 +238,102 @@ def test_router_arp_is_passive_and_bound_lease_wins(tg):
         assert device.ip == "192.0.2.4" and device.name == "Tablet"
 
 
+def _request(mac, address, *, opcode=1, packet_type=1, source=None):
+    from ipaddress import IPv4Address
+
+    sender = bytes.fromhex(mac.replace(":", ""))
+    data = struct.pack("!HHBBH6s4s6s4s", 1, 0x0800, 6, 4, opcode, sender,
+                       IPv4Address(address).packed, bytes(6), IPv4Address("192.0.2.1").packed)
+    return data, ("eth0", 0x0806, packet_type, 1, source or sender)
+
+
+def test_arp_only_uses_the_broadcast_sender(tg):
+    read = tg.local._arp_sender
+    mac = "00:00:5e:00:53:08"
+    ip = "192.0.2.8"
+    data, addr = _request(mac, ip)
+    assert read(data, addr) == (mac, ip)
+    assert read(data[:-1], addr) is None
+    assert read(data, ()) is None
+    assert read(*_request(mac, "0.0.0.0")) is None
+    assert read(*_request(mac, ip, packet_type=4)) is None
+    assert read(*_request(mac, ip, opcode=2)) is None
+    assert read(*_request(mac, ip, source=bytes(6))) is None
+    assert read(*_request("01:00:5e:00:53:08", ip)) is None
+
+
+def test_arp_shared_port_and_freshness(tg, monkeypatch):
+    m = tg.models
+    mac, other, unknown = [f"00:00:5e:00:53:0{i}" for i in (1, 2, 3)]
+    ip, alt = "192.0.2.8", "192.0.2.9"
+    loop, sock = Mock(), Mock()
+    sock.fileno.return_value = 23
+    factory = Mock(return_value=sock)
+    monkeypatch.setattr(tg.local, "socket", SimpleNamespace(
+        socket=factory, AF_PACKET=17, SOCK_DGRAM=2, htons=lambda n: n,
+    ))
+    now = 1000
+    monkeypatch.setattr(tg.local, "monotonic", lambda: now)
+    source = m.DriverResult("edge", hosts=[m.HostEntry(a, "7") for a in (mac, other)])
+    hass = SimpleNamespace(loop=loop, data={tg.const.DOMAIN: {
+        "sw": SimpleNamespace(local=None, map_node_id=None, results=[source]),
+    }}, bus=Mock(), async_add_executor_job=AsyncMock(return_value=[]))
+    coord = tg.coordinator.TopographCoordinator(hass, [], poll_interval=30, grace_period=30)
+    coord.hass = hass
+    listener = coord.local = tg.local.LocalDiscovery(hass, AsyncMock())
+
+    def poll(*frames):
+        if frames:
+            sock.recvfrom.side_effect = [*frames, BlockingIOError()]
+            loop.add_reader.call_args.args[1]()
+        data = asyncio.run(coord._async_update_data())
+        assert data["summary"]["arp_listener"] == listener.arp_status
+        clients = data["tree"]["children"][0]["children"]
+        assert len(clients) == 2 and all(c["port"] == "7" for c in clients)
+        return {c["mac"]: c.get("ip") for c in clients}
+
+    assert poll() == {mac: None, other: None}
+    factory.assert_called_once_with(17, 2, 0x0806)
+    assert listener.arp_status == "listening"
+    assert poll(_request(unknown, alt), _request(mac, ip)) == {mac: ip, other: None}
+    assert set(listener._senders) == {mac}
+    loop.call_later.assert_called_once()
+    assert poll(_request(other, ip)) == {mac: None, other: None}
+    now += 301
+    assert poll(_request(mac, ip), _request(mac, alt)) == {mac: None, other: None}
+    now += 301
+    assert poll(_request(mac, ip)) == {mac: ip, other: None}
+    now += 301
+    assert poll() == {mac: None, other: None}
+    source.leases = [m.LeaseEntry(other, ip)]
+    assert poll(_request(mac, ip)) == {mac: None, other: ip}
+    source.leases.append(m.LeaseEntry(mac, alt))
+    assert poll(_request(mac, ip)) == {mac: alt, other: ip}
+    assert listener.arp_status == "idle"
+    loop.remove_reader.assert_called_once_with(23)
+    sock.close.assert_called_once()
+    source.leases.clear()
+    assert poll() == {mac: None, other: None}
+    listener.close()
+    assert sock.close.call_count == 2
+
+
+def test_arp_unavailable_does_not_block_map(tg, monkeypatch):
+    factory = Mock(side_effect=PermissionError())
+    monkeypatch.setattr(tg.local, "socket", SimpleNamespace(
+        socket=factory, AF_PACKET=17, SOCK_DGRAM=2, htons=lambda n: n,
+    ))
+    listener = tg.local.LocalDiscovery(SimpleNamespace(loop=Mock()), AsyncMock())
+    host = tg.models.HostEntry("00:00:5e:00:53:04", "7")
+    root = tg.builder.build_topology([tg.models.DriverResult("edge", hosts=[host])])
+    for _ in range(2):
+        listener.fill_missing_ips(root)
+        assert listener.arp_status == "unavailable"
+        assert root.children[0].children[0].ip is None
+    factory.assert_called_once()
+    listener.close()
+
+
 def test_expiration_and_unload(tg, monkeypatch):
     async def run():
         hass = SimpleNamespace(

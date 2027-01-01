@@ -55,6 +55,26 @@ def test_history_survives_restart_and_passive_data_cannot_refresh_it(tg, history
     assert not restored.scheduled
 
 
+def test_port_refresh_does_not_renew_a_previous_address(tg, history, monkeypatch):
+    stamp = int(time.time()) - 1000
+    _sample(tg, history, stamp, "1")
+    history.records[MAC].pop("ip_seen")  # Previous storage format.
+    m = tg.models
+    switch = m.DriverResult("edge", sampled_at=stamp + 900, hosts=[m.HostEntry(MAC, "2")])
+
+    def poll():
+        root = tg.builder.build_topology([switch], observations=[])
+        history.apply(root, [switch], {})
+        return root.children[0].children[0].to_dict()
+
+    node = poll()
+    assert node["port"] == "2" and node["status"] == "up" and "ip" not in node
+    assert node["last_ip"] == IP and node["last_ip_seen"] == stamp
+    assert history.records[MAC]["last_seen"] == stamp + 900
+    monkeypatch.setattr(time, "time", lambda: stamp + history.retention + 1)
+    assert "last_ip" not in poll() and history.records[MAC]["ip"] is None
+
+
 def test_movement_manual_override_and_expiry(tg, history, monkeypatch):
     stamp = int(time.time()) - 4000
     _sample(tg, history, stamp, "1")
@@ -82,7 +102,7 @@ def test_no_false_attachment_on_reused_ip_or_active_announcement(tg, history):
     other = tg.models.Observation(IP, "mDNS", mac="00:00:5e:00:53:09")
     root = _sample(tg, history, stamp+100, observations=[other])
     [old] = root.children[0].children
-    assert old.mac == MAC and old.ip is None
+    assert old.mac == MAC and old.ip is None and old.last_ip is None
     assert root.children[1].mac == other.mac and root.children[1].port is None
     current = tg.models.Observation(IP, "SSDP", mac=MAC)
     root = _sample(tg, history, stamp+200, observations=[current])
@@ -103,7 +123,8 @@ def test_combined_map_grace_then_history_then_fresh_link(tg, history):
     local = coord(hass, [], poll_interval=30, grace_period=300)
     local.hass, local.history = hass, history
     hint = tg.models.Observation(IP, "Router ARP", mac=MAC)
-    local.local = SimpleNamespace(async_collect=AsyncMock(return_value=[hint]))
+    local.local = tg.local.LocalDiscovery(hass, AsyncMock())
+    local.local.async_collect = AsyncMock(return_value=[hint])
     driver = SimpleNamespace(startup_result=None, async_fetch=AsyncMock())
     source = coord(hass, [driver], poll_interval=60, grace_period=300)
     source.map_node_id = "saved-switch"

@@ -23,6 +23,7 @@ Everything resolves to a single **topology tree** of nodes. The root is the WAN/
 | `status` | driver | `up` \| `down` \| `warn`. |
 | `discovery` | builder | `resolved` \| `inferred` \| `manual` \| `stale`. |
 | `last_seen` | local history | Unix time in seconds of the last port or Wi-Fi measurement, shown on historical links. |
+| `last_ip`, `last_ip_seen` | local history | Previous IPv4 address and Unix timestamp for this MAC when no current IP is available. Omitted if expired or reassigned. |
 | `pending` | driver | Present and true while the first background poll is running. The configured source keeps its identity and has no availability status yet. |
 | `is_vm` | placement | Optional boolean overriding VM detection on an endpoint. Omit for automatic detection. |
 | `rack_unit` | **override** | Top U-row the device occupies (physical, manual). |

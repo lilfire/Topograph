@@ -73,11 +73,25 @@ class PortHistory:
                 del self.records[mac]
                 changed = True
                 continue
+            ip = row.get("ip")
+            ip_seen = row.get("ip_seen", row["last_seen"])
+            if ip and (
+                not isinstance(ip, str) or not isinstance(ip_seen, int)
+                or not 0 <= now - ip_seen <= self.retention
+                or (ip in by_ip and by_ip[ip] != mac)
+            ):
+                # A fresh port reading must not prolong an old address.
+                self.records[mac] = row = {**row, "ip": None, "ip_seen": None}
+                ip = None
+                changed = True
+            node = by_mac.get(mac)
+            if (node and node.port and not node.ip and ip and not node.manual_link
+                    and node.discovery in ("resolved", "stale")):
+                node.last_ip, node.last_ip_seen = ip, ip_seen
             parent = index.get(row["parent"])
             key = mac_to_id(mac)
             if not parent or parent is root or not key or placements.get(key, {}).get("link"):
                 continue
-            node = by_mac.get(mac)
             if node:
                 if node is parent or node.id != key or node.manual_link or node.children or node.pending:
                     continue
@@ -92,10 +106,6 @@ class PortHistory:
                 if key in index:
                     continue
                 node = Node(id=key, mac=mac)
-                # A previously measured IP can now belong to a different device.
-                ip = row.get("ip")
-                if ip and ip not in by_ip:
-                    node.ip = ip
                 saved = placements.get(key, {})
                 for field in (
                     "name", "rack_unit", "rack_hidden", "size_u", "is_vm", "port_count", "face_color",
@@ -112,6 +122,8 @@ class PortHistory:
             node.parent, node.port = parent.id, row["port"]
             node.link_type, node.band = row["link_type"], row.get("band")
             node.last_seen = row["last_seen"]
+            if ip and not node.ip:
+                node.last_ip, node.last_ip_seen = ip, ip_seen
             # A missing table row is not proof of a powered-off device.
             node.discovery, node.status = "stale", None
             parent.children.append(node)
@@ -131,10 +143,15 @@ class PortHistory:
         previous = self.records.get(node.mac)
         if previous and previous["last_seen"] > stamp:
             return False
+        ip = node.ip
+        ip_seen = (node.ip_observed_at or stamp) if ip else None
+        if not ip and previous and previous.get("ip"):
+            ip = previous["ip"]
+            ip_seen = previous.get("ip_seen", previous["last_seen"])
         current = {
             "last_seen": stamp, "parent": node.parent, "port": node.port,
             "link_type": node.link_type, "band": node.band, "name": node.name,
-            "ip": node.ip, "vendor": node.vendor, "role": node.role,
+            "ip": ip, "ip_seen": ip_seen, "vendor": node.vendor, "role": node.role,
         }
         if current == previous:
             return False

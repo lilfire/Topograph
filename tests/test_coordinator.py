@@ -19,7 +19,8 @@ def test_slow_switch_login_does_not_duplicate_interfaces(tg):
     local = coord(hass, [], poll_interval=60, grace_period=300)
     local.hass = hass
     sightings = [m.Observation(ip, "ARP", mac="00:00:5e:00:53:ac")]
-    local.local = SimpleNamespace(async_collect=AsyncMock(return_value=sightings))
+    local.local = tg.local.LocalDiscovery(hass, AsyncMock())
+    local.local.async_collect = AsyncMock(return_value=sightings)
     peers = {}
     for i in range(5):
         addr = f"192.0.2.{i+1}"

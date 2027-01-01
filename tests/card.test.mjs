@@ -504,6 +504,21 @@ check("only active or located clients show by default, historical ports are mark
   assert.ok(T.switchDetails(sw,tree,true,true).includes("Sist sett"));
 });
 
+check("a last known IP is distinct from a new ARP observation", () => {
+  const client = {id:"client", name:"Lab", status:"up", link_type:"eth", port:"7",
+    last_ip:"192.0.2.41", last_ip_seen:1700000000};
+  const sw = {id:"edge", role:"Switch", rack_unit:1, children:[client]};
+  const tree = {id:"wan", children:[sw]};
+  const opts = {...OPTS, nb:true};
+  assert.ok(T.switchDetails(sw,tree,true,true).includes("Sist 192.0.2.41"));
+  assert.ok(T.renderRack(tree,opts).includes(">Sist 192.0.2.41</text>"));
+  client.ip = "192.0.2.42";
+  client.observed_via = ["ARP broadcast"];
+  const svg = T.renderRack(tree,opts);
+  assert.ok(svg.includes("ARP fra enheten") && svg.includes(">192.0.2.42</text>"));
+  assert.ok(!svg.includes("192.0.2.41"));
+});
+
 check("only passive Docker prefix matches with changed addresses are hidden", () => {
   const item = {id:"cached",ip:"192.0.2.21",mac:"02:42:c0:00:02:18",link_type:"unknown",observed_via:["Router ARP"]};
   const tree = {id:"wan",children:[item,{...item,id:"other",mac:"02:42:c0:00:03:18"},

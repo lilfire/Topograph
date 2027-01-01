@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.20";
+const CARD_VERSION = "0.8.21";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -171,7 +171,7 @@ function nodeMarkup(entry, opts) {
   const top = y - NODE_H / 2;
 
   const name = esc(node.name || node.id);
-  const sub = node.ip ? esc(node.ip) : node.mac ? esc(node.mac) : "";
+  const sub = esc(addressLabel(node, opts.nb) || node.mac || "");
   const port = node.port ? `·${esc(node.port)}` : "";
 
   // Big, legible text with a fixed size independent of any render scale.
@@ -808,7 +808,7 @@ function rackIcon(node, x, y, ink = null) {
 function rackLabels(node, x, y, width, opts, light = false, detail = "", server = false) {
   const ink = faceInk(faceColor(node, opts));
   const name = (light && node.model && /^(switch|router)$/i.test(node.name) ? node.model : node.name) || node.ip || node.id;
-  const sub = [node.ip, node.model, node.mac, node.vendor].find((t) => t && t !== name);
+  const sub = [addressLabel(node, opts.nb), node.model, node.mac, node.vendor].find((t) => t && t !== name);
   const port = server && /^\d+$/.test(node.port) ? "Port " + node.port : node.port;
   const text = detail || (node.last_seen ?
     [port, seenLabel(node, opts.nb, true)].filter(Boolean).join(" · ") :
@@ -842,8 +842,14 @@ function seenLabel(n, nb, short = false) {
     date.toLocaleString(nb ? "nb-NO" : "en", {dateStyle:"medium",timeStyle:"short"});
 }
 
+function addressLabel(n, nb) {
+  return n.ip || (n.last_ip ? (nb ? "Sist " : "Last ") + n.last_ip : "");
+}
+
 function deviceTitle(n, opts) {
-  return `<title>${esc([...new Set([n.name, n.model, n.ip, n.mac, n.port, n.speed, seenLabel(n,opts.nb)].filter(Boolean))].join(" · "))}</title>`;
+  const previous = !n.ip && n.last_ip_seen && new Date(n.last_ip_seen * 1000).toLocaleString(opts.nb ? "nb-NO" : "en");
+  const source = n.ip && n.observed_via?.includes("ARP broadcast") && (opts.nb ? "ARP fra enheten" : "ARP broadcast");
+  return `<title>${esc([...new Set([n.name, n.model, addressLabel(n,opts.nb), previous, source, n.mac, n.port, n.speed, seenLabel(n,opts.nb)].filter(Boolean))].join(" · "))}</title>`;
 }
 
 function switchDetails(node, parent, nb, admin) {
@@ -858,7 +864,7 @@ function switchDetails(node, parent, nb, admin) {
   const fields = [t("Enhet","Device"), "IP", "MAC", t("Produsent","Vendor"), "Port", "Status"];
   const rows = devices.map(d => {
     const port = d.port ? d.port + (d.manual_link ? t(" (manuell)"," (manual)") : "") : t("Ukjent","Unknown");
-    const values = [d.name || d.model || d.ip || d.id, d.ip, d.mac, d.vendor, port, seenLabel(d,nb) || states[d.status]];
+    const values = [d.name || d.model || d.ip || d.id, addressLabel(d,nb), d.mac, d.vendor, port, seenLabel(d,nb) || states[d.status]];
     return "<tr>" + values.map(v => "<td>" + esc(v || "—") + "</td>").join("") + "</tr>";
   }).join("");
   return `<form method="dialog"><button>${t("Lukk","Close")}</button></form>
@@ -1026,7 +1032,7 @@ function renderRack(tree, opts, layout = computeRack(tree, opts)) {
 // Docker often embeds the four IPv4 octets after 02:42. Never filter by
 // subnet alone, and never remove a parent with visible downstream devices.
 function dockerMatch(node, peers) {
-  const octets = String(node.ip || "").split(".");
+  const octets = String(node.ip || node.last_ip || "").split(".");
   if (octets.length !== 4 || !octets.every((v) => /^\d{1,3}$/.test(v) && Number(v) <= 255)) return false;
   const encoded = octets.map((v) => Number(v).toString(16).padStart(2, "0")).join(":");
   const mac = String(node.mac || "").toLowerCase().replaceAll("-", ":");

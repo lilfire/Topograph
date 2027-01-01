@@ -4,20 +4,24 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import socket
 import struct
+from collections import Counter
 from contextlib import suppress
 from ipaddress import IPv4Address
 from pathlib import Path
-from time import monotonic
+from time import monotonic, time
 from urllib.parse import urlsplit
 
 from homeassistant.core import HomeAssistant, callback
 
-from ..models import Observation
+from ..models import Node, Observation
 from ..oui import normalize_mac
 
 _LOGGER = logging.getLogger(__name__)
 _LIMIT = 1024
+_ARP_REQUEST = struct.Struct("!HHBBH6s4s6s4s")
+_ARP_TTL = 300
 _SERVICES = {
     "_http": None,
     "_https": None,
@@ -71,6 +75,18 @@ def _mac(value: str) -> str | None:
     if not mac or mac == "00:00:00:00:00:00" or int(mac[:2], 16) & 1:
         return None
     return mac
+
+
+def _arp_sender(data: bytes, addr: tuple) -> tuple[str, str] | None:
+    """Accept only an inbound Ethernet broadcast request from its stated sender."""
+    if len(addr) < 5 or addr[2] != 1 or len(data) != _ARP_REQUEST.size:  # PACKET_BROADCAST
+        return None
+    hw, proto, hlen, plen, op, sender, address, _, _ = _ARP_REQUEST.unpack(data)
+    if (hw, proto, hlen, plen, op) != (1, 0x0800, 6, 4, 1) or sender != addr[4]:
+        return None
+    mac = _mac(sender.hex())
+    ip = _address(str(IPv4Address(address)))
+    return (mac, ip) if mac and ip and address[0] else None
 
 
 def _read_neighbors(directory: Path = Path("/proc/net")) -> list[Observation]:
@@ -144,6 +160,90 @@ class LocalDiscovery(asyncio.DatagramProtocol):
         self._timer = None
         self._closed = False
         self._transport = self._browser = self._unsubscribe = None
+        self._arp_socket: socket.socket | None = None
+        self._wanted: set[str] = set()
+        self._senders: dict[str, tuple[str | None, float]] = {}
+        self.arp_status = "idle"
+
+    def fill_missing_ips(self, root: Node) -> None:
+        """Enrich only measured clients. A sender cannot create a node or port."""
+        if self._closed:
+            return
+        clients = {}
+        occupied = set()
+        for node in root.walk():
+            if node.ip:
+                occupied.add(node.ip)
+            elif (
+                node.mac and node.port and not node.manual_link and not node.children
+                and node.status == "up" and node.discovery == "resolved"
+                and node.link_type in ("eth", "wifi", "fiber")
+                and node.role not in ("Router", "Switch", "Access point")
+                and len(clients) < _LIMIT
+            ):
+                clients[node.mac] = node
+        self._wanted = set(clients)
+        if not clients:
+            self._stop_arp()
+            return
+        if self.arp_status == "idle":
+            self._start_arp()
+        now = monotonic()
+        self._senders = {
+            mac: pair for mac, pair in self._senders.items()
+            if mac in clients and pair[1] > now and pair[0] not in occupied
+        }
+        counts = Counter(ip for ip, _ in self._senders.values())
+        for mac, (ip, expires) in self._senders.items():
+            if ip and counts[ip] == 1:
+                clients[mac].ip = ip
+                clients[mac].ip_observed_at = int(time() - (now + _ARP_TTL - expires))
+                clients[mac].observed_via.append("ARP broadcast")
+
+    def _start_arp(self) -> None:
+        """Receive ARP only, using existing Linux permissions and no promiscuous mode."""
+        try:
+            sock = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(0x0806))
+            self._arp_socket = sock
+            sock.setblocking(False)
+            self.hass.loop.add_reader(sock.fileno(), self._read_arp)
+            self.arp_status = "listening"
+        except (AttributeError, OSError, NotImplementedError) as err:
+            _LOGGER.debug("Passive ARP unavailable: %s", err)
+            self._stop_arp(unavailable=True)
+
+    def _stop_arp(self, *, unavailable: bool = False) -> None:
+        if self._arp_socket is not None:
+            if self.arp_status == "listening":
+                self.hass.loop.remove_reader(self._arp_socket.fileno())
+            self._arp_socket.close()
+            self._arp_socket = None
+        self._senders.clear()
+        self.arp_status = "unavailable" if unavailable or self.arp_status == "unavailable" else "idle"
+
+    def _read_arp(self) -> None:
+        if self._arp_socket is None:
+            return
+        for _ in range(16):
+            try:
+                sender = _arp_sender(*self._arp_socket.recvfrom(_ARP_REQUEST.size))
+            except BlockingIOError:
+                return
+            except OSError:
+                self._stop_arp(unavailable=True)
+                return
+            if not sender or sender[0] not in self._wanted:
+                continue
+            mac, ip = sender
+            now = monotonic()
+            old, expires = self._senders.get(mac, (None, 0))
+            if expires > now and old != ip:
+                # Multiple addresses for this MAC. Wait for the sample to expire.
+                self._senders[mac] = (None, expires)
+            else:
+                self._senders[mac] = (ip, now + _ARP_TTL)
+            if old != self._senders[mac][0] and not self._timer:
+                self._timer = self.hass.loop.call_later(3, self._refresh)
 
     async def async_start(self) -> None:
         from homeassistant.components import ssdp, zeroconf
@@ -166,6 +266,7 @@ class LocalDiscovery(asyncio.DatagramProtocol):
     @callback
     def close(self) -> None:
         self._closed = True
+        self._stop_arp()
         if self._timer:
             self._timer.cancel()
         if self._transport:

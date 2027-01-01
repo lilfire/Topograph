@@ -143,6 +143,9 @@ class Node:
     status: Status | None = None
     discovery: Discovery | None = None
     last_seen: int | None = None
+    last_ip: str | None = None
+    last_ip_seen: int | None = None
+    ip_observed_at: int | None = None  # Internal timestamp for a passive sender sample.
     role: str | None = None
     observed_via: list[str] = field(default_factory=list)
     # Physical placement — no wire signal, supplied by overrides (M4). Carried
@@ -183,6 +186,8 @@ class Node:
             "status",
             "discovery",
             "last_seen",
+            "last_ip",
+            "last_ip_seen",
             "role",
             "rack_unit",
             "is_vm",

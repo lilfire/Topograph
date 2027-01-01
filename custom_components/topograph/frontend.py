@@ -20,7 +20,7 @@ from .const import DOMAIN
 _LOGGER = logging.getLogger(__name__)
 
 _CARD_FILENAME = "topograph-card.js"
-_CARD_VERSION = "0.8.20"  # cache-buster; bump when the card changes.
+_CARD_VERSION = "0.8.21"  # cache-buster; bump when the card changes.
 _URL_BASE = f"/{DOMAIN}_static"
 _REGISTERED_KEY = f"{DOMAIN}_frontend_registered"
 
