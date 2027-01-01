@@ -11,7 +11,7 @@
 - Full-width 19" devices span the rails.
 - Ports shown as a **live grid**, coloured by status/PoE.
 - Non-rack devices sit as **cards flanking the rack**, cabled to their port.
-- Each side groups clients around their router or switch. Neighbouring groups shift apart if they overlap. Wi-Fi clients have a separate column centred on their access point. Empty rack rows below the equipment do not shift these groups.
+- Each side groups clients around their router or switch. Wi-Fi clients have a separate column centred on their access point. Extra space separates clients of different switches, routers or access points. Empty rack rows below the equipment do not shift these groups.
 - A switch's left and right port banks lead to the corresponding side of the rack. The upper row exits above the panel and the lower row below it. Hover over an occupied jack to highlight its cable.
 - Each occupied socket has one cable even when its devices are split between rack rows and side groups. Dashed branches outside the rack show which devices are reachable through that port. Groups of five to eight measured endpoints open by default. Use **+** or **-** to expand or collapse a group. A shared port alone cannot identify the individual ports of a downstream switch.
 - Select a switch outside edit mode to see names, addresses, vendors, ports and status for its visible devices. The list reflects the map when you open it.

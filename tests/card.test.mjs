@@ -340,13 +340,25 @@ check("crowded rack sources stay ordered and Wi-Fi groups have independent space
   for (const box of before.flankBoxes) {
     assert.equal(layout.flankBoxes.find(b=>b.node===box.node).cy,box.cy);
   }
+  const parent = new Map([...tree.children,...aps].flatMap(p=>p.children.map(n=>[n,p])));
+  const separated = new Set();
   for (const x of new Set(layout.flankBoxes.map(b=>b.x))) {
     const boxes = layout.flankBoxes.filter(b=>b.x===x);
     boxes.forEach((b,i)=>{
-      if (i) assert.ok(boxes[i-1].y + boxes[i-1].h < b.y);
+      if (i) {
+        const prev = boxes[i-1];
+        const gap = b.y - (prev.y + prev.h);
+        if (parent.get(prev.node) === parent.get(b.node)) {
+          assert.ok(Math.abs(gap-5)<0.01);
+        } else {
+          assert.ok(gap>=22);
+          separated.add(parent.get(b.node).role);
+        }
+      }
       assert.ok(b.y >= layout.bbox.minY && b.y+b.h <= layout.bbox.maxY);
     });
   }
+  assert.deepEqual(separated,new Set(["Switch","Access point"]));
   const trunks = aps.map(ap=>layout.cables.find(c=>c.parent===ap).points[1][0]);
   assert.notEqual(trunks[0],trunks[1]);
 });

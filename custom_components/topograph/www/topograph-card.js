@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.27";
+const CARD_VERSION = "0.8.28";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -433,22 +433,24 @@ function hiddenReservations(tree, visible, reservations, nb) {
   });
 }
 
-// Centre each column of clients on its own rack device. When two columns on
-// the same side overlap, pack them in rack order around their weighted centre.
+// Keep siblings close and reserve extra space only between different parents.
+// Split the padding evenly so an isolated list stays centred on its source.
+const SOURCE_GAP = 18;
+
 // An already packed block can touch an earlier block, so check backwards.
 function sideBlocks(bySource, rackHeight) {
   const blocks = [];
   const sources = [...bySource.keys()].filter(Boolean).sort((a,b) => a.cy - b.cy);
   for (const source of sources) {
     const {groups, height} = bySource.get(source);
-    let block = {groups, height, center:source.cy};
+    let block = {sections:[groups], height:height + SOURCE_GAP, center:source.cy};
     while (blocks.length) {
       const prev = blocks.at(-1);
       if (prev.center + prev.height / 2 <= block.center - block.height / 2) break;
       blocks.pop();
       const total = prev.height + block.height;
       block = {
-        groups: prev.groups.concat(block.groups),
+        sections: prev.sections.concat(block.sections),
         height: total,
         center: (prev.center * prev.height + block.center * block.height) / total,
       };
@@ -459,8 +461,9 @@ function sideBlocks(bySource, rackHeight) {
   const loose = bySource.get(undefined);
   if (loose) {
     const last = blocks.at(-1);
-    const center = last ? last.center + (last.height + loose.height) / 2 : rackHeight / 2;
-    blocks.push({...loose, center});
+    const height = loose.height + SOURCE_GAP;
+    const center = last ? last.center + (last.height + height) / 2 : rackHeight / 2;
+    blocks.push({sections:[loose.groups], height, center});
   }
   return blocks;
 }
@@ -659,10 +662,13 @@ function computeRack(tree, opts) {
     for (let depth = 0; bySource.size; depth++) {
       const next = new Map();
       for (const block of sideBlocks(bySource, rack.h)) {
-        let top = block.center - block.height / 2;
-        for (const group of block.groups) {
-          put(group, side, top, depth, next);
-          top += group.height;
+        let top = block.center - block.height / 2 + SOURCE_GAP / 2;
+        for (const section of block.sections) {
+          for (const group of section) {
+            put(group, side, top, depth, next);
+            top += group.height;
+          }
+          top += SOURCE_GAP;
         }
       }
       if (depth && bySource.size > 1) separateBranches(bySource);
