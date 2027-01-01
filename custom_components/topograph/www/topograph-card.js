@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.42";
+const CARD_VERSION = "0.8.43";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -1103,7 +1103,10 @@ function rackLabels(node, x, y, width, opts, light = false, detail = "", server 
     [opts.nb ? "Sist sett" : "Last seen", port].filter(Boolean).join(" · ") :
     node.link_type === "wifi" ? [node.band ? node.band + " GHz" : "Wi-Fi",deviceLocation(node)].filter(Boolean).join(" · ") :
     [port, node.speed, deviceLocation(node)].filter(Boolean).join(" · "));
-  const lines = opts.multiline_labels ? [name, sub, text].filter(Boolean) : [name];
+  const wide = server && width > 240;
+  const lines = !opts.multiline_labels ? [name] : wide
+    ? [name, [sub, text].filter(Boolean).join("   ·   ")].filter(Boolean)
+    : [name, sub, text].filter(Boolean);
   return (
     `<svg x="${x}" y="${y - 26}" width="${width}" height="52" overflow="hidden">` +
     lines
@@ -1111,8 +1114,8 @@ function rackLabels(node, x, y, width, opts, light = false, detail = "", server 
         const limit = Math.floor(width / (i ? 7 : server ? 9 : 8));
         const product = i === 0 && node.hostname && !node.entityName;
         const fit = (light || product) && String(line).length >= limit ? `textLength="${width-4}" lengthAdjust="spacingAndGlyphs"` : "";
-        return `<text x="1" y="${31 + (i - (lines.length - 1) / 2) * 15}" font-family="Arial,sans-serif" ${fit}
-      font-size="${server ? (i ? 13 : 16) : (i ? 12 : 14)}" font-weight="${i ? 400 : 700}" fill="${ink || (light ? "#152332" : i ? "#aec1d3" : "#f4f7fc")}">${clipped(line, product ? 22 : limit + (light ? 4 : 0))}</text>`;
+        return `<text x="1" y="${31 + (i - (lines.length - 1) / 2) * (wide?20:15)}" font-family="Arial,sans-serif" ${fit}
+      font-size="${wide ? (i ? 14 : 18) : server ? (i ? 13 : 16) : (i ? 12 : 14)}" font-weight="${i ? 400 : 700}" fill="${ink || (light ? "#152332" : i ? "#aec1d3" : "#f4f7fc")}">${clipped(line, product ? 22 : limit + (light ? 4 : 0))}</text>`;
       })
       .join("") +
     "</svg>"
@@ -1198,28 +1201,28 @@ function driveTray({x,y,w,h,number}, opts, serverId) {
     .filter(Boolean).join(" · ");
   const compact = w < 80;
   const tag = String(number).padStart(2,"0");
-  const latch = w >= 140 ? 34 : 22;
-  const font = w >= 140 ? 16 : 12;
-  const ventX = compact ? 4 : 32, ventY = compact ? 21 : 6;
+  const latch = w >= 140 ? 26 : 19;
+  const font = w >= 140 ? 15 : 12;
+  const ventX = compact ? 4 : w >= 140 ? 43 : 32, ventY = compact ? 21 : h<34 ? 4 : 7;
   const ink = state && !["unknown","unavailable"].includes(state.state) ? "#6ce4ff" : "#abb5bd";
   const valueFont = w >= 180 ? 15 : 12;
-  const showValue = id && !compact && h >= 26 && w-ventX-latch >= 54;
+  const showValue = id && !compact && h >= 24 && w-ventX-latch >= 54;
   return `<g data-bay="${number}" transform="translate(${x} ${y})"${interactive ?
     ` role="button" tabindex="0" aria-haspopup="dialog" aria-label="${esc(title)}"` : ""}>
     <title>${esc(title)}</title>
     <rect width="${w}" height="${h}" rx="4" fill="url(#tg-tray)" stroke="${selected ? "#6ce4ff" : "#080c10"}" stroke-width="2"/>
-    <path d="M4 1h${w-8}" stroke="#657381"/>
-    <rect x="${ventX}" y="${ventY}" width="${w-ventX-(compact ? 4 : latch+4)}" height="${h-ventY-6}"
-      rx="2" fill="url(#tg-vent)" stroke="#11171e"/>
-    <text x="${compact ? w/2 : 16}" y="${compact ? 15 : h/2+font*.35}" text-anchor="middle"
+    <path d="M4 1h${w-8}" stroke="#586673"/>
+    <rect x="${ventX}" y="${ventY}" width="${w-ventX-(compact ? 4 : latch+4)}" height="${h-ventY-(compact?6:ventY)}"
+      rx="3" fill="url(#tg-vent)" stroke="#0c1015"/>
+    <text x="${compact ? w/2 : ventX/2}" y="${compact ? 15 : h/2+font*.35}" text-anchor="middle"
       font-family="monospace" font-size="${font}" font-weight="600" fill="${id ? ink : "#d7e2ec"}">${tag}</text>
     ${showValue ? `<rect x="${ventX}" y="${h/2-11}" width="${w-ventX-latch-4}" height="22" rx="3" fill="#101a22"/>
       <text x="${(ventX+w-latch-4)/2}" y="${h/2+5}" text-anchor="middle" font-size="${valueFont}" font-family="monospace"
         fill="${ink}">${clipped(value,Math.floor((w-ventX-latch-8)/(valueFont*.64)))}</text>` :
       id ? `<circle cx="${w-7}" cy="7" r="3" fill="${ink}"/>` : ""}
-    ${compact ? "" : `<rect x="${w-latch}" y="4" width="${latch-4}" height="${h-8}" rx="3" fill="#151c24" stroke="#4d5966"/>
-      <circle cx="${w-latch/2-2}" cy="${h/2}" r="${latch/4}" stroke="#687787" fill="#303b46"/>
-      <path d="M${w-latch/2-2} ${h/2-3}v6" stroke="#0a1016" stroke-width="2"/>`}
+    ${compact ? "" : `<rect x="${w-latch}" y="4" width="${latch-4}" height="${h-8}" rx="3" fill="#151c24" stroke="#47525c"/>
+      <path d="M${w-latch+4} ${h/2-4}h${latch-12}m0 4h-${latch-12}m0 4h${latch-12}" stroke="#485765" stroke-width="2"/>
+      ${showValue ? `<path d="M${ventX/2-7} ${h/2+11}h14" stroke="${ink}" stroke-width="2"/>` : ""}`}
   </g>`;
 }
 
@@ -1244,7 +1247,7 @@ function guestDetails(node, key, nb) {
   const t = (no,en) => nb ? no : en;
   const fields = [t("Navn","Name"),"Type","IP","Status","MAC"];
   const states = {up:t("Aktiv","Online"),down:t("Frakoblet","Offline"),warn:t("Sist sett","Last seen")};
-  const roles = hostInventory(node,nb).filter(r => !key || r.key === key);
+  const roles = hostInventory(node,nb).filter(r => key ? r.key === key : node[r.kind+"_display"] !== "hidden");
   const rows = roles.flatMap(r => r.items.map(g => {
     const status = g.missing ? t("Ikke sett","Not seen") : seenLabel(g,nb) || states[g.status];
     const cells = [g.named ? g.label : "—",r.kind === "vm" ? "VM" : "Docker",addressLabel(g,nb),status,g.mac || g.id];
@@ -1274,73 +1277,99 @@ function filterGuests(dialog, query) {
   dialog.querySelector("p").hidden = !!count;
 }
 
-// Keep the hardware header independent of the guest list and storage area.
-const HOST_BADGE_WIDTH = 166;
-function hostPanel(roles, w, h, panelWidth, compact, opts) {
+// Keep the drive grid full width. Each active host role has one summary strip.
+const HOST_BADGE_WIDTH = 156;
+function hostLayout(node, opts, space, bays) {
+  const roles = hostInventory(node,opts.nb).map(r => ({...r, mode:node[r.kind+"_display"]}))
+    .filter(r => r.mode !== "hidden");
+  const badges = [], strips = [];
+  for (const r of roles) {
+    if ((node.size_u || 1) === 1 || !r.items.length || r.mode === "count") badges.push(r);
+    else strips.push(r);
+  }
+  // Keep every tray usable. Give each role one row before sharing spare space.
+  const reserve = bays ? Math.min(Math.floor(space*.48), Math.min(bays,node.size_u || 1,4)*40) : 12;
+  const budget = space-reserve;
+  const cap = Math.floor(budget/Math.max(1,strips.length));
+  let height = 0;
+  for (const r of strips) {
+    r.details = r.mode === "details";
+    r.columns = r.details && cap < 40 ? 2 : 3;
+    r.step = Math.min(cap, r.details ? 48 : r.mode==="names" ? 32 : 42);
+    r.rows = 1;
+    height += r.step;
+  }
+  for (let added = true; added;) {
+    added = false;
+    for (const r of strips) {
+      if ((r.details || r.mode === "names") && r.rows*r.columns < r.items.length && height+r.step <= budget) {
+        height += r.step;
+        r.rows++;
+        added = true;
+      }
+    }
+  }
+  return {roles:[...badges,...strips], badgeCount:badges.length, height};
+}
+
+function hostPanel(layout, w, h, compact, opts) {
+  const {roles, badgeCount} = layout;
   const enabled = !opts.edit && opts.tap_action !== "none";
   const action = title => enabled ? ` role="button" tabindex="0" aria-haspopup="dialog" aria-label="${esc(title)}"` : "";
-  const badges = roles.map((r,i) => {
-    const width = compact ? 106 : HOST_BADGE_WIDTH;
-    const x = compact ? 215 : w-48-(roles.length-i)*width-(roles.length-i-1)*10;
-    const y = compact ? h/2-10+(i-(roles.length-1)/2)*25 : 15;
+  const total = roles.reduce((sum,r) => sum+r.items.length,0);
+  const all = (opts.nb ? "Vis alle " : "View all ") + total;
+  const overview = layout.height ? `<g data-host-list="" transform="translate(${w-176} ${h<200?9:14})"${action(all)}>
+    <rect width="128" height="30" rx="6" fill="#131d27" stroke="#445363"/>
+    <text x="${enabled?56:64}" y="20" font-size="14" font-weight="600" text-anchor="middle" fill="#d1e6f5">${enabled ? all : total+" "+(opts.nb ? (total===1?"gjest":"gjester") : (total===1?"guest":"guests"))}</text>
+    ${enabled ? '<path d="M108 11l4 4-4 4" stroke="#97cbe4" stroke-width="2" fill="none"/>' : ""}
+  </g>` : "";
+  let top = h-6-layout.height;
+  const strips = roles.map((r,i) => {
+    const width = r.rows ? w-96 : compact ? 106 : HOST_BADGE_WIDTH;
+    const height = r.rows ? r.rows*r.step-4 : compact ? 21 : 30;
+    const x = r.rows ? 48 : compact ? 215 : w-48-(layout.height?138:0)-(badgeCount-i)*(width+10)+10;
+    const y = r.rows ? top : compact ? h/2-10+(i-(roles.length-1)/2)*25 : h<200?9:14;
+    if (r.rows) top += height+4;
     const label = opts.nb ? r.nb : r.en;
     const title = label+" · "+r.items.length;
     const icon = r.kind === "docker" ? "M1 6l8-4 8 4-8 4zM1 6v9l8 4 8-4V6M9 10v9" :
       "M1 3h16v11H1zM9 14v4M5 18h8";
     const ink = r.items.length ? r.color : "#abb9c6";
-    return `<g data-host="${r.key}" transform="translate(${x} ${y})"${r.items.length ? action(title) : ""}>
+    const mid = height/2;
+    const button = enabled && r.items.length > 0;
+    let preview = "";
+    if (r.rows) {
+      const shown = r.items.slice(0,r.columns*r.rows);
+      const more = r.items.length-shown.length;
+      const span = (width-174-84)/Math.min(r.columns,shown.length);
+      preview = shown.map((g,j) => {
+        const ip = g.missing ? (opts.nb ? "Ikke sett" : "Not seen") : g.ip;
+        const tip = [...new Set([g.label,ip,g.mac].filter(Boolean))].join(" · ");
+        const center = (r.step-4)/2;
+        const showIp = r.details && ip && ip!==g.label;
+        const inline = showIp && r.columns === 2;
+        return `<svg x="${174+(j%r.columns)*span}" y="${Math.floor(j/r.columns)*r.step}" width="${span}" height="${r.step-4}" overflow="hidden">
+          <title>${esc(tip)}</title>
+          <path d="M1 5V${r.step-9}" stroke="#344352"/>
+          <text x="14" y="${center+(showIp&&!inline?-2:5)}" fill="${g.missing?"#97a6b5":"#e0e9f2"}">${clipped(g.label,Math.floor((span-(inline?160:24))/8))}</text>
+          ${showIp ? `<text x="${inline?span-130:14}" y="${center+(inline?5:14)}" font-size="13" font-family="monospace" fill="#a6bbce">${clipped(ip,inline?15:18)}</text>` : ""}
+        </svg>`;
+      }).join("");
+      if (more) preview += `<text x="${width-32}" y="${mid+5}" text-anchor="end" fill="${ink}">+${more}</text>`;
+    }
+    return `<g data-host="${r.key}" transform="translate(${x} ${y})"${button ? action(title) : ""}>
       <title>${title}</title>
-      <rect width="${width}" height="${compact?21:32}" rx="5" fill="#121b25" stroke="${ink}" stroke-opacity=".42"/>
-      ${compact?"":`<path transform="translate(9 6)" d="${icon}" fill="none" stroke="${ink}" stroke-linejoin="round" stroke-width="1.6"/>`}
-      <g font-family="Arial,sans-serif" font-size="${compact?11:14}" font-weight="600" fill="${ink}">
-        <text x="${compact?7:34}" y="${compact?15:21}">${label}</text>
-        <text x="${width-(compact?7:20)}" y="${compact?15:21}" text-anchor="end">${r.items.length}</text>
-        ${!compact && enabled && r.items.length ? `<path d="M${width-13} 12l4 4-4 4" fill="none" stroke="${ink}" stroke-width="1.6"/>` : ""}
-      </g></g>`;
+      <rect width="${width}" height="${height}" rx="5" fill="#121b25" stroke="#394654"/>
+      ${compact?"":`<path transform="translate(11 ${mid-10})" d="${icon}" fill="none" stroke="${ink}" stroke-linejoin="round" stroke-width="1.6"/>`}
+      <g font-size="${compact?11:14}" font-weight="600" fill="${ink}">
+        <text x="${compact?7:38}" y="${mid+(compact?4:5)}">${label}</text>
+        <text x="${r.rows ? 155 : width-(compact?7:12)}" y="${mid+(compact?4:5)}" text-anchor="end">${r.items.length}</text>
+      </g>
+      ${preview}
+      ${r.rows && button ? `<path d="M${width-18} ${mid-4}l4 4-4 4" fill="none" stroke="${ink}" stroke-width="1.6"/>` : ""}
+    </g>`;
   }).join("");
-  if (!panelWidth) return badges;
-
-  // Share row capacity between roles. Reserve a row for each non-empty role
-  // before allocating the remaining space to the larger inventories.
-  const active = roles.filter(r=>r.items.length);
-  const total = active.reduce((sum,r)=>sum+r.items.length,0);
-  const available = h-74;
-  const capacity = Math.floor((available-8)/26);
-  const rows = total > capacity ? Math.max(1,capacity-1) : total;
-  let remaining = rows;
-  const visible = active.flatMap((role,i)=>{
-    const count = Math.min(role.items.length,Math.max(0,remaining-(active.length-i-1)));
-    remaining -= count;
-    return role.items.slice(0,count).map(g=>({g,role}));
-  });
-  const more = total - rows;
-  const step = Math.min(35,(available-8-(more?26:0))/rows);
-  const height = rows*step+8+(more?26:0);
-  const footer = (opts.nb ? "Vis alle " : "View all ") + total;
-  return badges + `<g data-host-list="" transform="translate(48 ${62+(available-height)/2})"${action(footer)}
-    font-family="Arial,sans-serif" font-size="15" fill="#eef4ff">
-    <rect width="${panelWidth}" height="${height}" rx="5" fill="#101820" stroke="#42515d"/>
-    ${visible.map(({g,role},i)=>{
-      const ip = g.missing ? (opts.nb ? "Ikke sett" : "Not seen") : g.ip || "";
-      const showIp = ip && ip!==g.label;
-      const labelW = panelWidth - (showIp ? 190 : 52);
-      const vm = role.kind==="vm";
-      return `<g transform="translate(0 ${4+i*step})">
-        <title>${esc([...new Set([g.label,ip,g.mac].filter(Boolean))].join(" · "))}</title>
-        ${i ? `<path d="M12 0H${panelWidth-12}" stroke="${visible[i-1].role===role?"#202d38":"#495869"}"/>` : ""}
-        <path transform="translate(13 ${step/2-8})" fill="none" stroke="${role.color}" stroke-width="1.6" stroke-linejoin="round"
-          d="${vm?"M1 1h15v11H1zM8 12v3m-4 0h8":"M1 4l7-3 7 3-7 4zM1 4v8l7 4 7-4V4M8 8v8"}"/>
-        <svg x="42" width="${labelW}" height="${step}" overflow="hidden">
-          <text y="${step/2+5}" font-weight="600">${clipped(g.label,Math.floor(labelW/8.5))}</text>
-        </svg>
-        ${showIp ? `<text x="${panelWidth-14}" y="${step/2+5}" text-anchor="end" font-family="monospace"
-          font-size="14" fill="#a9bdcf">${clipped(ip,15)}</text>` : ""}
-      </g>`;
-    }).join("")}
-    ${more ? `<path d="M12 ${height-29}H${panelWidth-12}" stroke="#354351"/>
-      <text x="14" y="${height-10}" font-size="14" fill="#aec1d3">+ ${more} ${opts.nb?"til":"more"}</text>
-      ${enabled ? `<text x="${panelWidth-14}" y="${height-10}" text-anchor="end" font-weight="600" fill="#82dcff">${footer}  ›</text>` : ""}` : ""}
-  </g>`;
+  return `<g font-family="Arial,sans-serif" font-size="15">${overview}${strips}</g>`;
 }
 
 function serverFace(box, opts, detail, color) {
@@ -1350,18 +1379,18 @@ function serverFace(box, opts, detail, color) {
   const units = node.size_u || 1;
   const bays = Number.isInteger(node.drive_bays) && node.drive_bays >= 0 && node.drive_bays <= 16
     ? node.drive_bays : 8;
-  const roles = hostInventory(node,opts.nb);
   const compact = units === 1;
-  const mid = compact ? h/2 : 31;
-  const panelWidth = !compact && roles.some(r=>r.items.length) ? (bays ? 394 : w-96) : 0;
-  const trayX = compact ? 334 : panelWidth ? 48+panelWidth+14 : 48;
-  const trayY = compact ? 10 : 62;
-  const html = hostPanel(roles,w,h,panelWidth,compact,opts);
-  const trays = bays ? driveLayout(bays,units,w-trayX-48,h-trayY-10)
+  const trayX = compact ? 334 : 48;
+  const trayY = compact ? 10 : h<200 ? 48 : 58;
+  const mid = compact ? h/2 : trayY/2;
+  const layout = hostLayout(node,opts,h-trayY-10,bays);
+  const trayHeight = h-trayY-10-layout.height;
+  const html = hostPanel(layout,w,h,compact,opts);
+  const trays = bays ? driveLayout(bays,units,w-trayX-48,trayHeight)
     .map(slot => driveTray(slot,opts,node.id)).join("") : "";
   const caption = opts.nb ? (bays === 1 ? "diskplass" : "diskplasser") : (bays === 1 ? "drive bay" : "drive bays");
-  const specX = w-48-roles.length*(HOST_BADGE_WIDTH+10)-(roles.length?10:0);
-  const labelWidth = compact ? (roles.length ? 126 : 240) : specX-230;
+  const specX = w-48-(layout.height ? 150 : 0)-layout.badgeCount*(HOST_BADGE_WIDTH+10);
+  const labelWidth = compact ? (layout.badgeCount ? 126 : 240) : specX-230;
   const ears = [0,1].map(side => {
     const x = side ? w - 18 : 18;
     return `<g transform="translate(${x} 0)">
@@ -1374,9 +1403,9 @@ function serverFace(box, opts, detail, color) {
   return `<svg class="tg-server" y="${box.y + inset}" width="${w}" height="${h}" overflow="hidden">
     <rect x="1" y="1" width="${w-2}" height="${h-2}" rx="5" fill="${finish || "url(#tg-dark)"}" stroke="${color}" stroke-opacity=".65" stroke-width="1.5" stroke-dasharray="${box.suggested ? "6 4" : "none"}"/>
     ${ears}
-    <rect x="${grilleX}" y="${trayY-4}" width="${w-grilleX-42}" height="${h-trayY-2}" rx="4" fill="url(#tg-mesh)" stroke="#414b55"/>
+    <rect x="${grilleX}" y="${trayY-4}" width="${w-grilleX-42}" height="${trayHeight+8}" rx="4" fill="url(#tg-mesh)" stroke="#414b55"/>
     <g transform="translate(${trayX} ${trayY})">${trays}</g>
-    ${!compact ? `<text x="${specX}" y="36" text-anchor="end" font-family="Arial,sans-serif" font-size="14"
+    ${!compact ? `<text x="${specX}" y="${mid+5}" text-anchor="end" font-family="Arial,sans-serif" font-size="14"
        fill="${faceInk(finish) || "#aec1d3"}">${units}U${bays ? ` · ${bays} ${caption}` : ""}</text>` : ""}
     ${rackIcon(node, 49, mid - 12, faceInk(finish), opts)}
     ${rackLabels(node, 84, mid, labelWidth, opts, false, detail, true)}
@@ -1481,7 +1510,7 @@ function renderRack(tree, opts, layout = computeRack(tree, opts)) {
       <linearGradient id="tg-silver" x2="0" y2="100%"><stop stop-color="#f1f4f7"/><stop offset="1" stop-color="#bec8d2"/></linearGradient>
       <linearGradient id="tg-dark" x2="0" y2="100%"><stop stop-color="#2c323a"/><stop offset="1" stop-color="#1e242b"/></linearGradient>
       <linearGradient id="tg-tray" x2="0" y2="100%"><stop stop-color="#39434e"/><stop offset="1" stop-color="#242c35"/></linearGradient>
-      <pattern id="tg-vent" width="6" height="6" patternUnits="userSpaceOnUse"><rect width="6" height="6" fill="#13191f"/><path d="M0 1h6" stroke="#38434d" stroke-width="2"/></pattern>
+      <pattern id="tg-vent" width="10" height="8" patternUnits="userSpaceOnUse"><rect width="10" height="8" fill="#222b33"/><path d="M1 2h3m2 4h3" stroke="#0c1116" stroke-width="2.6" stroke-linecap="round"/></pattern>
       <pattern id="tg-mesh" width="8" height="8" patternUnits="userSpaceOnUse"><rect width="8" height="8" fill="#192128"/><circle cx="2" cy="2" r="1.5" fill="#090e13"/><circle cx="6" cy="6" r="1.5" fill="#090e13"/></pattern>
     </defs>
     <g class="tg-rack" data-totalu="${r.totalU}">
@@ -2492,6 +2521,17 @@ class TopographCard extends HTMLElement {
       <label>${t("Diskplasser på fronten","Front drive bays")}<input name="drive_bays" type="number" min="0" max="16" placeholder="8" value="${n.drive_bays ?? ""}"/>
         <small>${t("Velg 0 for en front uten diskskuffer. Tomt felt gir 8.","Enter 0 for a front without drive trays. Leave blank for 8.")}</small>
       </label>
+      ${HOST_ROLES.map(({kind}) => `<label>${kind==="vm" ? t("VM-er på fronten","VMs on front") : t("Docker på fronten","Docker on front")}
+        <select name="${kind}_display">
+          ${[["",t("Automatisk · kort oversikt","Auto · short preview")],
+             ["count",t("Bare antall","Count only")],
+             ["names",t("Flere navn","More names")],
+             ["details",t("Navn og IP-adresser","Names and IP addresses")],
+             ["hidden",t("Skjul på fronten","Hide on front")]].map(([value,label]) =>
+            `<option value="${value}" ${n[kind+"_display"]===value?"selected":""}>${label}</option>`).join("")}
+        </select>
+      </label>`).join("")}
+      <small data-host-hint>${t("På 1U vises bare antall. På større fronter tilpasses listen til ledig plass.","1U servers show counts only. Taller servers fit the list to the available space.")}</small>
       <fieldset class="tg-bays" data-bay-picker hidden>
         <legend></legend>
         <div class="tg-slots" data-slots></div>
@@ -2649,6 +2689,15 @@ class TopographCard extends HTMLElement {
       }
       show(form.querySelector(".tg-finish"), fields.color);
       show(form.querySelector(".tg-hosts"), fields.hosts);
+      let hostVisible = false;
+      for (const {kind,key} of HOST_ROLES) {
+        const select = form.elements[kind+"_display"];
+        const active = fields.bays && (form.elements[key].checked || (kind==="vm" && n.autoHost));
+        show(select.parentElement,active);
+        select.disabled = !active;
+        hostVisible ||= active;
+      }
+      show(form.querySelector("[data-host-hint]"),hostVisible);
       const autoHostHint = form.querySelector("[data-auto-host]");
       if (autoHostHint) show(autoHostHint,fields.hosts && !form.elements.vm_host.checked);
       form.guests.update(fields.hosts);
@@ -2673,6 +2722,7 @@ class TopographCard extends HTMLElement {
       if (details && ev.target.checked) details.open = true;
     };
     for (const input of [room,bays,count]) input.oninput = update;
+    for (const {kind} of HOST_ROLES) form.elements[kind+"_display"].onchange = update;
     form.elements.namedItem("name").oninput = update;
     form.querySelector("[data-mount]").onclick = () => {
       mounted = true;
@@ -2714,9 +2764,11 @@ class TopographCard extends HTMLElement {
       patch.linked_entity = f.linked_entity || null;
     }
     if (f.device_type !== undefined && f.device_type !== iconKey(n.device_type)) patch.device_type = f.device_type || null;
-    for (const {key} of HOST_ROLES) {
+    for (const {key,kind} of HOST_ROLES) {
       const input = ev.target.elements[key];
       if (!input.matches(":disabled") && input.checked !== !!n[key]) patch[key] = input.checked || null;
+      const display = kind+"_display";
+      if (f[display] !== undefined && f[display] !== (n[display] || "")) patch[display] = f[display] || null;
     }
     if (f.location !== undefined && f.location.trim() !== (n.location || "")) patch.location = f.location.trim() || null;
     if (f.drive_bays !== undefined) {
@@ -3008,7 +3060,10 @@ class TopographCard extends HTMLElement {
           delete draft.hostname;
         }
         draft.name = name || draft.name;
-        for (const {key} of HOST_ROLES) draft[key] = fields[key].checked;
+        for (const {key,kind} of HOST_ROLES) {
+          draft[key] = fields[key].checked || null;
+          draft[kind+"_display"] = fields[kind+"_display"].value || null;
+        }
         if (!fields.location.disabled) draft.location = fields.location.value.trim();
         if (!fields.drive_bays.disabled) draft.drive_bays = fields.drive_bays.value === "" ? null : fields.drive_bays.valueAsNumber;
         if (!fields.count.disabled) draft.port_count = +fields.count.value || null;

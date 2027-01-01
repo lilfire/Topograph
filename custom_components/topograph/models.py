@@ -167,6 +167,8 @@ class Node:
     vm_host: bool | None = None
     docker_host: bool | None = None
     drive_bays: int | None = None
+    vm_display: str | None = None
+    docker_display: str | None = None
     location: str | None = None
     name_from_vendor: bool = False
     product: str | None = None
@@ -223,6 +225,8 @@ class Node:
             "vm_host",
             "docker_host",
             "drive_bays",
+            "vm_display",
+            "docker_display",
             "location",
         ):
             value = getattr(self, key)

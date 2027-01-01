@@ -131,6 +131,14 @@ def test_server_roles_roundtrip_independently_of_placement_and_guest_flag(rack, 
 
     both = snapshot()
     assert both["vm_host"] and both["docker_host"]
+    api.update_placements(saved, index, {
+        "node_id": "nas", "vm_display": "details", "docker_display": "count",
+    })
+    assert snapshot() == {**both, "vm_display": "details", "docker_display": "count"}
+    api.update_placements(saved, index, {"node_id": "nas", "vm_display": None})
+    assert snapshot() == {**both, "docker_display": "count"}
+    api.update_placements(saved, index, {"node_id": "nas", "docker_display": None})
+    assert snapshot() == both
     api.update_placements(saved, index, {"node_id": "nas", "vm_host": None})
     one = snapshot()
     assert "vm_host" not in one and one["docker_host"]

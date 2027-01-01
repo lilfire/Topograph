@@ -109,7 +109,9 @@ To pause polling, disable the Docker host role. To revoke access, remove that pu
 
 To move a manual assignment, uncheck it on the old host and save before selecting the new host. Disabling a role suspends its assignments and keeps them for later. The measured port stays intact. Enable **Show virtual machines (VMs)** or **Show likely Docker containers** to see the corresponding virtual links. Assignments require the Topograph WebSocket subscription.
 
-The rack face shows counts and a compact list of guest names and IP addresses. Purple marks VMs and blue marks Docker containers. These stay visible when their separate cards are hidden. A 1U host shows counters only. On taller servers, guests share a list with one row per name and address. If the list is empty, the drive bays use the full width of the chassis. Outside edit mode, select a counter for the full list of that type or tap the list on the faceplate for all guests. Search the list by name, IP or MAC. An unnamed container shows its IP on the panel and its MAC in the details.
+In **Edit rack**, select a mounted server and choose **VMs on front** and **Docker on front** independently under **Rack position**. Choose a short preview (default), counts only, more names, names and IP addresses, or hide a group on this server. These settings leave guest assignments and the card's separate visibility filters unchanged.
+
+A 1U front shows counts for visible roles. Taller servers show guest rows below the drive bays, fitting as many entries as space permits. Purple marks VMs and blue marks Docker containers. A plus sign shows how many more entries are available. Outside edit mode, select a counter or row to search that group by name, IP or MAC. **View all** combines the groups shown on the front. Unnamed guests use their IP when available.
 
 ### Link entities to drive bays
 

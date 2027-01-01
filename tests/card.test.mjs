@@ -396,7 +396,7 @@ check("server panels stay inside the faceplate even with wide cable lanes", () =
     const box = layout.rackBoxes.find(b=>b.node===storage);
     const face = T.renderRack(tree,opts,layout);
     assert.ok(face.includes(`class="tg-server" y="${box.y+box.inset}" width="${box.w}" height="${box.h-2*box.inset}" overflow="hidden"`));
-    assert.ok(face.includes(">Example storage server</text>") && face.includes(">Port 11</text>"));
+    assert.ok(face.includes(">Example storage server</text>") && face.includes("Port 11</text>"));
     assert.equal((face.match(/fill="url\(#tg-vent\)"/g)||[]).length,8);
     const wire = layout.cables.find(c=>c.node===storage);
     assert.equal(wire.points.at(-1)[0],18);
@@ -1021,17 +1021,53 @@ check("a host with no guests uses the full drive area and keeps its empty role i
   assert.equal((svg.match(/aria-haspopup="dialog"/g)||[]).length,1);
 });
 
-check("uneven inventories share the available rows and keep both roles visible", () => {
+check("uneven inventories have separate previews and independent counts", () => {
   const server={id:"lab",device_type:"server",vm_host:true,docker_host:true,rack_unit:1,size_u:4,
     hostGuests:Array.from({length:45},(_,i)=>({id:"g"+i,guestKind:i<3?"vm":"docker",
       name:(i<3?"Machine ":"Service ")+i,ip:"192.0.2."+(i+1)}))};
   const render=()=>T.renderRack({id:"wan",children:[server]},{...OPTS,rack_units:4});
   const svg=render();
-  assert.ok(svg.includes(">Machine 2</text>") && svg.includes(">Service 8</text>"));
-  assert.ok(svg.includes(">192.0.2.9</text>") && svg.includes("+ 36 more"));
+  assert.ok(svg.includes(">Machine 2</text>") && svg.includes(">Service 5</text>"));
+  assert.ok(!svg.includes(">Service 6</text>") && svg.includes(">+39</text>"));
   assert.ok(svg.includes("View all 45"));
+  server.vm_display="details";
+  server.docker_display="count";
+  const mixed=render();
+  assert.ok(mixed.includes(">192.0.2.3</text>") && mixed.includes("Docker host · 42"));
+  assert.ok(!mixed.includes("Service 3") && mixed.includes("View all 45"));
+  server.docker_display="hidden";
+  assert.ok(!render().includes("docker_host") && render().includes("View all 3"));
+  assert.ok(!T.guestDetails(server,"",false).includes("Service 3"));
+  server.docker_display="names";
+  assert.ok(render().includes(">Service 8</text>"));
   server.size_u=2;
-  assert.ok(render().includes(">Service 3</text>") && render().includes(">Machine 0</text>"));
+  assert.ok(render().includes(">Service 3</text>") && render().includes(">192.0.2.1</text>"));
+});
+
+check("all VM and Docker display combinations keep disk links and fit the faceplate", () => {
+  const modes=[null,"count","names","details","hidden"];
+  const hostGuests=Array.from({length:60},(_,i)=>({id:"g"+i,guestKind:i%2?"vm":"docker",
+    name:"Service "+i,ip:"192.0.2."+(i+1)}));
+  for (const size_u of [1,2,3,4,8]) for (const drive_bays of [0,4,16]) {
+    for (const vm_display of modes) for (const docker_display of modes) {
+      const server={id:"lab",device_type:"server",rack_unit:1,size_u,drive_bays,
+        vm_host:true,docker_host:true,vm_display,docker_display,hostGuests};
+      const svg=T.renderRack({id:"wan",children:[server]}, {...OPTS,rack_units:8,bayLinks:{lab:{1:"sensor.first"}}});
+      assert.equal(svg.includes('data-host="vm_host"'),vm_display!=="hidden");
+      assert.equal(svg.includes('data-host="docker_host"'),docker_display!=="hidden");
+      assert.equal(svg.includes("sensor.first"),drive_bays>0);
+      assert.equal((svg.match(/data-bay=/g)||[]).length,drive_bays);
+      assert.doesNotMatch(svg,/NaN|Infinity|height="-/);
+      const h=Number(svg.match(/class="tg-server"[^>]* height="([\d.]+)"/)[1]);
+      const grille=svg.match(/y="([\d.]+)" width="[\d.]+" height="([\d.]+)" rx="4" fill="url\(#tg-mesh\)"/);
+      let bottom=Number(grille[1])+Number(grille[2]);
+      for (const m of svg.matchAll(/data-host="\w+" transform="translate\(48 ([\d.]+)\)"[^>]*>[\s\S]*?<rect width="[\d.]+" height="([\d.]+)"/g)) {
+        assert.ok(Number(m[1])>=bottom);
+        bottom=Number(m[1])+Number(m[2]);
+      }
+      assert.ok(bottom<=h);
+    }
+  }
 });
 
 check("compact hosts show counters and dense lists fit the chassis", () => {
@@ -1045,7 +1081,7 @@ check("compact hosts show counters and dense lists fit the chassis", () => {
     assert.equal(svg.includes("data-host-list"),size_u>1);
     assert.equal(svg.includes("Lab 0"),size_u>1);
     assert.ok(!svg.includes("Lab 24") && !svg.includes("NaN"));
-    if (size_u===4) assert.ok(svg.includes("+ 16 more"));
+    if (size_u===4) assert.ok(svg.includes(">+22</text>"));
   }
 });
 

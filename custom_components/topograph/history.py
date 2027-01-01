@@ -139,6 +139,7 @@ class PortHistory:
                 for field in (
                     "name", "icon", "device_type", "rack_unit", "rack_hidden", "size_u", "is_vm",
                     "port_count", "face_color", "drive_bays", "location", "vm_host", "docker_host",
+                    "vm_display", "docker_display",
                 ):
                     if field in saved:
                         setattr(node, field, saved[field])

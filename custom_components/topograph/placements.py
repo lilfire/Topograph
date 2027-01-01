@@ -102,6 +102,8 @@ def update_placements(placements, index, msg):
         "vm_host",
         "docker_host",
         "drive_bays",
+        "vm_display",
+        "docker_display",
         "location",
         "linked_entity",
         "is_vm",
