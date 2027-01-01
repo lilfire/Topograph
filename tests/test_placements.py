@@ -23,6 +23,16 @@ def rack(tg):
     return placements, index, saved
 
 
+def test_medium_is_independent_of_port_and_placement(rack):
+    api, index, saved = rack
+    original = deepcopy(saved)
+    for key in ("nas","container"):
+        api.update_placements(saved,index,{"node_id":key,"medium_override":"dac"})
+        assert saved[key] == {**original[key],"medium_override":"dac"}
+        api.update_placements(saved,index,{"node_id":key,"medium_override":None})
+        assert saved == original
+
+
 @pytest.mark.parametrize("key", ["container", "old"])
 def test_release_without_moving_a_device(rack, key):
     api, index, saved = rack

@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 LinkType = Literal["eth", "fiber", "wifi", "virt", "unknown"]
+CableMedium = Literal["copper", "fiber", "dac", "unknown"]
 Status = Literal["up", "down", "warn"]
 Discovery = Literal["resolved", "inferred", "manual", "stale"]
 
@@ -107,6 +108,7 @@ class DriverResult:
     sampled_at: int | None = None
     # Current, locally owned interface addresses, never learned client MACs.
     interface_macs: set[str] = field(default_factory=set)
+    port_media: dict[str, CableMedium] = field(default_factory=dict)
 
 
 # --------------------------------------------------------------------------- #
@@ -140,6 +142,8 @@ class Node:
     peer_port: str | None = None
     speed: str | None = None
     link_type: LinkType | None = None
+    medium: CableMedium | None = None
+    medium_override: CableMedium | None = None
     band: str | None = None
     poe: bool | None = None
     status: Status | None = None
@@ -207,6 +211,8 @@ class Node:
             "peer_port",
             "speed",
             "link_type",
+            "medium",
+            "medium_override",
             "band",
             "poe",
             "status",

@@ -385,6 +385,20 @@ check("zero front bays keeps the server face while clearing restores eight trays
   }
 });
 
+check("physical media supplement Ethernet without changing wireless or historical links", () => {
+  const node = {id:"edge",link_type:"eth",medium:"fiber",port:"sfp1",peer_port:"51"};
+  const style = edits => T.edgeStyle({...node,...edits},0,OPTS);
+  assert.equal(style({}).color,"#ff9f43");
+  assert.equal(style({medium_override:"copper"}).color,OPTS.cable_colors[0]);
+  assert.equal(style({medium_override:"unknown"}).color,"#a4adb8");
+  assert.equal(style({medium:"dac"}).color,"#36cec4");
+  assert.equal(style({link_type:"wifi",medium_override:"fiber"}).color,"#2ed573");
+  assert.equal(style({discovery:"stale",last_seen:1}).color,"#747d8c");
+  const details = T.switchDetails({id:"core",children:[{...node,medium_override:"dac"}]},null,true,true);
+  assert.match(details,/DAC · valgt/);
+  assert.match(T.rackLegend({...T.DEFAULTS,nb:true}),/DAC.*Ukjent kabeltype/);
+});
+
 check("rack legend distinguishes borders and connections in view and edit mode", () => {
   const opts = {...T.DEFAULTS,nb:true,cable_colors:["#112233","#446688"]};
   const key = T.rackLegend(opts);

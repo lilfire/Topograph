@@ -16,6 +16,7 @@ with GETNEXT. The MIB joins in :func:`parse_tables` are transport-independent.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -28,6 +29,7 @@ from pysnmp.smi.view import MibViewController
 
 from ..const import CONF_HOST, CONF_PORT
 from ..models import (
+    CableMedium,
     DriverResult,
     HostEntry,
     LeaseEntry,
@@ -53,9 +55,40 @@ OID_BASEPORT_IFINDEX = "1.3.6.1.2.1.17.1.4.1.2"  # dot1dBasePortIfIndex
 OID_IFNAME = "1.3.6.1.2.1.31.1.1.1.1"  # ifName
 OID_IFHIGH_SPEED = "1.3.6.1.2.1.31.1.1.1.15"  # ifHighSpeed in Mbps
 OID_IFDESCR = "1.3.6.1.2.1.2.2.1.2"  # ifDescr (fallback)
+OID_IF_MAU_TYPE = "1.3.6.1.2.1.26.2.1.1.3"  # ifMauType.<ifIndex>.<MAU index>
+OID_MAU_TYPES = "1.3.6.1.2.1.26.4"
 OID_ARP_PHYS = "1.3.6.1.2.1.4.22.1.2"  # ipNetToMediaPhysAddress
 OID_LLDP_REM_SYSNAME = "1.0.8802.1.1.2.1.4.1.1.9"  # lldpRemSysName
 OID_LLDP_LOC_PORTID = "1.0.8802.1.1.2.1.3.7.1.3"  # lldpLocPortId
+
+
+def _mau_media(data: dict[str, Any], names: dict[int, str]) -> dict[str, CableMedium]:
+    """RFC 4836 ifMauType values from IANA-MAU-MIB, not capability bits."""
+    readings: dict[str, set[CableMedium]] = {}
+    for oid, value in data.items():
+        index = _suffix(oid, OID_IF_MAU_TYPE)
+        if not index or len(index) != 2 or not (name := names.get(index[0])):
+            continue
+        raw = str(value).lstrip(".")
+        code = raw.removeprefix(OID_MAU_TYPES + ".")
+        if raw == code or not code.isdecimal() or len(code) > 4:
+            continue
+        kind = int(code)
+        medium: CableMedium
+        if kind in (5, 10, 11, 14, 15, 16, 19, 20, 29, 30, 54, 79, 94, 97, 103, 104, 105):
+            medium = "copper"
+        elif kind in (71, 75, 88, 89, 98, 117, 123, 131):  # BASE-CR
+            medium = "dac"
+        elif kind in (
+            3, 6, 7, 8, 12, 13, 17, 18, 23, 24, 25, 26, 32, 34, 35, 36, 38, 39, 40,
+            44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 72, 73, 74, 76, 77, 78, 93,
+            95, 102, 114, 115, 119, 120, 121, 122, 125, 126, 128, 129, 130, 133, 134,
+        ):
+            medium = "fiber"
+        else:
+            continue  # Generic BASE-X and BASE-R do not identify the medium.
+        readings.setdefault(name, set()).add(medium)
+    return {name: next(iter(kinds)) if len(kinds) == 1 else "unknown" for name, kinds in readings.items()}
 
 
 def _mac_from_octets(octets: list[int]) -> str | None:
@@ -218,18 +251,21 @@ class SnmpDriver(TopographDriver):
 
     def _parse(self, data: dict[str, Any]) -> DriverResult:
         """Convert numeric OIDs from this poll into the normalized tables."""
-        return parse_tables(
+        names = _ifname_table(data, OID_IFNAME) or _ifname_table(data, OID_IFDESCR)
+        result = parse_tables(
             sys_name=_scalar(data, OID_SYS_NAME),
             sys_descr=_scalar(data, OID_SYS_DESCR),
             device_id=self._device_id,
             device_ip=self._host,
             fdb=_suffix_ints(data, OID_FDB_PORT),
             baseport_ifindex=_suffix_last_int(data, OID_BASEPORT_IFINDEX),
-            ifname=_ifname_table(data, OID_IFNAME) or _ifname_table(data, OID_IFDESCR),
+            ifname=names,
             arp=_arp_table(data),
             speeds=_suffix_last_int(data, OID_IFHIGH_SPEED),
             lldp=resolve_lldp(_lldp_rem_by_port(data), _lldp_loc_by_port(data)),
         )
+        result.port_media = _mau_media(data, names)
+        return result
 
     async def _read(self, *, validate_only: bool = False) -> dict[str, Any]:
         """Use one engine and transport per poll, including SNMPv3 discovery."""
@@ -256,6 +292,11 @@ class SnmpDriver(TopographDriver):
                 data.update(await _walk(args, oid))
             interfaces = await _walk(args, OID_IFNAME)
             data.update(interfaces or await _walk(args, OID_IFDESCR))
+            try:
+                async with asyncio.timeout(2):
+                    data.update(await _walk(args, OID_IF_MAU_TYPE))
+            except (OSError, PySnmpError, PyAsn1Error, ValueError):
+                _LOGGER.debug("Optional SNMP MAU table unavailable")
             return data
         except (OSError, PySnmpError, PyAsn1Error, ValueError) as err:
             # Never propagate the library message, which can contain credentials.

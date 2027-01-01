@@ -35,6 +35,7 @@ from ..const import (
     DEFAULT_MIKROTIK_TLS_PORT,
 )
 from ..models import (
+    CableMedium,
     DriverResult,
     HostEntry,
     LeaseEntry,
@@ -99,14 +100,15 @@ class _Poll:
         self.api: AsyncApi | None = None
         self.read_any = False
 
-    async def read(self, *path: str, timeout: float | None = None) -> list[dict]:
+    async def read(self, *path: str, timeout: float | None = None, **params: str) -> list[dict]:
         if self.api is None:
             self.api = await self.driver._connect()
         try:
             async with asyncio.timeout(
                 timeout if timeout is not None else _COMMAND_TIMEOUT
             ):
-                rows = [row async for row in self.api.path(*path)]
+                response = self.api("/" + "/".join(path), **params) if params else self.api.path(*path)
+                rows = [row async for row in response]
             self.read_any = True
             return rows
         except (TrapError, MultiTrapError):
@@ -227,6 +229,18 @@ class MikroTikDriver(TopographDriver):
             )
             ethernet = await poll.read("interface", "ethernet")
             result.interface_macs.update(_interface_macs(ethernet))
+            cages = {}
+            for row in ethernet:
+                name = str(row.get("name") or "")
+                default = str(row.get("default-name") or "")
+                if not name:
+                    continue
+                if re.fullmatch(r"ether\d+", default):
+                    result.port_media[name] = "copper"
+                elif re.match(r"^(?:q?sfp|combo)", default or name, re.I):
+                    result.port_media[name] = "unknown"
+                    if not _truthy(row.get("disabled")):
+                        cages[str(row.get(".id") or name)] = name
             result.port_count = (
                 sum(
                     str(row.get("default-name") or row.get("name")).startswith("ether")
@@ -260,6 +274,19 @@ class MikroTikDriver(TopographDriver):
                 )
                 if resource:
                     self._model = resource[0].get("board-name") or self._model
+            # One bounded, one-shot read, last so a timeout cannot delay
+            # other tables or trigger another login for an optional feature.
+            if cages and poll.api is not None:
+                monitors = await poll.read(
+                    "interface", "ethernet", "monitor",
+                    numbers=",".join(cages), once="", timeout=_SYSTEM_TIMEOUT,
+                )
+                for row in monitors:
+                    name = row.get("name") or cages.get(str(row.get(".id")))
+                    if not name and len(cages) == 1 and len(monitors) == 1:
+                        name = next(iter(cages.values()))
+                    if name in cages.values():
+                        result.port_media[name] = _module_medium(row)
         except (DriverAuthError, DriverConnectionError) as exc:
             # A failed login is a session failure. Do not retry credentials for
             # each remaining command. Preserve anything already read.
@@ -367,6 +394,25 @@ class MikroTikDriver(TopographDriver):
                 )
             )
         return neighbors
+
+
+def _module_medium(row: dict) -> CableMedium:
+    """Use transceiver evidence, never infer optical media from cage or speed."""
+    if row.get("combo-state") == "copper":
+        return "copper"
+    if "sfp-module-present" in row and not _truthy(row["sfp-module-present"]):
+        return "unknown"
+    connector = str(row.get("sfp-connector-type") or "").strip().lower()
+    if connector in ("rj45", "rj-45"):
+        return "copper"
+    if connector == "copper-pigtail":
+        return "dac"
+    if connector in ("lc", "sc", "mpo", "optical-pigtail") or connector.startswith("multifiber-parallel-optic"):
+        return "fiber"
+    wavelength = re.fullmatch(r"(\d{3,4})(?:\.\d+)?(?:\s*nm)?", str(row.get("sfp-wavelength") or ""), re.I)
+    if wavelength and 700 <= int(wavelength[1]) <= 1700:
+        return "fiber"
+    return "unknown"
 
 
 def _interface_macs(rows: Iterable[dict]) -> Iterator[str]:

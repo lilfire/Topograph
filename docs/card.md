@@ -153,7 +153,7 @@ In **Edit rack**, select a device and choose **Faceplate color**. Select a prese
 
 - **Big, legible text decoupled from rack scale** — scaling the rack down no longer shrinks labels into unreadability.
 - **Multi-line labels** — name and IP stack (`display:block`) instead of overflowing or being shrunk to fit.
-- **Per-link-type colours** — Ethernet alternating cyan/pink, **Fiber** orange, **Wi-Fi** green dashed, **Virtual** purple.
+- **Per-link-type colours** — Ethernet alternating cyan/pink, **Fiber** orange, **DAC** dashed teal, **Wi-Fi** dashed green, **Virtual** purple.
 - **Status on borders** — green indicates online, red offline, amber last seen and grey unknown.
 - **4U-aware chassis** — servers render at their true height so disk bays fill the box.
 
@@ -181,4 +181,8 @@ In **Rack**, select **Edit rack** as an administrator. Drag a device to a free s
 
 Dashed borders mark suggested positions. Select **Pin suggested position** to keep the displayed row. Editing a name or colour leaves a suggestion unpinned. The port count appears for rack equipment with network ports.
 
-**Automatic** shows the discovered connection. Select **Manual**, choose the upstream device and select a connection type. Ethernet and fibre links require an upstream port and can include a local port. Wi-Fi and VM links omit both port fields. A white ring marks a manual connection. Select **Automatic** and save to restore discovery.
+**Automatic** shows the discovered connection. Select **Manual**, choose the upstream device and select a connection type. Wired links require an upstream port and can include a local port. Wi-Fi and VM links omit both port fields. A white ring marks a manual connection. Select **Automatic** and save to restore port discovery.
+
+Under **Connection → Cable medium**, choose **Automatic**, **Copper**, **Fiber**, **DAC** (direct attach copper) or **Unknown medium**. This choice follows the device, independently of the upstream port. Return the medium to **Automatic** to clear an override. Select a switch outside edit mode to inspect its uplink and the cable reported for each device.
+
+Topograph checks both ends of a wired connection. RouterOS supplies connector and wavelength data through [Ethernet monitoring](https://help.mikrotik.com/docs/spaces/ROS/pages/8323191/Ethernet). SNMP switches can report the active medium through [ifMauType](https://www.rfc-editor.org/rfc/rfc4836.html) and the [IANA MAU types](https://www.iana.org/assignments/ianamau-mib/ianamau-mib). An SFP slot or link speed alone cannot establish a fibre connection. Conflicting readings and unidentified MikroTik modules show as unknown. Ordinary Ethernet lines can also represent connections without media telemetry.

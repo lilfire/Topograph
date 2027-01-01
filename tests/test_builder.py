@@ -12,6 +12,23 @@ def _find(root, nid):
     return next((n for n in root.walk() if n.id == nid), None)
 
 
+def test_medium_from_both_ends_and_override_follows_moving_link(tg, m):
+    core = m.DriverResult("core", port_count=48, neighbors=[m.NeighborEntry("sfp1","edge","51")])
+    edge = m.DriverResult("edge", port_media={"51":"fiber"})
+    def current(placements=None):
+        return _find(tg.builder.build_topology([core,edge],placements=placements),"edge")
+    assert current().medium == "fiber"
+    core.port_media = {"sfp1":"dac","sfp2":"fiber"}
+    assert current().medium == "unknown"
+    saved = {"edge":{"medium_override":"copper"}}
+    core.neighbors[0].local_port = "sfp2"
+    node = current(saved)
+    assert node.port == "sfp2" and node.peer_port == "51" and not node.manual_link
+    assert node.to_dict()["medium"] == "fiber"
+    assert node.to_dict()["medium_override"] == "copper"
+    assert current().medium_override is None
+
+
 def test_clients_on_one_radio_are_siblings(tg, m):
     router = m.DriverResult("gw", wifi=[
         m.WifiEntry(f"00:00:5e:00:53:0{i}", "wlan1") for i in range(4)

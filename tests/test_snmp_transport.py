@@ -28,6 +28,7 @@ class _Switch:
                 driver.OID_BASEPORT_IFINDEX + ".4": Integer(10),
                 driver.OID_IFHIGH_SPEED + ".10": Integer(1000),
                 driver.OID_IFNAME + ".10": OctetString("eth4"),
+                driver.OID_IF_MAU_TYPE + ".10.1": ObjectName(driver.OID_MAU_TYPES + ".26"),
                 driver.OID_IFDESCR + ".10": OctetString("backup-name"),
                 driver.OID_ARP_PHYS + ".10.192.0.2.50": OctetString(
                     hexValue="00005e0053ab"
@@ -102,6 +103,7 @@ def test_snmp_loopback(tg, version):
             assert result.device_name == "lab-switch"
             assert result.device_model == "Lab Model"
             assert result.hosts[0].speed == "1G"
+            assert result.port_media == {"eth4": "fiber"}
             assert [(h.mac, h.port) for h in result.hosts] == [
                 ("00:00:5e:00:53:ab", "eth4")
             ]
@@ -113,10 +115,12 @@ def test_snmp_loopback(tg, version):
             ]
 
             del mib.rows[ObjectName(tg.snmp.OID_IFNAME + ".10")]
+            del mib.rows[ObjectName(tg.snmp.OID_IF_MAU_TYPE + ".10.1")]
             del mib.rows[ObjectName(tg.snmp.OID_SYS_NAME)]
             result = await driver.async_fetch()
             assert result.device_name == "127.0.0.1"
             assert result.hosts[0].port == "backup-name"
+            assert result.port_media == {}
             del mib.rows[ObjectName(tg.snmp.OID_SYS_DESCR)]
             with pytest.raises(tg.snmp.DriverConnectionError):
                 await driver.async_validate()

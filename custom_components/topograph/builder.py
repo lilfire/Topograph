@@ -288,6 +288,20 @@ def build_topology(
         if node is not root and node.link_type != "virt":
             _finish_name(node)
     apply_overrides(root, overrides, manual_nodes, placements)
+    # Keep the transport independent of the physical medium. The two ends of
+    # an uplink can have entirely different port names and reporting support.
+    media = {r.device_id: r.port_media for r in results}
+    for node in root.walk():
+        if node.link_type not in ("eth", "fiber"):
+            continue
+        readings = {
+            media.get(device, {}).get(port)
+            for device, port in ((node.parent, node.port), (node.id, node.peer_port))
+            if device and port
+        } - {None}
+        known = readings - {"unknown"}
+        if readings:
+            node.medium = next(iter(known)) if len(known) == 1 else "unknown"
     return root
 
 
@@ -496,6 +510,7 @@ _SETTABLE = (
     "rack_unit",
     "rack_hidden",
     "face_color",
+    "medium_override",
     "is_vm",
     "size_u",
     "port_count",

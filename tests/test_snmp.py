@@ -66,3 +66,12 @@ def test_lldp_suffix_extractors(tg):
     assert rem == {5: "core-sw"}
     loc = snmp._lldp_loc_by_port({f"{snmp.OID_LLDP_LOC_PORTID}.5": "Gi5"})
     assert loc == {5: "Gi5"}
+
+
+def test_mau_types_are_joined_by_interface_not_mau_index(tg):
+    s = tg.snmp
+    names = {10:"A", 20:"B", 30:"C", 40:"D", 50:"E"}
+    data = {s.OID_IF_MAU_TYPE + "." + key: s.OID_MAU_TYPES + "." + kind for key,kind in [
+        ("10.1","30"), ("20.1","26"), ("30.1","71"), ("40.1","22"), ("50.1","26"), ("50.2","30"),
+    ]}
+    assert s._mau_media(data,names) == {"A":"copper","B":"fiber","C":"dac","E":"unknown"}

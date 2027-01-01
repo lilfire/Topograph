@@ -8,6 +8,18 @@ from unittest.mock import AsyncMock
 import pytest
 
 
+@pytest.mark.parametrize(("monitor","expected"), [
+    ({"sfp-connector-type":"LC"}, "fiber"),
+    ({"sfp-wavelength":"1310nm"}, "fiber"),
+    ({"sfp-connector-type":"RJ45"}, "copper"),
+    ({"sfp-connector-type":"copper-pigtail"}, "dac"),
+    ({"sfp-module-present":False,"sfp-connector-type":"LC"}, "unknown"),
+    ({"sfp-type":"SFP+", "rate":"10Gbps"}, "unknown"),
+])
+def test_module_evidence(tg, monitor, expected):
+    assert tg.mikrotik._module_medium(monitor) == expected
+
+
 def test_controller_radio_ownership_and_band(tg):
     mt = tg.mikrotik
     owners = mt._radio_owners(
@@ -85,7 +97,14 @@ def test_independent_routeros_commands(tg, monkeypatch):
                             b"!re", b"=name=sfp1", b"=mac-address=00:00:5E:00:53:AB",
                             b"=orig-mac-address=00:00:5E:00:53:AC",
                         ))
-                        writer.write(_reply(b"!re", b"=name=ether1", b"=mac-address=00:00:00:00:00:00"))
+                        writer.write(_reply(b"!re", b"=name=ether1", b"=default-name=ether1", b"=mac-address=00:00:00:00:00:00"))
+                        writer.write(_reply(b"!re", b"=name=uplink", b"=default-name=sfp2", b"=.id=*A"))
+                    elif command == "/interface/ethernet/monitor":
+                        if "/system/resource/print" not in calls:
+                            await reader.read()
+                            return
+                        writer.write(_reply(b"!re", b"=name=uplink", b"=sfp-connector-type=LC"))
+                        writer.write(_reply(b"!re", b"=name=sfp1", b"=sfp-connector-type=copper-pigtail"))
                     elif command == "/ip/arp/print":
                         writer.write(
                             _reply(
@@ -131,11 +150,15 @@ def test_independent_routeros_commands(tg, monkeypatch):
             assert [h.port for h in result.hosts] == ["ether48"]
             assert result.interface_macs == {"00:00:5e:00:53:aa", "00:00:5e:00:53:ab"}
             assert result.port_count == 1
+            assert result.port_media == {"sfp1":"dac", "uplink":"fiber", "ether1":"copper"}
+            assert calls.count("/interface/ethernet/monitor") == 1
             assert result.leases[0].ip == "192.0.2.40"
             assert result.wifi[0].ap_id == "wlan1"
             calls.clear()
             second = await driver.async_fetch()
             assert second.device_model == "Lab switch"
+            assert second.reachable and second.hosts == result.hosts
+            assert second.port_media["uplink"] == "unknown"
             assert all(not c.startswith("/system") for c in calls)
 
     asyncio.run(run())

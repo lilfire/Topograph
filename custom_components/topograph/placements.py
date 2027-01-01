@@ -97,6 +97,7 @@ def update_placements(placements, index, msg):
     fields = {
         "rack_hidden",
         "face_color",
+        "medium_override",
         "icon",
         "device_type",
         "vm_host",

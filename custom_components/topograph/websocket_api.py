@@ -158,6 +158,7 @@ def _resolve_coordinator(
         vol.Optional("drive_bays"): vol.Any(None, vol.All(int, vol.Range(min=0, max=16))),
         vol.Optional("drive_columns"): vol.Any(None, vol.All(int, vol.Range(min=1, max=16))),
         vol.Optional("guest_position"): vol.Any(None, vol.In(("left", "right", "above", "below"))),
+        vol.Optional("medium_override"): vol.Any(None, vol.In(("copper", "fiber", "dac", "unknown"))),
         vol.Optional("bay_links"): {
             vol.In(tuple(str(i) for i in range(1, 17))): vol.Any(None, cv.entity_id)
         },

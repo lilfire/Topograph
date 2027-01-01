@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.49";
+const CARD_VERSION = "0.8.50";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -44,6 +44,8 @@ const INFERRED_STYLE = { color: "#90b6ca", width: 2, dash: "3 4" };
 // single run stands out; the others are reserved hues.
 const LINK_STYLE = Object.freeze({
   fiber: { color: "#ff9f43", width: 4, dash: "" },
+  dac: { color: "#36cec4", width: 3, dash: "10 3" },
+  unspecified: { color: "#a4adb8", width: 2, dash: "" },
   wifi: { color: "#2ed573", width: 2, dash: "6 5" },
   virt: { color: "#a55eea", width: 2, dash: "2 5" },
 });
@@ -137,6 +139,16 @@ function ethernetColors(opts) {
   return Array.isArray(opts.cable_colors) && opts.cable_colors.length ? opts.cable_colors : DEFAULTS.cable_colors;
 }
 
+function cableMedium(node) {
+  if (!["eth","fiber"].includes(node.link_type)) return null;
+  return node.medium_override || (node.link_type === "fiber" ? "fiber" : node.medium) || null;
+}
+
+function mediumLabel(value,nb) {
+  return ({copper:nb ? "Kobber" : "Copper",fiber:"Fiber",dac:"DAC",
+    unknown:nb ? "Ukjent kabeltype" : "Unknown medium"})[value];
+}
+
 function edgeStyle(child, childIndex, opts) {
   if (child.discovery === "stale" && child.status === "warn")
     return { color: STATUS_COLOR.warn, width: 2, dash: "3 5" };
@@ -144,7 +156,8 @@ function edgeStyle(child, childIndex, opts) {
     return LAST_PORT_STYLE;
   if (child.link_type === "unknown" && child.discovery === "inferred")
     return INFERRED_STYLE;
-  const preset = LINK_STYLE[child.link_type];
+  const medium = cableMedium(child);
+  const preset = medium === "unknown" ? LINK_STYLE.unspecified : LINK_STYLE[medium || child.link_type];
   // Base width/dash come from the link type; colour depends on cable_style.
   const base = preset || { color: "#5f6b7a", width: 2, dash: "" };
   const style = opts.cable_style || DEFAULTS.cable_style;
@@ -215,6 +228,7 @@ function legendMarkup(bbox) {
   const items = [
     ["Ethernet", "#38d6ff", ""],
     ["Fiber", "#ff9f43", ""],
+    ["DAC", LINK_STYLE.dac.color, LINK_STYLE.dac.dash],
     ["Wi-Fi", "#2ed573", "6 5"],
     ["Virtual", "#a55eea", "2 5"],
   ];
@@ -707,7 +721,8 @@ function computeRack(tree, opts) {
       const links = outlet.links.filter(n => n !== parent && pos.has(n.id));
       if (links.length > 1) {
         handled.add(outlet);
-        const leader = links.find(n => n.discovery !== "stale") || links[0];
+        const leader = links.find(n => n.discovery !== "stale" && n.medium_override) ||
+          links.find(n => n.discovery !== "stale") || links[0];
         const targets = [...new Set(links.map(n => pos.get(n.id)))].sort((p,q) => p.cy - q.cy);
         const from = ac ? ac.exitY : a.cy;
         const to = (targets[0].cy + targets.at(-1).cy) / 2;
@@ -1162,18 +1177,19 @@ function switchDetails(node, parent, nb, admin) {
     (a.name || a.ip || a.id).localeCompare(b.name || b.ip || b.id, "en", { numeric:true }));
   const title = [...new Set([node.name, node.model, node.ip].filter(Boolean))].join(" · ");
   const uplink = node.port && [parent.name, node.port, node.peer_port].filter(Boolean).join(" → ");
+  const cable = d => [mediumLabel(cableMedium(d),nb), cableMedium(d) && d.medium_override && t("valgt","override")].filter(Boolean).join(" · ");
   const uncertain = devices.some(d => d.link_type === "unknown" && !d.port);
   const states = { up:t("Aktiv","Online"), down:t("Frakoblet","Offline"), warn:t("Sist sett","Last seen") };
-  const fields = [t("Enhet","Device"), t("Enhetstype","Device type"), "IP", "MAC", t("Produsent","Vendor"), "Port", "Status"];
+  const fields = [t("Enhet","Device"), t("Enhetstype","Device type"), "IP", "MAC", t("Produsent","Vendor"), "Port", t("Kabel","Cable"), "Status"];
   const rows = devices.map(d => {
     const port = d.port ? d.port + (d.manual_link ? t(" (manuell)"," (manual)") : "") : t("Ukjent","Unknown");
     const type = typeLabel(d,nb);
-    const values = [d.entityName || d.name || d.model || d.ip || d.id, type, addressLabel(d,nb), d.mac, d.vendor, port, seenLabel(d,nb) || states[d.status]];
+    const values = [d.entityName || d.name || d.model || d.ip || d.id, type, addressLabel(d,nb), d.mac, d.vendor, port, cable(d), seenLabel(d,nb) || states[d.status]];
     return "<tr>" + values.map(v => "<td>" + esc(v || "—") + "</td>").join("") + "</tr>";
   }).join("");
   return `<form method="dialog"><button>${t("Lukk","Close")}</button></form>
     <h3 id="tg-switch-title">${esc(title)}</h3>
-    ${uplink ? `<p>${t("Forbindelse fra", "Uplink from")} ${esc(uplink)}</p>` : ""}
+    ${uplink ? `<p>${t("Forbindelse fra", "Uplink from")} ${esc([uplink,cable(node)].filter(Boolean).join(" · "))}</p>` : ""}
     ${uncertain ? `<p>${t("Stiplede linjer viser enheter sett på samme forbindelse. Plasseringen bak switchen er antatt. Portnummeret er ukjent.", "Dashed lines show devices seen on the same uplink. Their placement behind the switch is inferred. Individual ports are unknown.")}</p>` : ""}
     ${admin && node.access_driver === "snmp" ? `<p>${t("Gi Topograph lesetilgang via SNMP under Innstillinger → Enheter og tjenester → Oppdaget for å hente portnumre.", "Grant SNMP read access in Settings → Devices & services → Discovered to retrieve port numbers.")}</p>` : ""}
     <strong>${devices.length} ${t("enheter","devices")}</strong>
@@ -1597,7 +1613,7 @@ function renderRack(tree, opts, layout = computeRack(tree, opts)) {
         linkIds.length ? linkIds.length + (opts.nb ? " enheter via porten" : " devices via port") : node.name;
       return `<g class="tg-wire" data-from="${esc(parent.id)}" data-to="${esc(node.id)}" data-members="${esc(linkIds.join(" "))}">
       ${fan}
-      <title>${esc([parent.name, node.port, label, node.manual_link && !linkIds.length ? "Manual" : ""].filter(Boolean).join(" · "))}</title>
+      <title>${esc([parent.name, node.port, label, mediumLabel(cableMedium(node),opts.nb), node.manual_link && !linkIds.length ? "Manual" : ""].filter(Boolean).join(" · "))}</title>
       <polyline points="${line}" stroke="#11151b" stroke-width="${s.width+2}" fill="none"/>
       <polyline points="${line}" stroke="${esc(s.color)}" stroke-width="${Math.max(2.2,s.width)}" fill="none" stroke-linejoin="round" stroke-dasharray="${s.dash || "none"}"/>
       ${[points[0], points[points.length - 1]].map(([x, y]) => `<rect x="${x - 4}" y="${y - 4}" width="8" height="8" fill="${esc(s.color)}" stroke="#11151b"/>`).join("")}
@@ -2024,11 +2040,12 @@ function rackLegend(opts) {
   const colors = ethernetColors(opts);
   links.push(color ? line({color,width:2},"Ethernet") :
     palette(colors,colors.length > 1 ? t("Ethernet · vekslende","Ethernet · alternating") : "Ethernet"));
-  for (const [kind,label] of [["fiber","Fiber"],["wifi","Wi-Fi"],["virt",t("Virtuell","Virtual")]]) {
+  for (const [kind,label] of [["fiber","Fiber"],["dac","DAC"],["wifi","Wi-Fi"],["virt",t("Virtuell","Virtual")]]) {
     const style = LINK_STYLE[kind];
     links.push(line({...style,color:color || style.color},label));
   }
   links.push(
+    ...(!color ? [line(LINK_STYLE.unspecified,mediumLabel("unknown",opts.nb))] : []),
     line(LAST_PORT_STYLE,t("Siste kjente port","Last known port")),
     line(INFERRED_STYLE,t("Antatt, ukjent port","Inferred, unknown port")),
     item('<circle cx="14" cy="7" r="5" fill="none" stroke="currentColor" stroke-width="1.6"/>',t("Manuell","Manual")),
@@ -2609,10 +2626,12 @@ class TopographCard extends HTMLElement {
     const total = this._layout.rack.totalU;
     const shownUnit = rackBox ? Math.round(rackBox.y / this._layout.rack.pitch) + 1 : null;
     const address = [...new Set([n.ip || n.mac,n.hostname,n.vendor,n.model].filter(v=>v && v!==(n.name || n.ip || n.id)))].join(" · ");
-    const kindNames = [["eth","Ethernet"],["fiber","Fiber"],["wifi","Wi-Fi"],["virt","VM"]];
+    const kindNames = [["eth",t("Kablet","Wired")],["wifi","Wi-Fi"],["virt","VM"]];
+    const legacyFiber = n.manual_link && n.link_type === "fiber";
+    const selectedMedium = n.medium_override || (legacyFiber ? "fiber" : "");
     const wired = parent && ["eth", "fiber"].includes(n.link_type);
     const detected = !n.manual_link && parent ? label(item.parent) : null;
-    const signal = [n.guestKind === "docker" ? "Docker" : kindNames.find(([k])=>k===n.link_type)?.[1],
+    const signal = [n.guestKind === "docker" ? "Docker" : wired ? "Ethernet" : kindNames.find(([k])=>k===n.link_type)?.[1],
       n.link_type === "wifi" ? (n.band && n.band + " GHz") : n.port && "Port " + n.port,
       n.speed, seenLabel(n,this._nb())].filter(Boolean).join(" · ");
     this._bar.innerHTML = `<form>
@@ -2771,6 +2790,14 @@ class TopographCard extends HTMLElement {
           <label>${t("Egen port", "Local port")}<input name="peer" maxlength="40" value="${esc(wired ? n.peer_port : "")}"/></label>
         </fieldset>
       </fieldset>
+      <label data-medium>${t("Kabeltype","Cable medium")}
+        <select name="medium_override">
+          <option value="">${t("Automatisk","Automatic")}</option>
+          ${["copper","fiber","dac","unknown"].map(k =>
+            `<option value="${k}" ${selectedMedium===k ? "selected" : ""}>${mediumLabel(k,this._nb())}</option>`).join("")}
+        </select>
+        <small></small>
+      </label>
       </section>
       </div>
       <footer>
@@ -2943,6 +2970,16 @@ class TopographCard extends HTMLElement {
       show(form.querySelector(".tg-route"), !manual);
       show(form.querySelector("[data-manual]"), manual);
       show(form.querySelector("[data-ports]"), fields.wired && !!form.elements.parent.value);
+      const medium = form.elements.medium_override;
+      medium.disabled = manual ? !fields.wired : !wired;
+      show(form.querySelector("[data-medium]"), !medium.disabled);
+      const samePort = manual ? (form.elements.parent.value === parent &&
+        port.value.trim() === (n.port || "") && form.elements.peer.value.trim() === (n.peer_port || "")) : !n.manual_link;
+      medium.options[0].textContent = t("Automatisk","Automatic") + (samePort ?
+        " · " + (mediumLabel(n.medium,this._nb()) || t("Ikke rapportert","Not reported")) : "");
+      form.querySelector("[data-medium] small").textContent = manual
+        ? t("Gjelder valgt forbindelse.","Applies to this connection.")
+        : t("Porten oppdages fortsatt automatisk. Valget følger enheten.","Port discovery stays automatic. The choice follows this device.");
       for (const btn of form.querySelectorAll("[data-mode]")) {
         btn.setAttribute("aria-pressed",String((btn.dataset.mode==="manual") === manual));
       }
@@ -2973,6 +3010,7 @@ class TopographCard extends HTMLElement {
     }
     if (vm) vm.onchange = update;
     kind.onchange = update;
+    port.oninput = form.elements.peer.oninput = update;
     form.elements.parent.onchange = () => {
       port.value = wired && form.elements.parent.value === parent ? n.port || "" : "";
       update();
@@ -3042,7 +3080,14 @@ class TopographCard extends HTMLElement {
       if (vm !== (n.is_vm ?? null)) patch.is_vm = vm;
     }
     if (f.name.trim() !== (n.name || "")) patch.name = f.name.trim() || null;
+    const legacyFiber = n.manual_link && n.link_type === "fiber";
+    const keepFiber = legacyFiber && f.kind === "eth" && f.medium_override === "fiber" && !n.medium_override;
+    if (f.medium_override !== undefined) {
+      const medium = keepFiber ? null : f.medium_override || null;
+      if (medium !== (n.medium_override || null)) patch.medium_override = medium;
+    } else if (n.medium_override && f.parent) patch.medium_override = null;
     if (f.parent) {
+      if (keepFiber) f.kind = "fiber";
       const wired = ["eth", "fiber"].includes(f.kind);
       const port = wired ? f.port?.trim() : "", peer = wired ? f.peer?.trim() : "";
       if (!port && wired) {
