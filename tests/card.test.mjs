@@ -346,7 +346,11 @@ check("advertised switch shows all downstream addresses without inventing socket
   assert.equal(layout.cables.filter(c => c.parent === core).length,1);
   assert.equal(layout.cables.find(c => c.parent === hp).linkIds.length,13);
   const html = T.renderRack(tree,opts,layout);
-  assert.ok(html.includes("13 enheter") && html.includes('stroke-dasharray="3 4"'));
+  assert.ok(html.includes("Porter krever SNMP") && html.includes('stroke-dasharray="3 4"'));
+  assert.ok(T.renderRack(tree,{...opts,edit:true}).includes("Porter krever SNMP"));
+  hp.pending = true;
+  assert.ok(T.renderRack(tree,{...opts,edit:true}).includes("Henter portdata"));
+  delete hp.pending;
   const info = T.switchDetails(hp,core,true,true);
   assert.ok(info.includes("SNMP") && info.includes("Ukjent") && info.includes("Office &lt;0&gt;"));
   for (const c of children) assert.ok(info.includes(c.ip) && info.includes(c.mac) && html.includes(c.ip));
@@ -357,6 +361,18 @@ check("advertised switch shows all downstream addresses without inventing socket
   assert.equal(updated.cells[50].links[0],hp);
   assert.equal(updated.cells[7].links[0],children[0]);
   assert.equal(updated.downstream.links.length,12);
+});
+
+check("small measured groups show their clients on one cable by default", () => {
+  const children = Array.from({length:5}, (_, i) => ({id:"guest"+i, parent:"edge",
+    port:"7", discovery:"resolved", link_type:"eth"}));
+  const tree = {id:"wan",children:[{id:"edge",role:"Switch",rack_unit:1,children}]};
+  const layout = T.computeRack(tree,OPTS);
+  assert.equal(layout.flankBoxes.length,5);
+  assert.equal(layout.cables.length,1);
+  const closed = T.computeRack(tree,{...OPTS,expanded:new Set([layout.bundles[0].key])});
+  assert.equal(closed.flankBoxes.length,0);
+  assert.equal(closed.cables.length,1);
 });
 
 check("last measured port is visibly historical", () => {

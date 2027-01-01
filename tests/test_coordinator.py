@@ -1,6 +1,63 @@
 """Coordinator stale/grace revival (the stability contract)."""
 
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
 import pytest
+
+
+def test_slow_switch_login_does_not_duplicate_interfaces(tg):
+    """A router and four APs see five different MACs on the same chassis."""
+    m = tg.models
+    coord = tg.coordinator.TopographCoordinator
+    ip = "192.0.2.42"
+    hass = SimpleNamespace(data={}, bus=SimpleNamespace(async_fire=Mock()))
+    driver = tg.mikrotik.MikroTikDriver(hass, {"host": ip, "username": "test"})
+    switch = coord(hass, [driver], poll_interval=60, grace_period=300)
+    switch.map_node_id = "chassis"
+    local = coord(hass, [], poll_interval=60, grace_period=300)
+    local.hass = hass
+    sightings = [m.Observation(ip, "ARP", mac="00:00:5e:00:53:ac")]
+    local.local = SimpleNamespace(async_collect=AsyncMock(return_value=sightings))
+    peers = {}
+    for i in range(5):
+        addr = f"192.0.2.{i+1}"
+        port = "ether2" if i == 0 else "ether1"
+        mac = f"00:00:5e:00:53:1{i}"
+        sightings.append(m.Observation(addr, "ARP", role="Access point" if i else "Router"))
+        peer = m.DriverResult(f"peer{i}", device_ip=addr, hosts=[m.HostEntry(mac, port)])
+        peer.neighbors = driver._read_neighbors([{
+            "address": ip, "identity": "Core", "board": "CRS-test",
+            "platform": "MikroTik", "interface": port, "mac-address": mac,
+        }], peer)
+        peers[i] = SimpleNamespace(results=[peer], local=None, map_node_id=None)
+    hass.data[tg.const.DOMAIN] = peers
+
+    def snapshot():
+        payload = asyncio.run(local._async_update_data())
+        nodes = list(payload["root"].walk())
+        [core] = [node for node in nodes if node.ip == ip]
+        assert core.role == "Switch" and len(nodes) == 7
+        return core, payload["summary"]
+
+    # Even if the local scan beats registration of the switch entry.
+    core, _ = snapshot()
+    assert core.discovery == "inferred" and core.access_driver == "mikrotik"
+    peers[5] = switch
+    core, summary = snapshot()
+    assert core.id == "chassis" and core.status is None and core.to_dict()["pending"]
+    assert not core.access_driver and summary["sources_reachable"] == 5
+    switch.results = [m.DriverResult(
+        driver.startup_result.device_id, device_ip=ip, device_name="Core", port_count=48,
+        neighbors=[m.NeighborEntry("sfp2", "peer0")] + [
+            m.NeighborEntry(f"ether{i}", f"peer{i}") for i in range(1, 5)
+        ],
+    )]
+    core, summary = snapshot()
+    assert core.id == "chassis" and core.status == "up" and "pending" not in core.to_dict()
+    assert core.peer_port == "sfp2" and summary["sources_reachable"] == 6
+    assert {n.port for n in core.children} == {f"ether{i}" for i in range(1, 5)}
 
 
 @pytest.fixture

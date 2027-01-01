@@ -19,6 +19,7 @@ class TopographDriver(ABC):
     """Abstract discovery driver."""
 
     platform: str = "example"
+    startup_result: DriverResult | None = None
 
     def __init__(self, hass: HomeAssistant, config: dict) -> None:
         """Store the HA instance and this source's transport config."""

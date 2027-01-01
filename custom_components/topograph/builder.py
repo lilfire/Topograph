@@ -64,19 +64,23 @@ def build_topology(
             model=result.device_model,
             port_count=result.port_count,
             vendor=lookup_vendor(result.device_mac),
-            status="up" if result.reachable else "down",
-            discovery="resolved" if result.reachable else "stale",
+            status=None if result.pending else "up" if result.reachable else "down",
+            discovery="inferred" if result.pending else "resolved" if result.reachable else "stale",
+            pending=result.pending,
         )
         sources[result.device_id] = node
+    hints = [hint for result in results for hint in result.neighbor_hints]
+    if observations is not None:
+        _register_shared_switches(sources, hints)
+    for node in sources.values():
         for alias in (node.name, node.ip, node.mac, node.id):
             if alias:
                 key = alias.strip().lower()
                 # Duplicate system names cannot identify a particular neighbor.
-                if by_name.setdefault(key, result.device_id) != result.device_id:
+                if by_name.setdefault(key, node.id) != node.id:
                     by_name[key] = ""
 
     # Resolve management MACs before matching the switch forwarding tables.
-    hints = [hint for result in results for hint in result.neighbor_hints]
     for item in [*(observations or []), *hints, *(lease for r in results for lease in r.leases)]:
         sid = by_name.get(item.ip)
         if not sid:
@@ -88,6 +92,8 @@ def build_topology(
                 by_name[key] = ""
         if isinstance(item, Observation):
             if item.via == "Neighbor" and item.name:
+                if source.pending and source.name == source.ip:
+                    source.name = item.name
                 key = item.name.strip().lower()
                 if by_name.setdefault(key, sid) != sid:
                     by_name[key] = ""
@@ -95,6 +101,8 @@ def build_topology(
             if not source.role or item.role == "Router":
                 source.role = item.role
     for source in sources.values():
+        if _hp_1810(source):
+            _identify_hp(source)
         model = (source.model or "").lower().removeprefix("routerboard ").removeprefix("rb")
         if not source.role and model.startswith(("cap", "wap", "map", "audience")):
             source.role = "Access point"
@@ -171,7 +179,7 @@ def build_topology(
                     continue
                 # Only carry forward traffic for a positively identified switch.
                 if peer.role != "Switch" and not any(
-                    h.ip == peer.ip and _hp_1810(h, peer) for h in hints
+                    h.ip == peer.ip and _hp_1810(h) for h in hints
                 ):
                     continue
                 for host in result.hosts:
@@ -249,10 +257,45 @@ def build_topology(
     return root
 
 
-def _hp_1810(hint: Observation, node: Node) -> bool:
-    """LLDP can supply only the product number as the system name."""
-    identity = " ".join(filter(None, (hint.name, hint.model, node.model)))
-    return bool(re.search(r"\b(?:J9660A|1810-48G)\b", identity, re.IGNORECASE))
+def _register_shared_switches(sources: dict[str, Node], hints: list[Observation]) -> None:
+    """Resolve interface aliases even before a switch has a configured source."""
+    known = {source.ip for source in sources.values()}
+    groups = defaultdict(list)
+    for hint in hints:
+        if hint.via == "Neighbor" and hint.ip and hint.ip not in known:
+            groups[hint.ip].append(hint)
+    for ip, reports in groups.items():
+        first = reports[0]
+        if (
+            first.role != "Switch"
+            or not first.name
+            or not first.model
+            or len({h.mac for h in reports if h.mac}) < 2
+            or any((h.role, h.name, h.model) != (first.role, first.name, first.model) for h in reports)
+        ):
+            continue
+        # A port MAC depends on the observing peer. Key the inferred chassis
+        # by management address so its identity does not depend on poll order.
+        sid = _node_id(None, ip)
+        sources[sid] = Node(
+            id=sid, name=first.name, ip=ip, model=first.model, role="Switch",
+            vendor=first.vendor, discovery="inferred",
+        )
+
+
+def _hp_1810(device: Observation | Node) -> bool:
+    """Match both the LLDP product number and the SNMP sysDescr model."""
+    identity = " ".join(filter(None, (device.name, device.model)))
+    return bool(re.search(r"\b(?:J9660A|V?1810-48G)\b", identity, re.IGNORECASE))
+
+
+def _identify_hp(node: Node) -> None:
+    node.role = "Switch"
+    node.vendor = node.vendor or "HP"
+    node.model = "HP 1810-48G"
+    node.port_count = 48
+    if node.name in (None, node.mac, node.ip, node.vendor) or (node.name or "").upper() == "J9660A":
+        node.name = node.model
 
 
 def _downstream_switches(root: Node, sources: dict[str, Node], results: list[DriverResult]) -> None:
@@ -268,13 +311,8 @@ def _downstream_switches(root: Node, sources: dict[str, Node], results: list[Dri
             node = by_ip.get(hint.ip)
             if not node or (hint.mac and node.mac and hint.mac != node.mac):
                 continue
-            if _hp_1810(hint, node):
-                node.role = "Switch"
-                node.vendor = node.vendor or "HP"
-                node.model = "HP 1810-48G"
-                node.port_count = 48
-                if node.name in (None, node.mac, node.ip, node.vendor) or (node.name or "").upper() == "J9660A":
-                    node.name = node.model
+            if _hp_1810(hint):
+                _identify_hp(node)
             if node.role != "Switch" or node.id in sources or not hint.name:
                 continue
             for neighbor in result.neighbors:
@@ -344,7 +382,7 @@ def _add_sightings(root: Node, observations: list[Observation]) -> None:
         if item.via not in node.observed_via:
             node.observed_via.append(item.via)
         # Cached neighbors and a configured route do not prove availability.
-        if node.discovery == "inferred" and item.via not in ("ARP", "Router ARP", "Route", "Lease", "Neighbor"):
+        if not node.pending and node.discovery == "inferred" and item.via not in ("ARP", "Router ARP", "Route", "Lease", "Neighbor"):
             node.status = "up"
     for node in root.children:
         if node.discovery == "inferred":

@@ -157,6 +157,7 @@ class TopographConfigFlow(ConfigFlow, domain=DOMAIN):
 
     _target = None
     _identity = None
+    _hp1810 = False
     _login: asyncio.Task[str | None] | None = None
     _pending_config: dict[str, Any] | None = None
 
@@ -251,6 +252,7 @@ class TopographConfigFlow(ConfigFlow, domain=DOMAIN):
         if not node:
             return self.async_abort(reason="device_unavailable")
         self._target, self._identity = host, node.id
+        self._hp1810 = node.access_driver == "snmp" and node.model == "HP 1810-48G"
         self.context["title_placeholders"] = {
             "device": f"{node.name or node.model or node.role} ({host})",
         }
@@ -272,6 +274,12 @@ class TopographConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_snmp(self, user_input=None):  # noqa: ANN001, D102
+        return await self._source("snmp", user_input)
+
+    async def async_step_hp1810(self, user_input=None):
+        """The detected HP 1810 has read-only v2c and no SNMPv3 fields."""
+        if user_input is not None:
+            user_input = {**user_input, CONF_VERSION: "2c"}
         return await self._source("snmp", user_input)
 
     async def async_step_unifi(self, user_input=None):  # noqa: ANN001, D102
@@ -300,6 +308,10 @@ class TopographConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Shared validate-and-create logic for every source platform."""
         schema, label = SOURCES[platform]
+        step = platform
+        if platform == "snmp" and self._hp1810:
+            step, label = "hp1810", "HP 1810-48G"
+            schema = vol.Schema({_HOST: str, vol.Required(CONF_COMMUNITY): _SECRET})
         errors: dict[str, str] = {}
         if self._target:
             target = self._candidates().get(self._target)
@@ -328,9 +340,9 @@ class TopographConfigFlow(ConfigFlow, domain=DOMAIN):
             user_input
             and platform == "snmp"
             and user_input[CONF_VERSION] == "2c"
-            and not user_input[CONF_COMMUNITY]
+            and not user_input.get(CONF_COMMUNITY)
         ):
-            errors["base"] = "invalid_auth"
+            errors[CONF_COMMUNITY] = "community_required"
         elif user_input is not None:
             config = {**user_input, CONF_PLATFORM: platform}
             await self.async_set_unique_id(f"{platform}:{user_input[CONF_HOST]}")
@@ -346,7 +358,7 @@ class TopographConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
                 return await self.async_step_routeros_login()
             if error := await _validate(driver):
-                errors["base"] = error
+                errors["base"] = "snmp_read_failed" if step == "hp1810" else error
             else:
                 return self.async_create_entry(
                     title=f"{label} ({user_input[CONF_HOST]})", data=config
@@ -390,7 +402,7 @@ class TopographConfigFlow(ConfigFlow, domain=DOMAIN):
                     vol.Optional(CONF_USE_TLS, default=user_input[CONF_USE_TLS]): bool,
                 }
             )
-        return self.async_show_form(step_id=platform, data_schema=schema, errors=errors)
+        return self.async_show_form(step_id=step, data_schema=schema, errors=errors)
 
     @staticmethod
     @callback

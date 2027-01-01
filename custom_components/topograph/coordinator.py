@@ -61,7 +61,9 @@ class TopographCoordinator(DataUpdateCoordinator[TopographData]):
         )
         self._drivers = drivers
         self.local: LocalDiscovery | None = None
-        self.results: list[DriverResult] = []
+        self.results: list[DriverResult] = [
+            driver.startup_result for driver in drivers if driver.startup_result is not None
+        ]
         self.map_node_id: str | None = None
         self._grace_period = grace_period
         self.overrides = overrides or []
@@ -123,6 +125,8 @@ class TopographCoordinator(DataUpdateCoordinator[TopographData]):
             result = await driver.async_fetch()
         except Exception:  # noqa: BLE001 - a bad driver must not kill the poll
             _LOGGER.exception("Driver %s crashed during fetch", driver.platform)
+            if driver.startup_result is not None:
+                return [replace(driver.startup_result, pending=False)]
             return [DriverResult(device_id=f"{driver.platform}_error", reachable=False)]
         return result if isinstance(result, list) else [result]
 

@@ -102,6 +102,8 @@ class DriverResult:
     # the builder then skips creating a device node for it.
     provides_topology: bool = True
     port_count: int | None = None
+    # Identity is known while the first background poll is still in flight.
+    pending: bool = False
 
 
 # --------------------------------------------------------------------------- #
@@ -149,6 +151,7 @@ class Node:
     manual_link: bool = False
     rack_hidden: bool = False
     access_driver: str | None = None
+    pending: bool = False
     image: str | None = None
     icon: str | None = None
     children: list["Node"] = field(default_factory=list)
@@ -188,6 +191,8 @@ class Node:
                 data[key] = value
         if self.children:
             data["children"] = [child.to_dict() for child in self.children]
+        if self.pending:
+            data["pending"] = True
         if self.rack_hidden:
             data["rack_hidden"] = True
         if self.manual_link:

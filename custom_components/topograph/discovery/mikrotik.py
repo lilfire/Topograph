@@ -131,6 +131,12 @@ class MikroTikDriver(TopographDriver):
     def __init__(self, hass: HomeAssistant, config: dict) -> None:
         super().__init__(hass, config)
         self._host: str = config[CONF_HOST]
+        # Other drivers may see a different interface MAC for each link to
+        # this chassis while the RouterOS login is waiting in the background.
+        self.startup_result = DriverResult(
+            device_id=_device_id(self._host), device_ip=self._host,
+            device_name=self._host, reachable=False, pending=True,
+        )
         self._username: str = config[CONF_USERNAME]
         self._password: str = config.get(CONF_PASSWORD, "")
         self._use_tls: bool = bool(config.get(CONF_USE_TLS, False))

@@ -54,6 +54,26 @@ def test_advertised_hp_switch_and_forwarding_table(tg):
     assert client.manual_link and client.port == "port7"
 
 
+def test_snmp_switch_identifies_itself_even_with_a_different_lldp_mac(tg):
+    m = tg.models
+    host = "192.0.2.44"
+    sw = m.DriverResult(
+        "edge", device_ip=host, device_name="Lab", device_model="HP V1810-48G, firmware",
+        hosts=[m.HostEntry("00:00:5e:00:53:aa", "7")],
+    )
+    core = m.DriverResult(
+        "core", device_model="CRS-test", port_count=49,
+        neighbor_hints=[m.Observation(host, "Neighbor", name="J9660A", mac="00:00:5e:00:53:01")],
+        neighbors=[m.NeighborEntry("sfp1", "J9660A", "51")],
+    )
+    root = tg.builder.build_topology(
+        [core, sw], observations=[m.Observation(host, "ARP", mac="00:00:5e:00:53:02")],
+    )
+    [edge] = [n for n in root.walk() if n.ip == host]
+    assert (edge.name, edge.model, edge.role, edge.port_count) == ("Lab", "HP 1810-48G", "Switch", 48)
+    assert (edge.parent, edge.peer_port, edge.children[0].port) == ("core", "51", "7")
+
+
 def test_multiple_switches_do_not_claim_each_others_clients(tg):
     m = tg.models
     macs = [f"00:00:5e:00:53:0{i}" for i in range(1, 4)]

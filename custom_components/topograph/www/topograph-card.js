@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.8";
+const CARD_VERSION = "0.8.9";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -324,6 +324,11 @@ function unnumberedLink(parent, node) {
     ["inferred", "stale"].includes(node.discovery) && !node.port;
 }
 
+function needsPortAccess(node) {
+  return node.role === "Switch" && node.access_driver === "snmp" &&
+    node.children?.some(child => unnumberedLink(node, child));
+}
+
 function portGrid(box, entries) {
   const n = box.node;
   const connections = entries
@@ -536,7 +541,8 @@ function computeRack(tree, opts) {
   for (const [cell, groups] of [...socketGroups].sort(([a],[b]) => a.exitY - b.exitY || a.x - b.x)) {
     if (!cell.inferred && groups.length >= 5 && groups.every(g => !g.kids.length && !g.node.manual_link)) {
       const key = groups[0].node.parent + "/" + cell.label;
-      const expanded = opts.expanded?.has(key);
+      const openByDefault = groups.length <= 8 && groups.every(g => g.node.discovery === "resolved");
+      const expanded = openByDefault !== Boolean(opts.expanded?.has(key));
       const summary = { key, expanded, cell, groups, height: 59 };
       bundles.push(summary);
       append(summary, cell.side);
@@ -773,7 +779,9 @@ function rackBoxMarkup(box, opts) {
   ).join("");
   const clickable = n.role === "Switch" && !opts.edit && opts.tap_action !== "none";
   const total = n.children?.length || 0;
-  const detail = clickable ? total + (opts.nb ? (total === 1 ? " enhet · Vis" : " enheter · Se alle") :
+  const detail = n.pending ? (opts.nb ? "Henter portdata…" : "Loading ports…") :
+    needsPortAccess(n) ? (opts.nb ? "Porter krever SNMP" : "Ports require SNMP") :
+    clickable ? total + (opts.nb ? (total === 1 ? " enhet · Vis" : " enheter · Se alle") :
     (total === 1 ? " device · View" : " devices · View")) : "";
   return `<g class="tg-rackdev" data-id="${esc(n.id)}" ${clickable ? 'role="button" tabindex="0" aria-haspopup="dialog"' : ""}>${deviceTitle(n)}
     <rect x="0" y="${y + box.inset}" width="${w}" height="${h - box.inset * 2}" rx="4" stroke="${color}" stroke-width="1.5" stroke-dasharray="${box.suggested ? "6 4" : "none"}" fill="url(#${server ? "tg-dark" : "tg-silver"})"/>
@@ -913,8 +921,8 @@ const STYLES = `
   .tg-cables { pointer-events:none; }
   .tg-key { display:flex; gap:14px; flex-wrap:wrap; justify-content:center; margin:10px 0; font-size:12px; }
   .tg-key span { border-left: 4px solid; padding-left:5px; }
-  .tg-status, .tg-hint, .tg-access details { font-size:13px; padding:6px 10px; line-height:1.6; }
-  .tg-status:empty {display:none;}
+  .tg-status, .tg-loading, .tg-hint, .tg-access details, .tg-access .tg-port-info { font-size:13px; padding:6px 10px; line-height:1.6; }
+  .tg-status:empty, .tg-loading:empty {display:none;}
   .tg-access summary { cursor:pointer; }
   .tg-access a { color:var(--primary-color,#2a98c0); }
   dialog { width:min(880px,85vw); max-height:80vh; background:var(--card-background-color,#1b222b);
@@ -1053,7 +1061,7 @@ class TopographCard extends HTMLElement {
   _ensureShell() {
     if (this._built) return;
     this.shadowRoot.innerHTML = `<style>${STYLES}</style><ha-card>
-      <div class="tg-head"></div><div class="tg-access"></div>
+      <div class="tg-head"></div><div class="tg-loading" role="status"></div><div class="tg-access"></div>
       <div class="tg-editbar"></div><div role="status" class="tg-status"></div>
       <div class="tg-wrap"></div><div class="tg-key"></div></ha-card>
       <dialog aria-labelledby="tg-switch-title"></dialog>`;
@@ -1306,6 +1314,10 @@ class TopographCard extends HTMLElement {
     const { tree, docker } = visibleTree(this._tree, cfg);
     this._visibleTree = tree;
     const all = flatten(tree, true).map((e) => e.node);
+    const waiting = all.filter(n => n.pending).map(n => n.model || n.name || n.ip || n.id);
+    this.shadowRoot.querySelector(".tg-loading").textContent = waiting.length
+      ? t("Henter nettverksdata fra ", "Loading network data from ") + waiting.join(", ") + "…"
+      : "";
     const pending = all.filter((n) => n.access_driver);
     this._layout = rack ? computeRack(tree, cfg) : null;
     const unlocated = this._layout?.unlocated ?? tree.children.filter(n => n.link_type === "unknown" && !n.children.length);
@@ -1315,7 +1327,10 @@ class TopographCard extends HTMLElement {
     const access = this.shadowRoot.querySelector(".tg-access");
     if (this._hass?.user?.is_admin !== false && pending.length) {
       const open = access.querySelector("details")?.open;
-      access.innerHTML = `<details ${open ? "open" : ""}><summary>${pending.length} ${pending.length === 1 ? t("enhet kan gi port- eller Wi-Fi-data", "device may provide port or Wi-Fi data") : t("enheter kan gi port- eller Wi-Fi-data", "devices may provide port or Wi-Fi data")}</summary>
+      const notices = pending.filter(needsPortAccess).map(n =>
+        `<div class="tg-port-info"><strong>${esc(n.name || n.model)} · ${esc(n.ip)}</strong> — ${t("For å finne portene trenger Topograph SNMP-lesetilgang.", "Topograph needs SNMP read access to identify ports.")}
+        <a href="/config/integrations">${t("Konfigurer under Oppdaget", "Configure under Discovered")}</a></div>`).join("");
+      access.innerHTML = notices + `<details ${open ? "open" : ""}><summary>${pending.length} ${pending.length === 1 ? t("enhet kan gi port- eller Wi-Fi-data", "device may provide port or Wi-Fi data") : t("enheter kan gi port- eller Wi-Fi-data", "devices may provide port or Wi-Fi data")}</summary>
         ${pending.map((n) => `<div>${esc(n.name)} · ${esc(n.ip)} · ${esc(n.access_driver)}</div>`).join("")}
         <a href="/config/integrations">${t("Gi lesetilgang under Oppdaget i Home Assistant", "Grant read access under Discovered in Home Assistant")}</a></details>`;
     } else access.replaceChildren();

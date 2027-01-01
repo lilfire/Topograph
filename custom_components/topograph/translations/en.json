@@ -46,6 +46,14 @@
           "use_tls": "Use TLS (API-SSL)"
         }
       },
+      "hp1810": {
+        "title": "HP 1810-48G · SNMP v2c",
+        "description": "Open Network Setup → Get Connected → SNMP on the switch. Check Enable and enter the value of Community Name to let Topograph read the port table.",
+        "data": {
+          "host": "Host",
+          "community": "SNMP Community Name"
+        }
+      },
       "snmp": {
         "title": "Generic SNMP switch",
         "description": "Walks BRIDGE-MIB, ifName, ARP and LLDP over SNMP v2c or v3. Check the address and use read-only access.",
@@ -136,6 +144,8 @@
       "routeros_tls": "Could not establish TLS to RouterOS. Check API-SSL and the device certificate.",
       "cannot_connect": "Failed to connect to the device.",
       "invalid_auth": "Invalid username or password.",
+      "community_required": "Enter the SNMP community for v2c.",
+      "snmp_read_failed": "Cannot read the switch. Check that SNMP is enabled, the Community Name matches and Home Assistant has access.",
       "routeros_refused": "The device refused the connection. Check that the selected API service is enabled and allows Home Assistant.",
       "routeros_connect_timeout": "Connection timed out before login. Home Assistant could not establish a connection to the selected API service.",
       "routeros_login_timeout": "Connected, but RouterOS did not respond to the login within 2 minutes.",
