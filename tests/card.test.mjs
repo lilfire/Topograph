@@ -257,6 +257,18 @@ check("4U storage shows two columns of four numbered trays and reflects edits", 
   assert.ok(!render().includes("data-bay="));
 });
 
+check("zero front bays keeps the server face while clearing restores eight trays", () => {
+  for (const size_u of [1,4]) {
+    const server = {id:"lab",device_type:"server",size_u,rack_unit:1,drive_bays:0};
+    const render = () => T.renderRack({id:"wan",children:[server]}, {...OPTS,rack_units:4});
+    const face = render();
+    assert.ok(face.includes('class="tg-server"') && face.includes('fill="url(#tg-mesh)"'));
+    assert.ok(!/data-bay=|0 drive bays|NaN|Infinity/.test(face));
+    server.drive_bays = null;
+    assert.equal((render().match(/data-bay=/g)||[]).length,8);
+  }
+});
+
 check("server panels stay inside the faceplate even with wide cable lanes", () => {
   for (const size of [1, 2, 4]) {
     const storage = {id:"storage", name:"Example storage server", ip:"192.0.2.4",

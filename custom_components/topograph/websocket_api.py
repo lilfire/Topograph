@@ -126,7 +126,7 @@ def _resolve_coordinator(
         vol.Optional("device_type"): _DISPLAY_KEY,
         vol.Optional("vm_host"): vol.Any(None, bool),
         vol.Optional("docker_host"): vol.Any(None, bool),
-        vol.Optional("drive_bays"): vol.Any(None, vol.All(int, vol.Range(min=1, max=16))),
+        vol.Optional("drive_bays"): vol.Any(None, vol.All(int, vol.Range(min=0, max=16))),
         vol.Optional("location"): vol.Any(None, vol.All(str, vol.Length(min=1, max=48))),
         vol.Optional("linked_entity"): vol.Any(None, cv.entity_id),
         vol.Optional("port_count"): vol.Any(

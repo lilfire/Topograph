@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.28";
+const CARD_VERSION = "0.8.29";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -1062,6 +1062,7 @@ function switchDetails(node, parent, nb, admin) {
 // Size trays from the physical U count. Extra cable spacing may enlarge the
 // chassis but should never turn a drive handle into a full-height grille.
 function driveLayout(count, units, width, height) {
+  if (count === 0) return [];
   const gap = 5;
   const columns = Math.ceil(count / Math.min(units, 4));
   const rows = Math.ceil(count / columns);
@@ -1103,7 +1104,7 @@ function serverFace(box, opts, detail, color) {
   const h = box.h - 2 * inset, mid = h / 2;
   const grilleX = 334, grilleW = w - grilleX - 54;
   const units = node.size_u || 1;
-  const bays = Number.isInteger(node.drive_bays) && node.drive_bays >= 1 && node.drive_bays <= 16
+  const bays = Number.isInteger(node.drive_bays) && node.drive_bays >= 0 && node.drive_bays <= 16
     ? node.drive_bays : 8;
   const trays = driveLayout(bays,units,grilleW,h-20).map(slot => driveTray(slot,opts.nb)).join("");
   const caption = opts.nb ? (bays === 1 ? "diskplass" : "diskplasser") : (bays === 1 ? "drive bay" : "drive bays");
@@ -1133,7 +1134,7 @@ function serverFace(box, opts, detail, color) {
     <rect x="${grilleX-4}" y="6" width="${grilleW+8}" height="${h-12}" rx="4" fill="url(#tg-mesh)" stroke="#414b55"/>
     <g transform="translate(${grilleX} 10)">${trays}</g>
     ${units > 1 ? `<text x="85" y="${mid+49}" font-family="Arial,sans-serif" font-size="13"
-       fill="${faceInk(finish) || "#aec1d3"}">${units}U · ${bays} ${caption}</text>` : ""}
+       fill="${faceInk(finish) || "#aec1d3"}">${units}U${bays ? ` · ${bays} ${caption}` : ""}</text>` : ""}
     ${rackIcon(node, 49, mid - 12, faceInk(finish), opts)}
     ${rackLabels(node, 84, mid, compact ? 146 : grilleX-94, opts, false, detail, true)}
     ${badges}
@@ -1810,7 +1811,9 @@ class TopographCard extends HTMLElement {
         <label>${t("Høyde (U)", "Height (U)")}<input name="size" type="number" required min="1" max="60" value="${n.size_u || 1}"/></label>
       </fieldset>
       <label>${t("Antall porter", "Port count")}<input name="count" type="number" min="1" max="96" placeholder="Auto" value="${n.port_count || ""}"/></label>
-      <label>${t("Diskplasser på fronten","Front drive bays")}<input name="drive_bays" type="number" min="1" max="16" placeholder="8" value="${n.drive_bays || ""}"/></label>
+      <label>${t("Diskplasser på fronten","Front drive bays")}<input name="drive_bays" type="number" min="0" max="16" placeholder="8" value="${n.drive_bays ?? ""}"/>
+        <small>${t("Velg 0 for en front uten diskskuffer. Tomt felt gir 8.","Enter 0 for a front without drive trays. Leave blank for 8.")}</small>
+      </label>
       ${rackBox?.suggested ? `<label class="tg-pin"><input type="checkbox" name="pin"/>${t("Fest foreslått plassering","Pin suggested position")}</label>` : ""}
       </section>
       <section>
@@ -1969,7 +1972,10 @@ class TopographCard extends HTMLElement {
       if (!input.matches(":disabled") && input.checked !== !!n[key]) patch[key] = input.checked || null;
     }
     if (f.location !== undefined && f.location.trim() !== (n.location || "")) patch.location = f.location.trim() || null;
-    if (f.drive_bays !== undefined && (+f.drive_bays || null) !== (n.drive_bays || null)) patch.drive_bays = +f.drive_bays || null;
+    if (f.drive_bays !== undefined) {
+      const bays = f.drive_bays === "" ? null : Number(f.drive_bays);
+      if (bays !== (n.drive_bays ?? null)) patch.drive_bays = bays;
+    }
     if (f.icon !== undefined && f.icon !== iconKey(n.icon)) patch.icon = f.icon || null;
     const unit = +f.unit || null, size = +f.size, count = +f.count || null;
     const finish = f.finish ? f.paint : null;
@@ -2187,7 +2193,7 @@ class TopographCard extends HTMLElement {
         draft.name = fields.namedItem("name").value.trim() || draft.name;
         for (const {key} of HOST_ROLES) draft[key] = fields[key].checked;
         if (!fields.location.disabled) draft.location = fields.location.value.trim();
-        if (!fields.drive_bays.disabled) draft.drive_bays = +fields.drive_bays.value || null;
+        if (!fields.drive_bays.disabled) draft.drive_bays = fields.drive_bays.value === "" ? null : fields.drive_bays.valueAsNumber;
         if (!fields.count.disabled) draft.port_count = +fields.count.value || null;
       }
     }

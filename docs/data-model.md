@@ -30,7 +30,7 @@ Everything resolves to a single **topology tree** of nodes. The root is the WAN/
 | `face_color` | placement | Optional rack faceplate colour in `#RRGGBB` format. Omit for the model default. |
 | `device_type` | placement / override | Optional display category such as `tablet`. Omit for the card's suggested type. Independent of the network role and VM filter. |
 | `location` | placement / override | Optional room or position for tablets and access points (up to 48 characters). |
-| `drive_bays` | placement / override | Number of drive trays to draw on a server front (1–16, default 8). |
+| `drive_bays` | placement / override | Number of drive trays to draw on a server front (0–16, default 8). Zero draws only the grille. |
 | `vm_host`, `docker_host` | placement / override | Independent server role flags. Neither changes `is_vm` or the measured connection. |
 | `icon` | placement / override | Optional built-in icon key, such as `camera` or `printer`. Omit to follow the device type. |
 | `size_u` | **override** | Chassis height in U (1 for a switch, 4 for a server). |

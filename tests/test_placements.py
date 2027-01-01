@@ -85,7 +85,7 @@ def test_server_roles_roundtrip_independently_of_placement_and_guest_flag(rack, 
 
 @pytest.mark.parametrize(("field", "value"), [
     ("face_color", "#0178b2"), ("icon", "camera"), ("device_type", "tablet"),
-    ("drive_bays", 12), ("location", "Studio"),
+    ("drive_bays", 0), ("drive_bays", 12), ("location", "Studio"),
 ])
 def test_appearance_is_independent_of_position_and_link(rack, field, value):
     api, index, saved = rack
