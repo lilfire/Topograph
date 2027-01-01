@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.24";
+const CARD_VERSION = "0.8.25";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -995,24 +995,54 @@ function switchDetails(node, parent, nb, admin) {
     <div><table><thead><tr>${fields.map(f => "<th>" + f + "</th>").join("")}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
+// Size trays from the physical U count. Extra cable spacing may enlarge the
+// chassis but should never turn a drive handle into a full-height grille.
+function driveLayout(count, units, width, height) {
+  const gap = 5;
+  const columns = Math.ceil(count / Math.min(units, 4));
+  const rows = Math.ceil(count / columns);
+  const w = Math.min(300, (width - (columns - 1) * gap) / columns);
+  const h = Math.min(80, Math.max(40, w * .34), (height - (rows - 1) * gap) / rows);
+  const top = (height - rows * h - (rows - 1) * gap) / 2;
+  return Array.from({length:count}, (_,i) => {
+    const row = Math.floor(i / columns), col = i % columns;
+    const inRow = Math.min(columns,count - row * columns);
+    const left = (width - inRow * w - (inRow - 1) * gap) / 2;
+    return {x:left + col * (w + gap), y:top + row * (h + gap), w, h, number:i+1};
+  });
+}
+
+function driveTray({x,y,w,h,number}, nb) {
+  const compact = w < 80;
+  const tag = String(number).padStart(2,"0");
+  const latch = w >= 140 ? 34 : 22;
+  const font = w >= 140 ? 16 : 12;
+  const ventX = compact ? 4 : 32, ventY = compact ? 21 : 6;
+  return `<g data-bay="${number}" transform="translate(${x} ${y})">
+    <title>${nb ? "Diskplass" : "Drive bay"} ${number}</title>
+    <rect width="${w}" height="${h}" rx="4" fill="url(#tg-tray)" stroke="#080c10" stroke-width="2"/>
+    <path d="M4 1h${w-8}" stroke="#657381"/>
+    <rect x="${ventX}" y="${ventY}" width="${w-ventX-(compact ? 4 : latch+4)}" height="${h-ventY-6}"
+      rx="2" fill="url(#tg-vent)" stroke="#11171e"/>
+    <text x="${compact ? w/2 : 16}" y="${compact ? 15 : h/2+font*.35}" text-anchor="middle"
+      font-family="monospace" font-size="${font}" font-weight="600" fill="#d7e2ec">${tag}</text>
+    ${compact ? "" : `<rect x="${w-latch}" y="4" width="${latch-4}" height="${h-8}" rx="3" fill="#151c24" stroke="#4d5966"/>
+      <circle cx="${w-latch/2-2}" cy="${h/2}" r="${latch/4}" stroke="#687787" fill="#303b46"/>
+      <path d="M${w-latch/2-2} ${h/2-3}v6" stroke="#0a1016" stroke-width="2"/>`}
+  </g>`;
+}
+
 function serverFace(box, opts, detail, color) {
   // Work in chassis coordinates. The extra space in a rack row belongs to cables.
   const {node, w, inset} = box;
   const finish = faceColor(node, opts);
   const h = box.h - 2 * inset, mid = h / 2;
   const grilleX = 334, grilleW = w - grilleX - 54;
-  const bays = deviceType(node) === "server" && Number.isInteger(node.drive_bays) &&
-    node.drive_bays >= 1 && node.drive_bays <= 16 ? node.drive_bays : 8;
-  const trays = Array.from({length:bays}, (_,i) => {
-    const step = grilleW / bays, width = step - 5;
-    return `<g transform="translate(${grilleX + i * step + 2.5} 10)">
-      <rect width="${width}" height="${h - 20}" rx="3" fill="url(#tg-tray)" stroke="#070b10" stroke-width="2"/>
-      <path d="M3 1h${width - 6}" stroke="#667381"/>
-      <rect x="5" y="5" width="${width - 10}" height="${h - 40}" rx="2" fill="url(#tg-vent)" stroke="#131920"/>
-      <rect x="5" y="${h - 31}" width="${width - 10}" height="7" rx="2" fill="#11161c"/>
-      <path d="M9 ${h - 29}h${width - 18}" stroke="#606b78" stroke-width="1.5"/>
-    </g>`;
-  }).join("");
+  const units = node.size_u || 1;
+  const bays = Number.isInteger(node.drive_bays) && node.drive_bays >= 1 && node.drive_bays <= 16
+    ? node.drive_bays : 8;
+  const trays = driveLayout(bays,units,grilleW,h-20).map(slot => driveTray(slot,opts.nb)).join("");
+  const caption = opts.nb ? (bays === 1 ? "diskplass" : "diskplasser") : (bays === 1 ? "drive bay" : "drive bays");
   const ears = [0,1].map(side => {
     const x = side ? w - 18 : 18;
     return `<g transform="translate(${x} 0)">
@@ -1024,15 +1054,17 @@ function serverFace(box, opts, detail, color) {
   return `<svg class="tg-server" y="${box.y + inset}" width="${w}" height="${h}" overflow="hidden">
     <rect x="1" y="1" width="${w-2}" height="${h-2}" rx="5" fill="${finish || "url(#tg-dark)"}" stroke="${color}" stroke-opacity=".65" stroke-width="1.5" stroke-dasharray="${box.suggested ? "6 4" : "none"}"/>
     ${ears}
-    <rect x="${grilleX-4}" y="6" width="${grilleW+8}" height="${h-12}" rx="4" fill="#0b1015" stroke="#414b55"/>
-    ${trays}
+    <rect x="${grilleX-4}" y="6" width="${grilleW+8}" height="${h-12}" rx="4" fill="url(#tg-mesh)" stroke="#414b55"/>
+    <g transform="translate(${grilleX} 10)">${trays}</g>
+    ${units > 1 ? `<text x="85" y="${mid+49}" font-family="Arial,sans-serif" font-size="13"
+       fill="${faceInk(finish) || "#aec1d3"}">${units}U · ${bays} ${caption}</text>` : ""}
     ${rackIcon(node, 49, mid - 12, faceInk(finish), opts)}
     ${rackLabels(node, 84, mid, grilleX-94, opts, false, detail, true)}
   </svg>`;
 }
 
 function isServerBox(box) {
-  return !box.cells.length && ((box.node.size_u || 1) > 1 || deviceType(box.node) === "server");
+  return !box.cells.length && deviceType(box.node) === "server";
 }
 
 function rackBoxMarkup(box, opts) {
@@ -1128,7 +1160,8 @@ function renderRack(tree, opts, layout = computeRack(tree, opts)) {
       <linearGradient id="tg-silver" x2="0" y2="100%"><stop stop-color="#f1f4f7"/><stop offset="1" stop-color="#bec8d2"/></linearGradient>
       <linearGradient id="tg-dark" x2="0" y2="100%"><stop stop-color="#2c323a"/><stop offset="1" stop-color="#1e242b"/></linearGradient>
       <linearGradient id="tg-tray" x2="0" y2="100%"><stop stop-color="#39434e"/><stop offset="1" stop-color="#242c35"/></linearGradient>
-      <pattern id="tg-vent" width="6" height="6" patternUnits="userSpaceOnUse"><rect width="6" height="6" fill="#10151b"/><path d="M0 1h6" stroke="#39414a" stroke-width="2"/></pattern>
+      <pattern id="tg-vent" width="6" height="6" patternUnits="userSpaceOnUse"><rect width="6" height="6" fill="#13191f"/><path d="M0 1h6" stroke="#38434d" stroke-width="2"/></pattern>
+      <pattern id="tg-mesh" width="8" height="8" patternUnits="userSpaceOnUse"><rect width="8" height="8" fill="#192128"/><circle cx="2" cy="2" r="1.5" fill="#090e13"/><circle cx="6" cy="6" r="1.5" fill="#090e13"/></pattern>
     </defs>
     <g class="tg-rack" data-totalu="${r.totalU}">
       <rect class="tg-rail" x="-32" y="-12" width="${r.w + 64}" height="${r.h + 24}" rx="6" fill="#1b222b" stroke="#46505d"/>

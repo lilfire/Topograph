@@ -75,6 +75,8 @@ The editor updates as you change the type or rename a device in automatic mode. 
 
 The port and drive counts control the drawing only. Rack position and height appear once a device is placed in the rack.
 
+Each server tray is numbered from left to right, starting at the top. The layout uses up to four rows according to the server height. For example, a 4U server with eight bays shows two columns and four rows. The numbers identify positions in the drawing. They do not indicate installed disks, health or the controller's slot numbering.
+
 ## Device colours
 
 In **Edit rack**, select a device and choose **Faceplate color**. Select a preset or use the colour picker to preview a custom colour. **Save** applies the choice to this device across cards using the same map. **Cancel** discards the preview. **Automatic** restores the default finish, including graphite for the HP 1810-48G. Text and port numbers adjust for contrast. Status borders and cables keep their original colours.

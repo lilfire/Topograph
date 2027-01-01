@@ -18,7 +18,7 @@ const cardPath = path.join(
 const src = readFileSync(cardPath, "utf8");
 const patched =
   src +
-  "\n;globalThis.__tg = { renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails, visibleTree, hiddenReservations, editorFields, suggestedType, deviceType, typePicker, iconPicker, TopographCard, DEFAULTS };";
+  "\n;globalThis.__tg = { renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails, visibleTree, hiddenReservations, editorFields, suggestedType, deviceType, typePicker, iconPicker, driveLayout, TopographCard, DEFAULTS };";
 
 const sandbox = {
   HTMLElement: class {},
@@ -220,6 +220,41 @@ check("face colors follow the selected device and preserve port and status color
   assert.equal((preview.match(/stroke="#2ed573"/g)||[]).length,(auto.match(/stroke="#2ed573"/g)||[]).length);
   hp.face_color='red" onclick="bad';
   assert.equal(render(),auto);
+});
+
+check("numbered trays fit every rack height and bay count without overlap", () => {
+  for (let units=1; units<=60; units++) for (const pitch of [98,156]) {
+    const w=512, h=42+(units-1)*pitch;
+    for (let count=1; count<=16; count++) {
+      const layout = T.driveLayout(count,units,w,h);
+      assert.equal(layout.length,count);
+      for (const [i,slot] of layout.entries()) {
+        assert.equal(slot.number,i+1);
+        assert.ok(slot.w>=26 && slot.h>=40 && slot.h<=80);
+        assert.ok(slot.x>=0 && slot.y>=0 && slot.x+slot.w<=w+1e-6 && slot.y+slot.h<=h+1e-6);
+        for (const prior of layout.slice(0,i)) {
+          assert.ok(slot.x>=prior.x+prior.w || slot.y>=prior.y+prior.h);
+        }
+      }
+    }
+  }
+});
+
+check("4U storage shows two columns of four numbered trays and reflects edits", () => {
+  const storage = {id:"lab",name:"Storage",role:"File server",size_u:4,rack_unit:1,drive_bays:8};
+  const render = () => T.renderRack({id:"wan",children:[storage]}, {...OPTS,nb:true,rack_units:4});
+  const layout = T.driveLayout(8,4,512,450);
+  assert.equal(new Set(layout.map(b=>b.x)).size,2);
+  assert.equal(new Set(layout.map(b=>b.y)).size,4);
+  for (const count of [8,1,7,12,16]) {
+    storage.drive_bays=count;
+    const html=render();
+    assert.ok(html.includes(`4U · ${count} ${count===1?"diskplass":"diskplasser"}<`));
+    assert.equal((html.match(/data-bay=/g)||[]).length,count);
+    for (let i=1;i<=count;i++) assert.ok(html.includes(`>${String(i).padStart(2,"0")}</text>`));
+  }
+  storage.device_type="tablet";
+  assert.ok(!render().includes("data-bay="));
 });
 
 check("server panels stay inside the faceplate even with wide cable lanes", () => {
