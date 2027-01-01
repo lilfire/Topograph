@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.23";
+const CARD_VERSION = "0.8.24";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -340,6 +340,13 @@ function portGrid(box, entries) {
     .filter((e) => e.parent === n && e.node.port && !["wifi", "virt", "unknown"].includes(e.node.link_type))
     .map(({ node }) => ({ node, label: node.port }));
   if (n.peer_port) connections.push({ node: n, label: n.peer_port });
+  // A saved port count from a former switch must not cover the server front.
+  // Keep any actual connections and managed port grids.
+  box.requiresGrid = !!connections.length || ["Switch","Router","Access point"].includes(n.role);
+  if (n.device_type === "server" && !box.requiresGrid) {
+    box.cells = [];
+    return;
+  }
   const model = n.model || "";
   const hp48 = /\b1810-48G\b/i.test(model);
   const copper = connections.filter((c) => !/sfp/i.test(c.label) && (!hp48 || portIndex(c.label) <= 48));
@@ -864,6 +871,12 @@ function deviceType(n) {
   return iconKey(n.device_type) || suggestedType(n);
 }
 
+const LOCATION_TYPES = new Set(["camera", "tablet", "ap"]);
+
+function deviceLocation(n) {
+  return n.location && LOCATION_TYPES.has(deviceType(n)) ? n.location : "";
+}
+
 function typeName(key, nb) {
   return ICONS[key][nb ? 0 : 1];
 }
@@ -916,8 +929,8 @@ function rackLabels(node, x, y, width, opts, light = false, detail = "", server 
     [port, seenLabel(node, opts.nb, true)].filter(Boolean).join(" · ") :
     node.discovery === "stale" && node.status === "warn" ?
     [opts.nb ? "Sist sett" : "Last seen", port].filter(Boolean).join(" · ") :
-    node.link_type === "wifi" ? (node.band ? node.band + " GHz" : "Wi-Fi") :
-    [port, node.speed].filter(Boolean).join(" · "));
+    node.link_type === "wifi" ? [node.band ? node.band + " GHz" : "Wi-Fi",deviceLocation(node)].filter(Boolean).join(" · ") :
+    [port, node.speed, deviceLocation(node)].filter(Boolean).join(" · "));
   const lines = opts.multiline_labels ? [name, sub, text].filter(Boolean) : [name];
   return (
     `<svg x="${x}" y="${y - 26}" width="${width}" height="52" overflow="hidden">` +
@@ -954,7 +967,7 @@ function deviceTitle(n, opts) {
   const previous = !n.ip && n.last_ip_seen && new Date(n.last_ip_seen * 1000).toLocaleString(opts.nb ? "nb-NO" : "en");
   const source = n.ip && n.observed_via?.includes("ARP broadcast") && (opts.nb ? "ARP fra enheten" : "ARP broadcast");
   const type = typeName(deviceType(n),opts.nb);
-  return `<title>${esc([...new Set([n.name, type, n.model, addressLabel(n,opts.nb), previous, source, n.mac, n.port, n.speed, seenLabel(n,opts.nb)].filter(Boolean))].join(" · "))}</title>`;
+  return `<title>${esc([...new Set([n.name, type, deviceLocation(n), n.model, addressLabel(n,opts.nb), previous, source, n.mac, n.port, n.speed, seenLabel(n,opts.nb)].filter(Boolean))].join(" · "))}</title>`;
 }
 
 function switchDetails(node, parent, nb, admin) {
@@ -969,7 +982,8 @@ function switchDetails(node, parent, nb, admin) {
   const fields = [t("Enhet","Device"), t("Enhetstype","Device type"), "IP", "MAC", t("Produsent","Vendor"), "Port", "Status"];
   const rows = devices.map(d => {
     const port = d.port ? d.port + (d.manual_link ? t(" (manuell)"," (manual)") : "") : t("Ukjent","Unknown");
-    const values = [d.name || d.model || d.ip || d.id, typeName(deviceType(d),nb), addressLabel(d,nb), d.mac, d.vendor, port, seenLabel(d,nb) || states[d.status]];
+    const type = [typeName(deviceType(d),nb),deviceLocation(d)].filter(Boolean).join(" · ");
+    const values = [d.name || d.model || d.ip || d.id, type, addressLabel(d,nb), d.mac, d.vendor, port, seenLabel(d,nb) || states[d.status]];
     return "<tr>" + values.map(v => "<td>" + esc(v || "—") + "</td>").join("") + "</tr>";
   }).join("");
   return `<form method="dialog"><button>${t("Lukk","Close")}</button></form>
@@ -987,8 +1001,10 @@ function serverFace(box, opts, detail, color) {
   const finish = faceColor(node, opts);
   const h = box.h - 2 * inset, mid = h / 2;
   const grilleX = 334, grilleW = w - grilleX - 54;
-  const trays = Array.from({length:8}, (_,i) => {
-    const step = grilleW / 8, width = step - 5;
+  const bays = deviceType(node) === "server" && Number.isInteger(node.drive_bays) &&
+    node.drive_bays >= 1 && node.drive_bays <= 16 ? node.drive_bays : 8;
+  const trays = Array.from({length:bays}, (_,i) => {
+    const step = grilleW / bays, width = step - 5;
     return `<g transform="translate(${grilleX + i * step + 2.5} 10)">
       <rect width="${width}" height="${h - 20}" rx="3" fill="url(#tg-tray)" stroke="#070b10" stroke-width="2"/>
       <path d="M3 1h${width - 6}" stroke="#667381"/>
@@ -1016,7 +1032,7 @@ function serverFace(box, opts, detail, color) {
 }
 
 function isServerBox(box) {
-  return !box.cells.length && ((box.node.size_u || 1) > 1 || box.node.role === "File server");
+  return !box.cells.length && ((box.node.size_u || 1) > 1 || deviceType(box.node) === "server");
 }
 
 function rackBoxMarkup(box, opts) {
@@ -1063,7 +1079,7 @@ function flankCardMarkup(b, opts) {
   return `<g class="tg-node" data-id="${esc(n.id)}">${deviceTitle(n,opts)}
     <rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="8" fill="${finish || "#191d23"}" stroke="${stroke}" stroke-width="1.6"/>
     ${rackIcon(n, b.x + 10, b.cy - 12, faceInk(finish), opts)}
-    ${rackLabels(b.h < 50 ? {...n, port:null, speed:null, band:null, link_type:null} : n, b.x + 43, b.cy, b.w - 48, opts, false, detail)}</g>`;
+    ${rackLabels(b.h < 50 ? {...n, port:null, speed:null, band:null, link_type:null, location:null} : n, b.x + 43, b.cy, b.w - 48, opts, false, detail)}</g>`;
 }
 
 function renderRack(tree, opts, layout = computeRack(tree, opts)) {
@@ -1179,18 +1195,25 @@ function vmMatch(node) {
   return /^[0-9a-f]{12}$/.test(mac) && VM_PREFIXES.has(mac.slice(0, 6));
 }
 
-function editorFields(node, {mounted, vm, manual, kind}) {
-  const virtual = vmMatch({
+function editorFields(node, {mounted, vm, manual, kind, hasGrid}) {
+  const draft = {
     ...node,
+    manual_link: manual,
     is_vm: vm === undefined ? node.is_vm : vm ? vm === "yes" : null,
     link_type: manual ? kind : node.link_type,
-  });
-  const network = ["Switch", "Router", "Access point"].includes(node.role) ||
-    !!node.port_count || !!node.children?.some(c => c.port && ["eth","fiber"].includes(c.link_type));
+  };
+  const suggested = suggestedType(draft);
+  const type = iconKey(node.device_type) || suggested;
+  const virtual = vmMatch(draft) || type === "vm";
+  const network = ["switch","router","ap"].includes(type) ||
+    (type === "unknown" && (!!node.port_count || !!node.children?.some(c => c.port && ["eth","fiber"].includes(c.link_type))));
   const inRack = mounted && !virtual;
   return {
+    suggested,
     inRack, canMount: !virtual,
-    color: !virtual && (inRack || network || !!node.face_color),
+    location: !virtual && LOCATION_TYPES.has(type),
+    bays: inRack && type === "server" && !hasGrid,
+    color: !virtual && (inRack || network || type === "server" || !!node.face_color),
     count: inRack && network,
     wired: manual && ["eth","fiber"].includes(kind),
   };
@@ -1569,6 +1592,10 @@ class TopographCard extends HTMLElement {
   }
 
   _inspect(id) {
+    if (this._item?.id === id && this._bar.querySelector("form")) {
+      this._bar.scrollIntoView({block:"nearest"});
+      return;
+    }
     const t = (no, en) => this._t(no, en);
     const entries = flatten(this._visibleTree, true);
     const item = entries.find((e) => e.node.id === id);
@@ -1623,6 +1650,7 @@ class TopographCard extends HTMLElement {
       <label>${t("Navn", "Name")}<input name="name" maxlength="96" value="${esc(n.name)}"/></label>
       ${typePicker(n,this._nb())}
       ${iconPicker(n,this._nb())}
+      <label>${t("Rom eller plassering","Room or location")}<input name="location" maxlength="48" value="${esc(n.location)}"/></label>
       <fieldset class="tg-finish">
         <label>${t("Frontfarge","Faceplate color")}<select name="finish">
           ${presets.map(([v,title])=>`<option value="${v}" ${v===preset ? "selected" : ""}>${title}</option>`).join("")}
@@ -1646,6 +1674,7 @@ class TopographCard extends HTMLElement {
         <label>${t("Høyde (U)", "Height (U)")}<input name="size" type="number" required min="1" max="60" value="${n.size_u || 1}"/></label>
       </fieldset>
       <label>${t("Antall porter", "Port count")}<input name="count" type="number" min="1" max="96" placeholder="Auto" value="${n.port_count || ""}"/></label>
+      <label>${t("Diskplasser på fronten","Front drive bays")}<input name="drive_bays" type="number" min="1" max="16" placeholder="8" value="${n.drive_bays || ""}"/></label>
       ${rackBox?.suggested ? `<label class="tg-pin"><input type="checkbox" name="pin"/>${t("Fest foreslått plassering","Pin suggested position")}</label>` : ""}
       </section>
       <section>
@@ -1676,14 +1705,11 @@ class TopographCard extends HTMLElement {
     this._notice.textContent = "";
     const form = this._bar.querySelector("form");
     const {finish, paint, vm, kind, unit, count, port, device_type: type} = form.elements;
+    const {drive_bays: bays, location: room} = form.elements;
     let mounted = !!rackBox, manual = !!n.manual_link;
     const picker = form.querySelector(".tg-icons");
-    const previewIcon = () => {
-      const draft = {...n, name:form.elements.namedItem("name").value.trim(), manual_link:manual,
-        link_type:manual ? kind.value : n.link_type,
-        is_vm:vm ? (vm.value ? vm.value === "yes" : null) : n.is_vm};
+    const previewIcon = (suggested) => {
       const selected = form.elements.icon.value;
-      const suggested = suggestedType(draft);
       const auto = type.value || suggested, key = selected || auto;
       const name = k => typeName(k,this._nb());
       type.options[0].textContent = t("Automatisk","Automatic") + " · " + name(suggested);
@@ -1699,11 +1725,10 @@ class TopographCard extends HTMLElement {
       picker.dataset.preview = key;
       this._render(true);
     };
-    picker.onchange = previewIcon;
-    type.onchange = previewIcon;
-    form.elements.namedItem("name").oninput = previewIcon;
     const update = () => {
-      const fields = editorFields(n,{mounted,manual,vm:vm?.value,kind:kind.value});
+      const draft = {...n, name:form.elements.namedItem("name").value.trim(), device_type:type.value};
+      const fields = editorFields(draft,{mounted,manual,vm:vm?.value,kind:kind.value,
+        hasGrid:!!rackBox?.cells.length && (rackBox.requiresGrid || type.value !== "server")});
       const show = (el, active) => {
         el.hidden = !active;
         if ("disabled" in el) el.disabled = !active;
@@ -1711,8 +1736,10 @@ class TopographCard extends HTMLElement {
       show(form.querySelector("[data-mount]"), fields.canMount && !mounted);
       show(form.querySelector("[data-rack]"), fields.inRack);
       show(unit.closest("fieldset"), fields.inRack);
-      show(count.parentElement, fields.count);
-      count.disabled = !fields.count;
+      for (const [input, active] of [[count,fields.count],[bays,fields.bays],[room,fields.location]]) {
+        show(input.parentElement, active);
+        input.disabled = !active;
+      }
       show(form.querySelector(".tg-finish"), fields.color);
       show(form.querySelector(".tg-route"), !manual);
       show(form.querySelector("[data-manual]"), manual);
@@ -1721,8 +1748,12 @@ class TopographCard extends HTMLElement {
         btn.setAttribute("aria-pressed",String((btn.dataset.mode==="manual") === manual));
       }
       form.dataset.placed = mounted ? "yes" : "no";
-      previewIcon();
+      previewIcon(fields.suggested);
     };
+    picker.onchange = update;
+    type.onchange = update;
+    for (const input of [room,bays,count]) input.oninput = update;
+    form.elements.namedItem("name").oninput = update;
     form.querySelector("[data-mount]").onclick = () => {
       mounted = true;
       update();
@@ -1757,6 +1788,8 @@ class TopographCard extends HTMLElement {
       n = this._item;
     const patch = {};
     if (f.device_type !== undefined && f.device_type !== iconKey(n.device_type)) patch.device_type = f.device_type || null;
+    if (f.location !== undefined && f.location.trim() !== (n.location || "")) patch.location = f.location.trim() || null;
+    if (f.drive_bays !== undefined && (+f.drive_bays || null) !== (n.drive_bays || null)) patch.drive_bays = +f.drive_bays || null;
     if (f.icon !== undefined && f.icon !== iconKey(n.icon)) patch.icon = f.icon || null;
     const unit = +f.unit || null, size = +f.size, count = +f.count || null;
     const finish = f.finish ? f.paint : null;
@@ -1962,6 +1995,17 @@ class TopographCard extends HTMLElement {
       ? hiddenReservations(this._tree, tree, this._reservations, cfg.nb) : [];
     this._visibleTree = tree;
     const all = flatten(tree, true).map((e) => e.node);
+    // Only edit the disposable rendering copy. Discovery and filtering keep the original data.
+    if (cfg.iconPreview) {
+      const draft = all.find(n => n.id === cfg.iconPreview.id);
+      if (draft) {
+        draft.device_type = fields.device_type.value || null;
+        draft.name = fields.namedItem("name").value.trim() || draft.name;
+        if (!fields.location.disabled) draft.location = fields.location.value.trim();
+        if (!fields.drive_bays.disabled) draft.drive_bays = +fields.drive_bays.value || null;
+        if (!fields.count.disabled) draft.port_count = +fields.count.value || null;
+      }
+    }
     const waiting = all.filter(n => n.pending).map(n => n.model || n.name || n.ip || n.id);
     this.shadowRoot.querySelector(".tg-loading").textContent = waiting.length
       ? t("Henter nettverksdata fra ", "Loading network data from ") + waiting.join(", ") + "…"

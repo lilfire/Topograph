@@ -117,6 +117,8 @@ def _resolve_coordinator(
         vol.Optional("is_vm"): vol.Any(None, bool),
         vol.Optional("icon"): _DISPLAY_KEY,
         vol.Optional("device_type"): _DISPLAY_KEY,
+        vol.Optional("drive_bays"): vol.Any(None, vol.All(int, vol.Range(min=1, max=16))),
+        vol.Optional("location"): vol.Any(None, vol.All(str, vol.Length(min=1, max=48))),
         vol.Optional("port_count"): vol.Any(
             None, vol.All(int, vol.Range(min=1, max=96))
         ),

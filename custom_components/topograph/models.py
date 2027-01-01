@@ -162,6 +162,8 @@ class Node:
     image: str | None = None
     icon: str | None = None
     device_type: str | None = None
+    drive_bays: int | None = None
+    location: str | None = None
     children: list[Node] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
@@ -199,6 +201,8 @@ class Node:
             "image",
             "icon",
             "device_type",
+            "drive_bays",
+            "location",
         ):
             value = getattr(self, key)
             if value is not None:

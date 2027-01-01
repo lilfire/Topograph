@@ -63,6 +63,18 @@ Open **Edit rack → select a device → Device type**. **Automatic** shows the 
 
 **Icon** defaults to **Match device type**. Pick a different symbol to preview it independently of the type. **Save** stores your choices across cards using the same map. **Cancel** discards the preview. To restore automatic selection for both fields, choose **Automatic** under **Device type** and **Match device type** under **Icon**. All icons are bundled with the card.
 
+### Settings by device type
+
+The editor updates as you change the type or rename a device in automatic mode. Hidden fields retain their saved values.
+
+| Device type | Settings |
+| --- | --- |
+| Cameras, tablets and access points | **Room or location** appears in the device tooltip, the switch client list and the full rack label when space permits. |
+| Switches, routers and access points | **Faceplate color** and, for rack equipment, **Port count**. |
+| Servers | **Faceplate color** and **Front drive bays** for rack servers (1–16, default 8). A connected port grid takes priority over drive bays. |
+
+The port and drive counts control the drawing only. Rack position and height appear once a device is placed in the rack.
+
 ## Device colours
 
 In **Edit rack**, select a device and choose **Faceplate color**. Select a preset or use the colour picker to preview a custom colour. **Save** applies the choice to this device across cards using the same map. **Cancel** discards the preview. **Automatic** restores the default finish, including graphite for the HP 1810-48G. Text and port numbers adjust for contrast. Status borders and cables keep their original colours.

@@ -729,6 +729,37 @@ check("rack controls reflect the displayed position, including suggestions and o
   assert.ok(server.inRack && !server.count && server.color);
 });
 
+check("editor controls follow suggested and selected categories, independent of icon", () => {
+  for (const type of ["tablet","camera","ap","router","switch","server","printer","vm"]) {
+    const n = {device_type:type,icon:"camera"};
+    for (const mounted of [true,false]) {
+      const f = T.editorFields(n,{mounted});
+      assert.equal(f.count,mounted && ["switch","router","ap"].includes(type));
+      assert.equal(f.bays,mounted && type==="server");
+      assert.equal(f.location,["tablet","camera","ap"].includes(type));
+    }
+  }
+  assert.ok(T.editorFields({name:"Office tablet"},{}).location);
+  assert.ok(!T.editorFields({name:"Office tablet",device_type:"printer"},{}).location);
+  assert.ok(!T.editorFields({device_type:"server"},{mounted:true,hasGrid:true}).bays);
+});
+
+check("server bays and room names use only settings for the current type", () => {
+  const client = {id:"demo",name:"Demo",rack_unit:1,device_type:"server",drive_bays:12,
+    location:"Room <2>",port_count:8};
+  const tree = {id:"wan",children:[client]};
+  const html = () => T.renderRack(tree,OPTS);
+  assert.equal((html().match(/fill="url\(#tg-tray\)"/g)||[]).length,12);
+  assert.ok(!html().includes("Room"));
+  client.device_type = "switch";
+  assert.equal((html().match(/data-socket=/g)||[]).length,8);
+  client.device_type = "tablet";
+  assert.ok(html().includes("Room &lt;2&gt;") && !html().includes("Room <2>"));
+  client.device_type = "server";
+  client.children = [{id:"host",port:"2",link_type:"eth"}];
+  assert.ok(!html().includes('class="tg-server"') && html().includes('data-socket="host"'));
+});
+
 check("only manual physical links have editable ports and VMs have no rack controls", () => {
   for (const kind of ["eth","fiber","wifi","virt"]) {
     assert.ok(!T.editorFields({}, {manual:false,kind}).wired);

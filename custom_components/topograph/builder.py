@@ -415,6 +415,8 @@ _SETTABLE = (
     "image",
     "icon",
     "device_type",
+    "drive_bays",
+    "location",
     "status",
 )
 

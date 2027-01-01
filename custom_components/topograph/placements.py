@@ -44,6 +44,8 @@ def update_placements(placements, index, msg):
         "face_color",
         "icon",
         "device_type",
+        "drive_bays",
+        "location",
         "is_vm",
         "rack_unit",
         "size_u",
