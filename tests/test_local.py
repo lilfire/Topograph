@@ -6,6 +6,69 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 
+def test_advertised_hp_switch_and_forwarding_table(tg):
+    from topograph.access import suggested_driver
+
+    m = tg.models
+    hp = "00:00:5e:00:53:04"
+    endpoint = "00:00:5e:00:53:05"
+    uplink = "sfp-sfpplus3"
+    core = m.DriverResult(
+        "core", device_model="CRS-test", port_count=49,
+        hosts=[m.HostEntry(hp, uplink), m.HostEntry(endpoint, uplink, "1G", True)],
+        leases=[m.LeaseEntry(endpoint, "192.0.2.5", "Office")],
+        neighbor_hints=[m.Observation("192.0.2.4", "Neighbor", mac=hp, name="J9660A", vendor="HP")],
+        neighbors=[m.NeighborEntry(uplink, "J9660A", shared_segment=True)],
+    )
+    root = tg.builder.build_topology([core], observations=[])
+    [switch] = root.children[0].children
+    assert switch.role == "Switch" and switch.name == switch.model == "HP 1810-48G"
+    assert switch.port == uplink and switch.peer_port is None
+    assert switch.port_count == 48 and suggested_driver(switch) == "snmp"
+    [client] = switch.children
+    assert (client.name, client.ip, client.parent) == ("Office", "192.0.2.5", switch.id)
+    assert client.discovery == "inferred" and client.link_type == "unknown"
+    assert client.status == "up" and client.port is client.speed is client.poe is None
+
+    # A managed source now reports its own forwarding table.
+    managed = m.DriverResult(
+        "edge", device_ip="192.0.2.4", device_name="Storage switch",
+        hosts=[m.HostEntry(endpoint, "port21", "100M")],
+        neighbors=[m.NeighborEntry("51", "core")],
+    )
+    root = tg.builder.build_topology([managed, core], observations=[])
+    [switch] = root.children[0].children
+    assert (switch.name, switch.port, switch.peer_port) == ("Storage switch", uplink, "51")
+    [client] = switch.children
+    assert (client.parent, client.port, client.speed) == ("edge", "port21", "100M")
+    assert client.discovery == "resolved"
+
+    managed.hosts.clear()
+    root = tg.builder.build_topology([core, managed], observations=[])
+    [client] = root.children[0].children[0].children
+    assert client.parent == "edge" and client.port is None and client.name == "Office"
+    assert client.discovery == "inferred"
+    manual = {client.id: {"link": {"parent": "edge", "port": "port7", "type": "eth"}}}
+    root = tg.builder.build_topology([core, managed], observations=[], placements=manual)
+    [client] = root.children[0].children[0].children
+    assert client.manual_link and client.port == "port7"
+
+
+def test_multiple_switches_do_not_claim_each_others_clients(tg):
+    m = tg.models
+    macs = [f"00:00:5e:00:53:0{i}" for i in range(1, 4)]
+    core = m.DriverResult(
+        "core", hosts=[m.HostEntry(mac, "port1") for mac in macs],
+        neighbor_hints=[
+            m.Observation(f"192.0.2.{i}", "Neighbor", mac=mac, name="J9660A")
+            for i, mac in enumerate(macs[:2], 1)
+        ],
+    )
+    root = tg.builder.build_topology([core], observations=[])
+    assert len(root.children[0].children) == 3
+    assert all(n.parent == "core" and n.port == "port1" for n in root.children[0].children)
+
+
 def test_route_and_complete_arp_only(tg, tmp_path):
     assert tg.local._read_neighbors(tmp_path) == []
     (tmp_path / "route").write_text("header\neth0 00000000 010200C0 0003\n")

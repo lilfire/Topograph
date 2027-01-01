@@ -13,6 +13,8 @@
 - Non-rack devices sit as **cards flanking the rack**, cabled to their port.
 - A switch's left and right port banks lead to the corresponding side of the rack. The upper row exits above the panel and the lower row below it. Hover over an occupied jack to highlight its cable.
 - Each occupied socket has one cable even when its devices are split between rack rows and side groups. Dashed branches outside the rack show which devices are reachable through that port. A group of five or more endpoints without manual links can be expanded with **+**. A shared port alone cannot identify the individual ports of a downstream switch.
+- Select a switch outside edit mode to see names, addresses, vendors, ports and status for its visible devices. The list reflects the map when you open it.
+- When a single switch advertises itself on a shared connection, Topograph can show the other addresses behind it by default. Pale blue dashed lines indicate an inferred path with an unknown port. For example, the HP 1810-48G can announce itself as J9660A. To identify individual ports, grant SNMP read access under **Settings → Devices & services → Discovered**. Manual links still take priority.
 
 ### `layout: topology`
 A free graph: router centred, nodes auto-laid-out, edges coloured by link type. Use when physical placement doesn't matter.

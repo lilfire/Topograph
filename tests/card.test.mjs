@@ -18,7 +18,7 @@ const cardPath = path.join(
 const src = readFileSync(cardPath, "utf8");
 const patched =
   src +
-  "\n;globalThis.__tg = { renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph };";
+  "\n;globalThis.__tg = { renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails };";
 
 const sandbox = {
   HTMLElement: class {},
@@ -324,6 +324,39 @@ check("only passive Docker prefix matches with changed addresses are hidden", ()
     for (const id of ["other","announced","fixed"]) assert.ok(html.includes('data-id="'+id+'"'));
     assert.ok(T.renderGraph(tree,{...OPTS,layout,show_docker:true}).includes('data-id="cached"'));
   }
+});
+
+check("advertised switch shows all downstream addresses without inventing sockets", () => {
+  const children = Array.from({length:13}, (_,i) => ({
+    id:"host"+i, name:"Office <"+i+">", ip:"192.0.2."+(10+i), mac:"00:00:5e:00:53:"+(10+i),
+    status:"up", parent:"hp",link_type:"unknown",discovery:"inferred",
+  }));
+  const hp = {id:"hp",name:"HP 1810-48G",model:"HP 1810-48G",role:"Switch",port_count:48,
+    access_driver:"snmp",parent:"core",port:"sfp-sfpplus3",link_type:"eth",children};
+  const core = {id:"core",name:"Core",role:"Switch",model:"CRS354-48P-4S+2Q+",children:[hp]};
+  const tree = {id:"wan",children:[core,{id:"gw",role:"Router"}]};
+  const opts = {...OPTS,layout:"rack",auto_rack:true,nb:true};
+  const layout = T.computeRack(tree,opts);
+  const box = layout.rackBoxes[2];
+  assert.equal(box.node.id,"hp");
+  assert.equal(box.cells.length,52);
+  assert.ok(box.cells.every(c => !c.links.length));
+  assert.equal(layout.bundles.length,0);
+  assert.equal(layout.flankBoxes.length,13);
+  assert.equal(layout.cables.filter(c => c.parent === core).length,1);
+  assert.equal(layout.cables.find(c => c.parent === hp).linkIds.length,13);
+  const html = T.renderRack(tree,opts,layout);
+  assert.ok(html.includes("13 enheter") && html.includes('stroke-dasharray="3 4"'));
+  const info = T.switchDetails(hp,core,true,true);
+  assert.ok(info.includes("SNMP") && info.includes("Ukjent") && info.includes("Office &lt;0&gt;"));
+  for (const c of children) assert.ok(info.includes(c.ip) && info.includes(c.mac) && html.includes(c.ip));
+  hp.peer_port = "port51";
+  Object.assign(children[0], {port:"port8",discovery:"resolved",link_type:"eth"});
+  const updated = T.computeRack(tree,opts).rackBoxes[2];
+  assert.equal(updated.cells.length,52);
+  assert.equal(updated.cells[50].links[0],hp);
+  assert.equal(updated.cells[7].links[0],children[0]);
+  assert.equal(updated.downstream.links.length,12);
 });
 
 check("last measured port is visibly historical", () => {

@@ -87,6 +87,10 @@ def build_topology(
             if by_name.setdefault(key, sid) != sid:
                 by_name[key] = ""
         if isinstance(item, Observation):
+            if item.via == "Neighbor" and item.name:
+                key = item.name.strip().lower()
+                if by_name.setdefault(key, sid) != sid:
+                    by_name[key] = ""
             source.model = source.model or item.model
             if not source.role or item.role == "Router":
                 source.role = item.role
@@ -147,6 +151,44 @@ def build_topology(
                 )
             )
 
+    # With a managed neighbor the upstream table was skipped above. Preserve
+    # its remaining sightings when the neighbor returns only a partial table.
+    if observations is not None:
+        advertised_ips = {hint.ip for hint in hints if hint.via == "Neighbor"}
+        for result in sorted(results, key=lambda r: -depth.get(r.device_id, 0)):
+            source = sources.get(result.device_id)
+            if not source or not result.hosts:
+                continue
+            for peer in source.children:
+                if (
+                    peer.id not in sources
+                    or peer.ip not in advertised_ips
+                    or not peer.port
+                    or peer.port not in uplink_ports[source.id]
+                    or peer.role in ("Router", "Access point")
+                    or sum(n.port == peer.port for n in source.children) != 1
+                ):
+                    continue
+                # Only carry forward traffic for a positively identified switch.
+                if peer.role != "Switch" and not any(
+                    h.ip == peer.ip and _hp_1810(h, peer) for h in hints
+                ):
+                    continue
+                for host in result.hosts:
+                    if (
+                        host.port != peer.port
+                        or host.mac in placed
+                        or host.mac in wireless
+                        or by_name.get(host.mac.lower())
+                    ):
+                        continue
+                    placed.add(host.mac)
+                    client = _device_node(
+                        mac=host.mac, leases=leases, parent=peer.id, port=None, link_type="unknown",
+                    )
+                    client.discovery = "inferred"
+                    peer.children.append(client)
+
     # Attach Wi-Fi clients under their AP (a host node on the AP's interface,
     # otherwise the source's own radio).
     for result in results:
@@ -202,8 +244,75 @@ def build_topology(
             if ip
         ]
         _add_sightings(root, [*observations, *hints, *lease_hints])
+        _downstream_switches(root, sources, results)
     apply_overrides(root, overrides, manual_nodes, placements)
     return root
+
+
+def _hp_1810(hint: Observation, node: Node) -> bool:
+    """LLDP can supply only the product number as the system name."""
+    identity = " ".join(filter(None, (hint.name, hint.model, node.model)))
+    return bool(re.search(r"\b(?:J9660A|1810-48G)\b", identity, re.IGNORECASE))
+
+
+def _downstream_switches(root: Node, sources: dict[str, Node], results: list[DriverResult]) -> None:
+    """Identify advertised switches before interpreting shared forwarding ports.
+
+    A bridge tells us which uplink leads to the clients, but not the individual
+    access ports on an unmanaged neighbor. Keep those port numbers unset.
+    """
+    by_ip = {n.ip: n for n in root.walk() if n.ip}
+    advertised = defaultdict(set)
+    for result in results:
+        for hint in result.neighbor_hints:
+            node = by_ip.get(hint.ip)
+            if not node or (hint.mac and node.mac and hint.mac != node.mac):
+                continue
+            if _hp_1810(hint, node):
+                node.role = "Switch"
+                node.vendor = node.vendor or "HP"
+                node.model = "HP 1810-48G"
+                node.port_count = 48
+                if node.name in (None, node.mac, node.ip, node.vendor) or (node.name or "").upper() == "J9660A":
+                    node.name = node.model
+            if node.role != "Switch" or node.id in sources or not hint.name:
+                continue
+            for neighbor in result.neighbors:
+                if neighbor.remote_id == hint.name and not neighbor.local_port.lower().startswith("bridge"):
+                    advertised[result.device_id, neighbor.local_port].add(node.id)
+                    if (
+                        node.parent == result.device_id
+                        and node.port == neighbor.local_port
+                        and neighbor.remote_port
+                        and not neighbor.remote_port.lower().startswith("bridge")
+                    ):
+                        node.peer_port = neighbor.remote_port
+
+    for source in sources.values():
+        groups = defaultdict(list)
+        for child in source.children:
+            if child.port and child.link_type == "eth":
+                groups[child.port].append(child)
+        for port, members in groups.items():
+            candidates = [n for n in members if n.role == "Switch" and "Neighbor" in n.observed_via]
+            if len(candidates) != 1 or any(n.id in sources for n in members):
+                continue
+            switch = candidates[0]
+            # Never pick between competing neighbors or conflict with a
+            # direct advertisement from a different port of the same source.
+            if advertised[source.id, port] - {switch.id} or any(
+                switch.id in ids and sid == source.id and local != port
+                for (sid, local), ids in advertised.items()
+            ):
+                continue
+            for member in members:
+                if member is switch or member.role in ("Router", "Switch", "Access point"):
+                    continue
+                source.children.remove(member)
+                member.parent = switch.id
+                member.link_type, member.discovery = "unknown", "inferred"
+                member.port = member.peer_port = member.speed = member.poe = None
+                switch.children.append(member)
 
 
 def _add_sightings(root: Node, observations: list[Observation]) -> None:
@@ -293,7 +402,7 @@ def apply_overrides(
             if node.id == WAN_ID or not _matches(node, match):
                 continue
             _apply_fields(node, override)
-            if "parent" in override and override["parent"]:
+            if override.get("parent"):
                 _reparent(root, node, override["parent"], override.get("port"))
 
     for node_id, placement in (placements or {}).items():
@@ -552,7 +661,7 @@ def _device_node(
     mac: str,
     leases: dict[str, tuple[str, str | None]],
     parent: str,
-    port: str,
+    port: str | None,
     link_type: str,
     speed: str | None = None,
     poe: bool | None = None,

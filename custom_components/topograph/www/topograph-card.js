@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.7";
+const CARD_VERSION = "0.8.8";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -133,6 +133,8 @@ function computeLayout(tree, opts) {
 function edgeStyle(child, childIndex, opts) {
   if (child.discovery === "stale" && child.status === "warn")
     return { color: STATUS_COLOR.warn, width: 2, dash: "3 5" };
+  if (child.link_type === "unknown" && child.discovery === "inferred")
+    return { color: "#90b6ca", width: 2, dash: "3 4" };
   const preset = LINK_STYLE[child.link_type];
   // Base width/dash come from the link type; colour depends on cable_style.
   const base = preset || { color: "#5f6b7a", width: 2, dash: "" };
@@ -317,14 +319,20 @@ function portIndex(label) {
   return match && Number(match[1]) <= 96 ? Number(match[1]) : 0;
 }
 
+function unnumberedLink(parent, node) {
+  return parent.role === "Switch" && node.link_type === "unknown" &&
+    ["inferred", "stale"].includes(node.discovery) && !node.port;
+}
+
 function portGrid(box, entries) {
   const n = box.node;
   const connections = entries
     .filter((e) => e.parent === n && e.node.port && !["wifi", "virt", "unknown"].includes(e.node.link_type))
     .map(({ node }) => ({ node, label: node.port }));
   if (n.peer_port) connections.push({ node: n, label: n.peer_port });
-  const copper = connections.filter((c) => !/sfp/i.test(c.label));
   const model = n.model || "";
+  const hp48 = /\b1810-48G\b/i.test(model);
+  const copper = connections.filter((c) => !/sfp/i.test(c.label) && (!hp48 || portIndex(c.label) <= 48));
   const spec = model.match(/(?:CRS\d+-|CSS\d+-|[- ])(8|16|24|48)(?:[GP-]|$)/i);
   const count = Math.min(96, Math.max(n.port_count || (spec ? +spec[1] : 0),
     ...copper.map((c) => portIndex(c.label))));
@@ -342,12 +350,15 @@ function portGrid(box, entries) {
   for (let i = 1; i <= Math.min(sfp, 32); i++) addOptic("+" + i, "SFP+" + i);
   for (let i = 1; i <= Math.min(qsfp, 16); i++) addOptic("Q" + i, "QSFP+" + i);
   if (/^RB3011/i.test(model)) addOptic("+1", "SFP");
+  if (hp48) for (let i = 49; i <= 52; i++) addOptic(String(i), "SFP " + i);
   if (management) addOptic("M", "ether" + count);
   for (const c of connections) {
     const optic = String(c.label).match(/(q?sfp)(?:-sfp)?(?:plus|\+)?[- ]?(\d+)/i);
     const number = portIndex(c.label);
     let slot;
-    if (optic) slot = addOptic((/^q/i.test(optic[1]) ? "Q" : "+") + Number(optic[2]), c.label);
+    if (hp48 && number >= 49 && number <= 52) slot = optics.get(String(number));
+    else if (hp48 && optic && number >= 1 && number <= 4) slot = optics.get(String(48 + number));
+    else if (optic) slot = addOptic((/^q/i.test(optic[1]) ? "Q" : "+") + Number(optic[2]), c.label);
     else if (management && number === count) slot = optics.get("M");
     else slot = slots[number - 1] || addOptic(c.label, c.label);
     slot.links.push(c.node);
@@ -374,6 +385,14 @@ function portGrid(box, entries) {
     for (const child of slot.links) box.ports[child.id] = cell;
     return cell;
   });
+  // Reachable behind the chassis, with no evidence for a numbered socket.
+  if (n.role === "Switch") {
+    const links = entries.filter(e => e.parent === n && unnumberedLink(n, e.node)).map(e => e.node);
+    if (links.length) {
+      box.downstream = { links, inferred: true, side: 1 };
+      for (const child of links) box.ports[child.id] = box.downstream;
+    }
+  }
 }
 
 function computeRack(tree, opts) {
@@ -422,7 +441,9 @@ function computeRack(tree, opts) {
   // A suggested row is only a preview. Never persist a guessed physical position.
   if (opts.auto_rack) {
     const rank = (n) =>
-      n.role === "Access point" ? 3 : n.role === "Switch" || n.port_count > 12
+      n.role === "Access point" ? 3 :
+      n.role === "Switch" && n.port && (n.access_driver === "snmp" || n.model === "HP 1810-48G") ? 1.5 :
+      n.role === "Switch" || n.port_count > 12
         ? 0
         : n.role === "Router" || n.port_count || n.children?.some((c) => c.port && c.link_type === "eth")
           ? 1
@@ -477,6 +498,7 @@ function computeRack(tree, opts) {
     b.h = b.h / U_H * pitch;
     b.cy = b.y + b.h / 2;
     b.inset = (pitch - 62) / 2;
+    if (b.downstream) Object.assign(b.downstream, { x: b.w - 6, y: b.cy + 16, exitY: b.cy + 16 });
     for (const c of b.cells) {
       c.y += b.cy - oldCy;
       c.exitY = (c.bottom ? b.y + b.h - b.inset : b.y + b.inset)
@@ -512,7 +534,7 @@ function computeRack(tree, opts) {
     heights[side] += group.height;
   }
   for (const [cell, groups] of [...socketGroups].sort(([a],[b]) => a.exitY - b.exitY || a.x - b.x)) {
-    if (groups.length >= 5 && groups.every(g => !g.kids.length && !g.node.manual_link)) {
+    if (!cell.inferred && groups.length >= 5 && groups.every(g => !g.kids.length && !g.node.manual_link)) {
       const key = groups[0].node.parent + "/" + cell.label;
       const expanded = opts.expanded?.has(key);
       const summary = { key, expanded, cell, groups, height: 59 };
@@ -565,7 +587,7 @@ function computeRack(tree, opts) {
   const handled = new Set();
   const edgeX = (side, d) => side ? rack.w + d : -d;
   for (const { node, parent } of entries) {
-    if (parent === tree || node.link_type === "unknown") continue;
+    if (parent === tree || (node.link_type === "unknown" && !unnumberedLink(parent, node))) continue;
     const a = pos.get(parent.id), b = pos.get(node.id);
     if (!a || !b) continue;
     if (!a.rack && !b.rack) {
@@ -703,6 +725,30 @@ function deviceTitle(n) {
   return `<title>${esc([...new Set([n.name, n.model, n.ip, n.mac, n.port, n.speed].filter(Boolean))].join(" · "))}</title>`;
 }
 
+function switchDetails(node, parent, nb, admin) {
+  const t = (no, en) => nb ? no : en;
+  const devices = [...(node.children || [])].sort((a,b) =>
+    (a.port || "~").localeCompare(b.port || "~", "en", { numeric:true }) ||
+    (a.name || a.ip || a.id).localeCompare(b.name || b.ip || b.id, "en", { numeric:true }));
+  const title = [...new Set([node.name, node.model, node.ip].filter(Boolean))].join(" · ");
+  const uplink = node.port && [parent.name, node.port, node.peer_port].filter(Boolean).join(" → ");
+  const uncertain = devices.some(d => d.link_type === "unknown" && !d.port);
+  const states = { up:t("Aktiv","Online"), down:t("Frakoblet","Offline"), warn:t("Sist sett","Last seen") };
+  const fields = [t("Enhet","Device"), "IP", "MAC", t("Produsent","Vendor"), "Port", "Status"];
+  const rows = devices.map(d => {
+    const port = d.port ? d.port + (d.manual_link ? t(" (manuell)"," (manual)") : "") : t("Ukjent","Unknown");
+    const values = [d.name || d.model || d.ip || d.id, d.ip, d.mac, d.vendor, port, states[d.status]];
+    return "<tr>" + values.map(v => "<td>" + esc(v || "—") + "</td>").join("") + "</tr>";
+  }).join("");
+  return `<form method="dialog"><button>${t("Lukk","Close")}</button></form>
+    <h3 id="tg-switch-title">${esc(title)}</h3>
+    ${uplink ? `<p>${t("Forbindelse fra", "Uplink from")} ${esc(uplink)}</p>` : ""}
+    ${uncertain ? `<p>${t("Stiplede linjer viser enheter sett på samme forbindelse. Plasseringen bak switchen er antatt. Portnummeret er ukjent.", "Dashed lines show devices seen on the same uplink. Their placement behind the switch is inferred. Individual ports are unknown.")}</p>` : ""}
+    ${admin && node.access_driver === "snmp" ? `<p>${t("Gi Topograph lesetilgang via SNMP under Innstillinger → Enheter og tjenester → Oppdaget for å hente portnumre.", "Grant SNMP read access in Settings → Devices & services → Discovered to retrieve port numbers.")}</p>` : ""}
+    <strong>${devices.length} ${t("enheter","devices")}</strong>
+    <div><table><thead><tr>${fields.map(f => "<th>" + f + "</th>").join("")}</tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
 function rackBoxMarkup(box, opts) {
   const { node: n, x, y, w, h, cy, cells } = box;
   const server = (n.size_u || 1) > 1 && !cells.length;
@@ -725,10 +771,14 @@ function rackBoxMarkup(box, opts) {
     (_, i) =>
       `<rect x="${215 + i * 48}" y="${y + 18}" width="43" height="${h - 36}" stroke="#48525d" fill="url(#tg-vent)"/>`,
   ).join("");
-  return `<g class="tg-rackdev" data-id="${esc(n.id)}">${deviceTitle(n)}
+  const clickable = n.role === "Switch" && !opts.edit && opts.tap_action !== "none";
+  const total = n.children?.length || 0;
+  const detail = clickable ? total + (opts.nb ? (total === 1 ? " enhet · Vis" : " enheter · Se alle") :
+    (total === 1 ? " device · View" : " devices · View")) : "";
+  return `<g class="tg-rackdev" data-id="${esc(n.id)}" ${clickable ? 'role="button" tabindex="0" aria-haspopup="dialog"' : ""}>${deviceTitle(n)}
     <rect x="0" y="${y + box.inset}" width="${w}" height="${h - box.inset * 2}" rx="4" stroke="${color}" stroke-width="1.5" stroke-dasharray="${box.suggested ? "6 4" : "none"}" fill="url(#${server ? "tg-dark" : "tg-silver"})"/>
     ${server ? vents + rackIcon(n, 18, cy - 12) : `<rect x="10" y="${cy - 13}" width="4" height="26" rx="2" fill="${color}"/>`}
-    ${rackLabels(n, server ? 50 : 20, cy, server ? 160 : 147, opts, !server)}
+    ${rackLabels(n, server ? 50 : 20, cy, server ? 160 : 147, opts, !server, detail)}
     ${opts.show_ports ? grid : ""}</g>`;
 }
 
@@ -761,7 +811,8 @@ function renderRack(tree, opts, layout = computeRack(tree, opts)) {
       const line = points.map((p) => p.join(",")).join(" ");
       const paths = branches.map(path => "M" + path.map(p => p.join(",")).join(" L")).join(" ");
       const fan = paths ? `<path class="tg-branches" d="${paths}" stroke="${esc(s.color)}" stroke-dasharray="3 3" stroke-width="1.6" fill="none"/>` : "";
-      const label = linkIds.length ? linkIds.length + (opts.nb ? " enheter via porten" : " devices via port") : node.name;
+      const label = node.link_type === "unknown" ? (opts.nb ? "Ukjent port" : "Unknown port") :
+        linkIds.length ? linkIds.length + (opts.nb ? " enheter via porten" : " devices via port") : node.name;
       return `<g class="tg-wire" data-from="${esc(parent.id)}" data-to="${esc(node.id)}" data-members="${esc(linkIds.join(" "))}">
       ${fan}
       <title>${esc([parent.name, node.port, label, node.manual_link && !linkIds.length ? "Manual" : ""].filter(Boolean).join(" · "))}</title>
@@ -786,6 +837,7 @@ function renderRack(tree, opts, layout = computeRack(tree, opts)) {
     <g class="tg-cables">${wires}</g>
     ${bundles.map(({x,cy,w,cell,groups,key,expanded}) => `
       <g class="tg-bundle" data-bundle="${esc(key)}" data-socket="${esc(groups.map(g => g.node.id).join(" "))}" role="button" tabindex="0" aria-expanded="${expanded ? "true" : "false"}">
+        <title>${esc(groups.map(({node:n}) => [n.name || n.mac, n.ip].filter(Boolean).join(" · ")).join("\n"))}</title>
         <rect x="${x}" y="${cy-26}" width="${w}" height="52" fill="#202933" stroke="#7997ad" rx="8"/>
         <text x="${x+13}" y="${cy-4}" font-size="14" font-weight="700" fill="#eef7ff">${esc(cell.label)}</text>
         <text x="${x+13}" y="${cy+14}" font-size="12" fill="#b7cbe1">${groups.length} ${opts.nb ? "enheter via porten" : "devices via port"}</text>
@@ -806,7 +858,7 @@ function dockerMatch(node) {
   if (mac === "02:42:" + encoded) return true;
   // A cached address may have changed since the container was created.
   // Require the encoded network prefix and passive-only evidence.
-  return node.link_type === "unknown" && !node.port && !node.rack_unit &&
+  return (!node.parent || node.parent === "wan") && node.link_type === "unknown" && !node.port && !node.rack_unit &&
     node.observed_via?.length > 0 && node.observed_via.every(v => ["ARP", "Router ARP", "Lease"].includes(v)) &&
     mac.startsWith("02:42:" + encoded.slice(0, 9)) && mac.length === 17;
 }
@@ -865,6 +917,15 @@ const STYLES = `
   .tg-status:empty {display:none;}
   .tg-access summary { cursor:pointer; }
   .tg-access a { color:var(--primary-color,#2a98c0); }
+  dialog { width:min(880px,85vw); max-height:80vh; background:var(--card-background-color,#1b222b);
+    color:var(--primary-text-color,#eff4fb); border:1px solid var(--divider-color,#52606d); border-radius:14px; padding:20px; }
+  dialog::backdrop { background:#0009; }
+  dialog h3 { margin:4px 0 14px; overflow-wrap:anywhere; }
+  dialog form { float:right; margin-left:12px; }
+  dialog div { overflow:auto; margin-top:10px; max-height:50vh; }
+  dialog table { width:100%; border-spacing:0; font-size:14px; text-align:left; }
+  dialog th { position:sticky; top:0; background:var(--secondary-background-color,#262e35); }
+  dialog td, dialog th { white-space:nowrap; padding:9px; border-bottom:1px solid var(--divider-color,#455262); }
   .tg-editbar form { display:flex; flex-wrap:wrap; gap:8px; padding:10px; align-items:end; }
   .tg-editbar label { display:grid; gap:4px; font-size:12px; }
   .tg-editbar strong { width:100%; }
@@ -994,7 +1055,8 @@ class TopographCard extends HTMLElement {
     this.shadowRoot.innerHTML = `<style>${STYLES}</style><ha-card>
       <div class="tg-head"></div><div class="tg-access"></div>
       <div class="tg-editbar"></div><div role="status" class="tg-status"></div>
-      <div class="tg-wrap"></div><div class="tg-key"></div></ha-card>`;
+      <div class="tg-wrap"></div><div class="tg-key"></div></ha-card>
+      <dialog aria-labelledby="tg-switch-title"></dialog>`;
     const root = this.shadowRoot;
     this._head = root.querySelector(".tg-head");
     this._wrap = root.querySelector(".tg-wrap");
@@ -1002,7 +1064,7 @@ class TopographCard extends HTMLElement {
     this._notice = root.querySelector(".tg-status");
     root.addEventListener("click", (ev) => this._onClick(ev));
     root.addEventListener("keydown", (ev) => {
-      if (ev.target.closest("[data-bundle]") && ["Enter", " "].includes(ev.key)) {
+      if (ev.target.closest("[data-bundle], [aria-haspopup=dialog]") && ["Enter", " "].includes(ev.key)) {
         ev.preventDefault();
         this._onClick(ev);
       }
@@ -1063,10 +1125,17 @@ class TopographCard extends HTMLElement {
     const id = ev.target.closest("[data-id]")?.dataset.id;
     if (!id || this._drag || Date.now() < this._suppressClick) return;
     if (this._editing()) return this._inspect(id);
-    if (this._config.tap_action !== "none")
+    if (this._config.tap_action !== "none") {
+      const item = flatten(this._visibleTree, true).find(e => e.node.id === id);
+      if (item?.node.role === "Switch") {
+        const dialog = this.shadowRoot.querySelector("dialog");
+        dialog.innerHTML = switchDetails(item.node, item.parent, this._nb(), this._hass?.user?.is_admin !== false);
+        dialog.showModal();
+      }
       this.dispatchEvent(
         new CustomEvent("topograph-node-selected", { detail: { id }, bubbles: true, composed: true }),
       );
+    }
   }
 
   _inspect(id) {
@@ -1281,6 +1350,7 @@ class TopographCard extends HTMLElement {
             ["#ff4757", t("Frakoblet", "Offline")],
             [STATUS_COLOR.warn, t("Sist sett", "Last seen")],
             ["#8394a8", t("Ukjent", "Unknown")],
+            ["#90b6ca", t("┄ Antatt, ukjent port", "┄ Inferred, unknown port")],
             ["#ff9f43", "Fiber"],
             ["#5ac8fa", "Wi-Fi"],
             ["#a55eea", "VM"],
