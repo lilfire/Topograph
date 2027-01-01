@@ -536,6 +536,9 @@ check("last measured port is visibly historical", () => {
     assert.ok(html.includes("U7 · Skjult Docker-container · &lt;test&gt;"));
     assert.ok(html.includes("U9 · Tidligere plassering · 192.0.2.1"));
     assert.ok(html.includes("U2 · Skjult VM"));
+    assert.ok(html.includes('data-reservation="guest" role="button" tabindex="0"'));
+    assert.ok(html.includes('aria-label="Frigjør U9'));
+    assert.ok(!T.renderRack(view,{...opts,reserved,edit:false}).includes("data-reservation"));
     assert.ok(!T.renderRack(view,opts).includes("Tidligere plassering"));
     assert.equal(T.hiddenReservations(tree,tree,slots,true).length,1);
   });
@@ -546,6 +549,7 @@ check("last measured port is visibly historical", () => {
     _confirmRelease:async()=>false,
   });
   await card._sendPlacement("nas",{rack_unit:7});
+  await card._clearReservation("guest");
   assert.equal(sent.length,0);
   card._confirmRelease = async()=>true;
   await card._sendPlacement("nas",{rack_unit:7});
@@ -556,6 +560,18 @@ check("last measured port is visibly historical", () => {
     assert.deepEqual(Object.keys(sent[0].release),["guest"]);
     assert.deepEqual(Object.keys(sent[1].release),["ip_192_0_2_1"]);
     assert.ok(!sent[2].release);
+  });
+  sent.length = 0;
+  await card._clearReservation("nas");
+  await card._clearReservation("guest");
+  await card._clearReservation("ip_192_0_2_1");
+  check("a standalone release only sends the selected reservation", () => {
+    assert.equal(sent.length,2);
+    for (const [i,key] of ["guest","ip_192_0_2_1"].entries()) {
+      assert.equal(sent[i].node_id,key);
+      assert.equal(sent[i].clear_reservation,slots[key]);
+      assert.ok(!("rack_unit" in sent[i]));
+    }
   });
 }
 

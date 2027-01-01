@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.16";
+const CARD_VERSION = "0.8.17";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -874,11 +874,15 @@ function renderRack(tree, opts, layout = computeRack(tree, opts)) {
     <text x="-16" y="${(i + .5) * r.pitch + 4}" fill="#98a9bb" text-anchor="middle" font-size="13">${i + 1}</text>
     <rect x="${r.w + 11}" y="${(i + .5) * r.pitch - 5}" width="9" height="12" rx="2" fill="#0a0e13"/></g>`,
   ).join("");
-  const reserved = (opts.reserved || []).filter(({slot}) => slot.unit <= r.totalU)
-    .map(({slot,label}) => `<g pointer-events="none" transform="translate(0 ${(slot.unit - 1) * r.pitch})">
+  const releaseLabel = opts.nb ? "Frigjør" : "Release";
+  const reserved = (opts.reserved || []).filter(({slot}) => opts.edit && slot.unit <= r.totalU)
+    .map(({id,slot,label}) => `<g class="tg-reservation" data-reservation="${esc(id)}" role="button" tabindex="0"
+      aria-haspopup="dialog" aria-label="${releaseLabel} ${esc(label)}" transform="translate(0 ${(slot.unit - 1) * r.pitch})">
       <rect x="8" y="12" width="${r.w - 16}" height="${Math.min(slot.height, r.totalU - slot.unit + 1) * r.pitch - 24}"
         rx="6" fill="#27251e" stroke="#b79a61" stroke-dasharray="3 5"/>
-      <text x="${r.w / 2}" y="${r.pitch / 2 + 5}" text-anchor="middle" font-size="16" fill="#f4cd88">${clipped(label, 74)}</text>
+      <text x="30" y="${r.pitch / 2 + 5}" font-size="16" fill="#f4cd88">${clipped(label, 62)}</text>
+      <rect x="${r.w - 145}" y="${r.pitch / 2 - 20}" width="116" height="40" rx="6" fill="#443822" stroke="#b79a61"/>
+      <text x="${r.w - 87}" y="${r.pitch / 2 + 6}" text-anchor="middle" font-size="16" font-weight="600" fill="#ffe1a1">${releaseLabel}</text>
     </g>`).join("");
   const wires = cables
     .map(({ node, parent, lane, points, linkIds = [], branches = [] }) => {
@@ -1037,7 +1041,7 @@ const STYLES = `
   dialog form { float:right; margin-left:12px; }
   dialog.tg-release { width:min(430px,80vw); overflow-wrap:anywhere; }
   .tg-release form { display:flex; gap:8px; }
-  .tg-release button[value="move"] { background:var(--primary-color,#007da5); color:var(--text-primary-color,#fff); }
+  .tg-release button[value="confirm"] { background:var(--primary-color,#007da5); color:var(--text-primary-color,#fff); }
   dialog div { overflow:auto; margin-top:10px; max-height:50vh; }
   dialog table { width:100%; border-spacing:0; font-size:14px; text-align:left; }
   dialog th { position:sticky; top:0; background:var(--secondary-background-color,#262e35); }
@@ -1049,6 +1053,8 @@ const STYLES = `
   button { cursor:pointer; }
   button:hover {border-color:var(--primary-color,#2a98c0);}
   .tg-rackdev { cursor: pointer; }
+  .tg-reservation { cursor:pointer; }
+  .tg-reservation:hover rect, .tg-reservation:focus-visible rect { stroke:#ffe1a1; stroke-width:2; }
   .tg-rackdev:hover rect:first-of-type { filter: brightness(1.2); }
   .tg-edit .tg-node, .tg-edit .tg-rackdev { cursor: grab; }
   .tg-edit .tg-node:active, .tg-edit .tg-rackdev:active { cursor: grabbing; }
@@ -1223,6 +1229,13 @@ class TopographCard extends HTMLElement {
   }
 
   _onClick(ev) {
+    const reservedId = ev.target.closest("[data-reservation]")?.dataset.reservation;
+    if (reservedId) {
+      if (this._editing() && !this._drag && Date.now() >= (this._suppressClick || 0)) {
+        return this._clearReservation(reservedId);
+      }
+      return;
+    }
     const bundle = ev.target.closest("[data-bundle]")?.dataset.bundle;
     if (bundle) {
       if (!this._expanded.delete(bundle)) this._expanded.add(bundle);
@@ -1416,21 +1429,31 @@ class TopographCard extends HTMLElement {
       this._sendPlacement(d.id, { rack_unit: d.unit, rack_hidden: d.unit ? null : true });
   }
 
+  async _clearReservation(id) {
+    const item = this._reserved.find(c => c.id === id);
+    if (!item || !await this._confirmRelease(null, item.slot.unit, [item])) return;
+    return this._sendPlacement(id, {clear_reservation: item.slot});
+  }
+
   async _confirmRelease(node, unit, conflicts) {
     const dialog = this.shadowRoot.querySelector(".tg-release");
     if (dialog.open) return false;
     const t = (no, en) => this._t(no, en);
     dialog.returnValue = "";
-    dialog.innerHTML = `<h3 id="tg-release-title">${t("Flytt", "Move")} ${esc(node.name || node.ip || node.id)} ${t("til", "to")} U${unit}?</h3>
+    const title = node
+      ? `${t("Flytt", "Move")} ${esc(node.name || node.ip || node.id)} ${t("til", "to")} U${unit}?`
+      : t("Frigjør rackplass?", "Release rack position?");
+    const action = node ? t("Frigjør og flytt", "Release and move") : t("Frigjør plass", "Release position");
+    dialog.innerHTML = `<h3 id="tg-release-title">${title}</h3>
       <ul>${conflicts.map(c => `<li>${esc(c.label)}</li>`).join("")}</ul>
       <p>${t("Bare rackplasseringen ovenfor fjernes. Enheter, kabling og andre innstillinger beholdes.",
         "Only the listed rack positions will be cleared. Devices, cabling and other settings are kept.")}</p>
       <form method="dialog"><button autofocus value="cancel">${t("Avbryt", "Cancel")}</button>
-        <button value="move">${t("Frigjør og flytt", "Release and move")}</button></form>`;
+        <button value="confirm">${action}</button></form>`;
     const closed = new Promise(resolve => dialog.addEventListener("close", resolve, {once:true}));
     dialog.showModal();
     await closed;
-    return dialog.returnValue === "move";
+    return dialog.returnValue === "confirm";
   }
 
   async _sendPlacement(id, patch) {
@@ -1450,8 +1473,9 @@ class TopographCard extends HTMLElement {
     this._notice.textContent = this._t("Lagrer…", "Saving…");
     try {
       await this._hass.connection.sendMessagePromise(msg);
-      this._notice.textContent = this._t("Lagret", "Saved");
-      this._bar.replaceChildren();
+      this._notice.textContent = patch.clear_reservation
+        ? this._t("Rackplassen er frigjort.", "Rack position released.") : this._t("Lagret", "Saved");
+      if (!patch.clear_reservation) this._bar.replaceChildren();
     } catch (e) {
       const occupied = /^U(\d+) is occupied$/.exec(e.message);
       const reason = occupied ? this._t(`U${occupied[1]} er opptatt.`, e.message) :
@@ -1517,7 +1541,7 @@ class TopographCard extends HTMLElement {
           "Conflicting placements. Move the amber cards to free rows.",
         )
       : this._reserved.length
-        ? t("Dra til en gul rad for å frigjøre plassen og flytte enheten.", "Drop onto an amber row to release its saved position and move the device.")
+        ? t("Trykk på en gul rad for å frigjøre den, eller dra en enhet dit.", "Select an amber row to release it, or drag a device onto it.")
       : cfg.edit
         ? t(
             "Dra til en ledig rad. Trykk på en enhet for høyde og kabling.",

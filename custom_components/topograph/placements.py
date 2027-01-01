@@ -16,9 +16,28 @@ def rack_reservations(placements, index):
     }
 
 
+def _clear_unit(placements, node_id):
+    """Keep all settings except the saved rack position."""
+    remaining = dict(placements[node_id])
+    del remaining["rack_unit"]
+    if remaining:
+        placements[node_id] = remaining
+    else:
+        del placements[node_id]
+
+
 def update_placements(placements, index, msg):
     """Validate against saved positions even when a refresh is still pending."""
     node_id = msg["node_id"]
+    if "clear_reservation" in msg:
+        if msg.keys() - {"id", "type", "entry_id", "node_id", "clear_reservation"}:
+            raise ValueError("Clear a rack position separately from other edits")
+        slot = rack_reservations(placements, index).get(node_id)
+        if not slot or slot != msg["clear_reservation"]:
+            raise ValueError("Rack positions changed")
+        _clear_unit(placements, node_id)
+        return placements
+
     current = dict(placements.get(node_id, {}))
     fields = {
         "rack_hidden",
@@ -72,12 +91,7 @@ def update_placements(placements, index, msg):
         if release != conflicts:
             raise ValueError("Rack positions changed")
         for other in conflicts:
-            remaining = dict(placements[other])
-            del remaining["rack_unit"]
-            if remaining:
-                placements[other] = remaining
-            else:
-                del placements[other]
+            _clear_unit(placements, other)
 
     if current:
         placements[node_id] = current

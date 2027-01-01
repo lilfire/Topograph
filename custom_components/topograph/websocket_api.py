@@ -19,6 +19,11 @@ from .coordinator import TopographCoordinator
 from .placements import rack_reservations, update_placements
 
 _REGISTERED_KEY = f"{DOMAIN}_ws_registered"
+_RESERVATION = {
+    vol.Required("unit"): int,
+    vol.Required("height"): int,
+    vol.Required("present"): bool,
+}
 
 
 @callback
@@ -100,13 +105,8 @@ def _resolve_coordinator(
         vol.Required("type"): WS_SET_PLACEMENT,
         vol.Optional("entry_id"): str,
         vol.Required("node_id"): str,
-        vol.Optional("release"): {
-            str: {
-                vol.Required("unit"): int,
-                vol.Required("height"): int,
-                vol.Required("present"): bool,
-            }
-        },
+        vol.Optional("release"): {str: _RESERVATION},
+        vol.Optional("clear_reservation"): _RESERVATION,
         vol.Optional("rack_unit"): vol.Any(
             None, vol.All(int, vol.Range(min=1, max=60))
         ),
@@ -141,7 +141,10 @@ def _handle_set_placement(
     coordinator = _resolve_coordinator(hass, msg.get("entry_id"))
     node_id = msg["node_id"]
     index = coordinator.data["index"] if coordinator and coordinator.data else {}
-    if not entry or node_id not in index or node_id == WAN_ID:
+    if (
+        not entry or not coordinator or not coordinator.data or node_id == WAN_ID
+        or (node_id not in index and "clear_reservation" not in msg)
+    ):
         connection.send_error(
             msg["id"], websocket_api.ERR_NOT_FOUND, "Device unavailable"
         )

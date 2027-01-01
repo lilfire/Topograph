@@ -23,6 +23,40 @@ def rack(tg):
     return placements, index, saved
 
 
+@pytest.mark.parametrize("key", ["container", "old"])
+def test_release_without_moving_a_device(rack, key):
+    api, index, saved = rack
+    expected = deepcopy(saved)
+    del expected[key]["rack_unit"]
+    if not expected[key]:
+        del expected[key]
+    slot = api.rack_reservations(saved, index)[key]
+    msg = {"node_id": key, "clear_reservation": slot}
+    assert api.update_placements(saved, index, msg) == expected
+    assert key not in api.rack_reservations(saved, index)
+    with pytest.raises(ValueError, match="Rack positions changed"):
+        api.update_placements(saved, index, msg)
+    assert saved == expected
+
+
+@pytest.mark.parametrize("change", ["reappeared", "moved", "resized", "other_edit"])
+def test_release_only_rejects_stale_or_mixed_requests(rack, change):
+    api, index, saved = rack
+    msg = {"node_id": "old", "clear_reservation": api.rack_reservations(saved, index)["old"]}
+    if change == "reappeared":
+        index["old"] = type(index["nas"])(id="old", rack_unit=9)
+    elif change == "moved":
+        saved["old"]["rack_unit"] = 10
+    elif change == "resized":
+        saved["old"]["size_u"] = 2
+    else:
+        msg["name"] = "Changed"
+    before = deepcopy(saved)
+    with pytest.raises(ValueError):
+        api.update_placements(saved, index, msg)
+    assert saved == before
+
+
 @pytest.mark.parametrize(("unit", "key"), [(7, "container"), (9, "old")])
 def test_move_to_hidden_or_missing_device(rack, unit, key):
     api, index, saved = rack
