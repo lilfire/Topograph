@@ -24,9 +24,9 @@ Both layouts read the **same dataset** — switching is one config key.
 
 ## Connection status
 
-Devices seen only in address tables or announcements are listed under **Connection unknown** below the map. The list expands automatically when there are no mapped devices. In rack edit mode you can drag a device from this list or select it to add a manual cable. Explicit rack positions remain visible.
+**Connection unknown** lists active announcements without a known attachment. Passive addresses without a remembered port are hidden by default. Enable **Show unconfirmed devices without a port** to inspect them or assign a manual cable in rack edit mode. Explicit rack positions and manual cables remain visible.
 
-A yellow dashed cable marks the last measured connection during the grace period (five minutes by default). A cached address cannot extend that period. New port or radio data replaces the old connection immediately. Home Assistant connectivity sensors report unknown when evidence is insufficient to tell whether the device is online.
+A yellow dashed cable marks a recently missing connection during the grace period (five minutes by default). A grey dashed cable indicates the last confirmed attachment from local history. Hover over the device or open the switch details for the timestamp. A cached address cannot refresh that timestamp. New port or radio data replaces the old connection immediately. Historical connections do not count as online. Home Assistant connectivity sensors report unknown when evidence is insufficient.
 
 ## Options
 
@@ -41,6 +41,7 @@ A yellow dashed cable marks the last measured connection during the grace period
 | `multiline_labels` | `true` | Wrap name/IP onto separate lines instead of shrinking. |
 | `show_ports` | `true` | Draw the port grid on switches. |
 | `show_docker` | `false` | Show likely Docker endpoints in both layouts. |
+| `show_unconfirmed` | `false` | Include unconfirmed devices without a current or remembered port. |
 | `show_virtual` | `false` | Show likely VM network interfaces and explicit virtual children. |
 | `show_legend` | `true` | Link-type + status legend. |
 | `tap_action` | more-info | Per-node action. |

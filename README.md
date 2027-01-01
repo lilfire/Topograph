@@ -41,6 +41,8 @@ Every poll cycle the integration asks each configured source for its tables, nor
 
 Automatic discovery browses common mDNS services, listens for SSDP and MikroTik neighbor announcements, and reads the local IPv4 neighbor and routing tables on Linux. Cached addresses do not prove that a device is online. Devices on other VLANs and silent devices may be missed.
 
+The local map keeps the last measured port or Wi-Fi association for each client MAC in Home Assistant for 30 days by default. It includes the last measurement time, parent, address and device labels. Set **Remember last known port** to 0 in the local map options to erase and disable this history. Removing the local map deletes its saved history. Unconfirmed addresses without a known port are hidden by default.
+
 Optional managed sources supply additional information.
 
 - **MAC → port** from the switch bridge host / forwarding table
@@ -89,7 +91,7 @@ Drivers are available for MikroTik RouterOS, SNMP switches, UniFi, EdgeOS, Omada
 
 ## Installation
 
-Topograph 0.8.12 is experimental. Automatic discovery works without device logins. Add a managed source for switch ports and Wi-Fi associations.
+Topograph 0.8.13 is experimental. Automatic discovery works without device logins. Add a managed source for switch ports and Wi-Fi associations.
 
 1. In Home Assistant 2026.11 or later, open **Settings → Marketplace → Add from link** and enter `lilfire/Topograph`. Connect GitHub if prompted. On older installations with HACS, use **Custom repositories** and select **Integration**.
 2. Install **Topograph**. Restart Home Assistant if prompted.

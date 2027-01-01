@@ -166,6 +166,7 @@
         "data": {
           "poll_interval": "Oppdateringsintervall (sekunder)",
           "grace_period": "Behold savnede enheter (sekunder)",
+          "history_days": "Husk siste kjente port (dager, 0 sletter historikken)",
           "register_entities": "Opprett entiteter for hver enhet"
         }
       }

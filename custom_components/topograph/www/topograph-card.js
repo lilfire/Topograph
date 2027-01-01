@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.12";
+const CARD_VERSION = "0.8.13";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -22,6 +22,7 @@ const DEFAULTS = Object.freeze({
   multiline_labels: true,
   show_virtual: false,
   show_docker: false,
+  show_unconfirmed: false,
   show_ports: true,
   rack_units: 8,
   auto_rack: true,
@@ -133,6 +134,8 @@ function computeLayout(tree, opts) {
 function edgeStyle(child, childIndex, opts) {
   if (child.discovery === "stale" && child.status === "warn")
     return { color: STATUS_COLOR.warn, width: 2, dash: "3 5" };
+  if (child.discovery === "stale" && child.last_seen)
+    return { color: STATUS_COLOR.stale, width: 2, dash: "3 5" };
   if (child.link_type === "unknown" && child.discovery === "inferred")
     return { color: "#90b6ca", width: 2, dash: "3 4" };
   const preset = LINK_STYLE[child.link_type];
@@ -180,6 +183,7 @@ function nodeMarkup(entry, opts) {
 
   return `
     <g class="tg-node" data-id="${esc(node.id)}"${faded}>
+      ${deviceTitle(node, opts)}
       <rect x="${left}" y="${top}" width="${NODE_W}" height="${NODE_H}" rx="8"
             fill="var(--card-background-color,#1c1f26)" stroke="${border}"
             stroke-width="2"></rect>
@@ -538,7 +542,7 @@ function computeRack(tree, opts) {
       if (!expanded) continue;
     }
     for (const group of groups) {
-      if (groups.length > 1 && !group.kids.length && !group.node.rack_unit) {
+      if (groups.length > 1 && !group.kids.length && !group.node.rack_unit && !group.node.last_seen) {
         group.h = 40;
         group.height = 45;
       }
@@ -698,7 +702,9 @@ function rackIcon(node, x, y) {
 function rackLabels(node, x, y, width, opts, light = false, detail = "") {
   const name = (light && node.model && /^(switch|router)$/i.test(node.name) ? node.model : node.name) || node.ip || node.id;
   const sub = [node.ip, node.model, node.mac, node.vendor].find((t) => t && t !== name);
-  const text = detail || (node.discovery === "stale" && node.status === "warn" ?
+  const text = detail || (node.last_seen ?
+    [node.port, seenLabel(node, opts.nb, true)].filter(Boolean).join(" · ") :
+    node.discovery === "stale" && node.status === "warn" ?
     [opts.nb ? "Sist sett" : "Last seen", node.port].filter(Boolean).join(" · ") :
     node.link_type === "wifi" ? (node.band ? node.band + " GHz" : "Wi-Fi") :
     [node.port, node.speed].filter(Boolean).join(" · "));
@@ -715,8 +721,21 @@ function rackLabels(node, x, y, width, opts, light = false, detail = "") {
   );
 }
 
-function deviceTitle(n) {
-  return `<title>${esc([...new Set([n.name, n.model, n.ip, n.mac, n.port, n.speed].filter(Boolean))].join(" · "))}</title>`;
+function seenLabel(n, nb, short = false) {
+  if (!n.last_seen) return "";
+  const date = new Date(n.last_seen * 1000);
+  if (short) {
+    const minutes = Math.max(0, Math.floor((Date.now() - date.getTime()) / 60000));
+    const age = minutes < 60 ? minutes + " min" : minutes < 1440 ?
+      Math.floor(minutes / 60) + (nb ? " t" : " h") : Math.floor(minutes / 1440) + " d";
+    return nb ? age + " siden" : age + " ago";
+  }
+  return (nb ? "Sist sett " : "Last seen ") +
+    date.toLocaleString(nb ? "nb-NO" : "en", {dateStyle:"medium",timeStyle:"short"});
+}
+
+function deviceTitle(n, opts) {
+  return `<title>${esc([...new Set([n.name, n.model, n.ip, n.mac, n.port, n.speed, seenLabel(n,opts.nb)].filter(Boolean))].join(" · "))}</title>`;
 }
 
 function switchDetails(node, parent, nb, admin) {
@@ -731,7 +750,7 @@ function switchDetails(node, parent, nb, admin) {
   const fields = [t("Enhet","Device"), "IP", "MAC", t("Produsent","Vendor"), "Port", "Status"];
   const rows = devices.map(d => {
     const port = d.port ? d.port + (d.manual_link ? t(" (manuell)"," (manual)") : "") : t("Ukjent","Unknown");
-    const values = [d.name || d.model || d.ip || d.id, d.ip, d.mac, d.vendor, port, states[d.status]];
+    const values = [d.name || d.model || d.ip || d.id, d.ip, d.mac, d.vendor, port, seenLabel(d,nb) || states[d.status]];
     return "<tr>" + values.map(v => "<td>" + esc(v || "—") + "</td>").join("") + "</tr>";
   }).join("");
   return `<form method="dialog"><button>${t("Lukk","Close")}</button></form>
@@ -771,7 +790,7 @@ function rackBoxMarkup(box, opts) {
     needsPortAccess(n) ? (opts.nb ? "Porter krever SNMP" : "Ports require SNMP") :
     clickable ? total + (opts.nb ? (total === 1 ? " enhet · Vis" : " enheter · Se alle") :
     (total === 1 ? " device · View" : " devices · View")) : "";
-  return `<g class="tg-rackdev" data-id="${esc(n.id)}" ${clickable ? 'role="button" tabindex="0" aria-haspopup="dialog"' : ""}>${deviceTitle(n)}
+  return `<g class="tg-rackdev" data-id="${esc(n.id)}" ${clickable ? 'role="button" tabindex="0" aria-haspopup="dialog"' : ""}>${deviceTitle(n,opts)}
     <rect x="0" y="${y + box.inset}" width="${w}" height="${h - box.inset * 2}" rx="4" stroke="${color}" stroke-width="1.5" stroke-dasharray="${box.suggested ? "6 4" : "none"}" fill="url(#${server ? "tg-dark" : "tg-silver"})"/>
     ${server ? vents + rackIcon(n, 18, cy - 12) : `<rect x="10" y="${cy - 13}" width="4" height="26" rx="2" fill="${color}"/>`}
     ${rackLabels(n, server ? 50 : 20, cy, server ? 160 : 147, opts, !server, detail)}
@@ -784,7 +803,7 @@ function flankCardMarkup(b, opts) {
   const detail = b.overflow ? "U" + n.rack_unit + (opts.nb ? " · utenfor rack" : " · outside rack") :
     b.conflict ? "U" + n.rack_unit + (opts.nb ? " · konflikt" : " · conflict") :
     n.access_driver ? "● " + n.access_driver + " · login" : "";
-  return `<g class="tg-node" data-id="${esc(n.id)}">${deviceTitle(n)}
+  return `<g class="tg-node" data-id="${esc(n.id)}">${deviceTitle(n,opts)}
     <rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="8" fill="#191d23" stroke="${stroke}" stroke-width="1.6"/>
     ${rackIcon(n, b.x + 10, b.cy - 12)}
     ${rackLabels(b.h < 50 ? {...n, port:null, speed:null, band:null, link_type:null} : n, b.x + 43, b.cy, b.w - 48, opts, false, detail)}</g>`;
@@ -906,6 +925,9 @@ function visibleTree(tree, opts) {
         docker++;
         continue;
       }
+      if (!opts.show_unconfirmed && item.status !== "up" && !item.port && !item.pending &&
+          !item.manual_link && !item.rack_unit && !item.children.length &&
+          (item.link_type === "unknown" || item.discovery === "stale")) continue;
       children.push(item);
     }
     return { ...node, children };
@@ -1418,6 +1440,7 @@ class TopographCard extends HTMLElement {
             ["#2ed573", t("Aktiv", "Online")],
             ["#ff4757", t("Frakoblet", "Offline")],
             [STATUS_COLOR.warn, t("Sist sett", "Last seen")],
+            [STATUS_COLOR.stale, t("┄ Siste kjente port", "┄ Last known port")],
             ["#8394a8", t("Ukjent", "Unknown")],
             ["#90b6ca", t("┄ Antatt, ukjent port", "┄ Inferred, unknown port")],
             ["#ff9f43", "Fiber"],
@@ -1442,6 +1465,7 @@ const BOOL_OPTS = [
   ["show_ports", "Show port grid (rack)", "Vis porter i racket"],
   ["show_docker", "Show likely Docker containers", "Vis antatte Docker-containere"],
   ["show_virtual", "Show virtual machines (VMs)", "Vis virtuelle maskiner (VM)"],
+  ["show_unconfirmed", "Show unconfirmed devices without a port", "Vis ubekreftede enheter uten port"],
   ["multiline_labels", "Multi-line labels", "Vis etiketter over flere linjer"],
 ];
 

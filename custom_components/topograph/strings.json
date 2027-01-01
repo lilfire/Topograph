@@ -166,6 +166,7 @@
         "data": {
           "poll_interval": "Poll interval (seconds)",
           "grace_period": "Stale grace period (seconds)",
+          "history_days": "Remember last known port (days, 0 clears history)",
           "register_entities": "Create per-device entities (connectivity)"
         }
       }

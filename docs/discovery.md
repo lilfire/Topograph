@@ -41,7 +41,7 @@ Each node carries a `discovery` quality flag so the card can show how sure Topog
 - **`resolved`** — found on a real switch port with MAC+IP (drawn normally).
 - **`inferred`** — placed via ARP/neighbour heuristics only (subtle marker).
 - **`manual`** — came from YAML overrides.
-- **`stale`** — seen before, missing this cycle (greyed, kept for `grace_period`).
+- **`stale`** — missing this cycle or restored from last known port history. A restored link includes `last_seen`.
 
 ## What discovery can NOT know
 

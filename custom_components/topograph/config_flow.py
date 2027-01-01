@@ -23,6 +23,7 @@ from homeassistant.helpers import selector
 
 from .const import (
     CONF_GRACE_PERIOD,
+    CONF_HISTORY_DAYS,
     CONF_HOST,
     CONF_PASSWORD,
     CONF_PLATFORM,
@@ -31,6 +32,7 @@ from .const import (
     CONF_USE_TLS,
     CONF_USERNAME,
     DEFAULT_GRACE_PERIOD,
+    DEFAULT_HISTORY_DAYS,
     DEFAULT_POLL_INTERVAL,
     DEFAULT_REGISTER_ENTITIES,
     DOMAIN,
@@ -442,4 +444,11 @@ class TopographOptionsFlow(OptionsFlow):
                 ): bool,
             }
         )
+        if self.config_entry.data[CONF_PLATFORM] == PLATFORM_LOCAL:
+            schema = schema.extend({
+                vol.Optional(
+                    CONF_HISTORY_DAYS,
+                    default=options.get(CONF_HISTORY_DAYS, DEFAULT_HISTORY_DAYS),
+                ): vol.All(vol.Coerce(int), vol.Range(min=0, max=365)),
+            })
         return self.async_show_form(step_id="init", data_schema=schema)

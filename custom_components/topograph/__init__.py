@@ -15,16 +15,19 @@ import voluptuous as vol
 from homeassistant.config_entries import SOURCE_DISCOVERY, ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
     CONF_GRACE_PERIOD,
+    CONF_HISTORY_DAYS,
     CONF_MANUAL_NODES,
     CONF_OVERRIDES,
     CONF_PLACEMENTS,
     CONF_PLATFORM,
     CONF_POLL_INTERVAL,
     DEFAULT_GRACE_PERIOD,
+    DEFAULT_HISTORY_DAYS,
     DEFAULT_POLL_INTERVAL,
     DOMAIN,
     PLATFORM_LOCAL,
@@ -35,6 +38,7 @@ from .coordinator import TopographCoordinator
 from .discovery import create_driver
 from .discovery.local import LocalDiscovery
 from .frontend import async_register_card
+from .history import PortHistory
 from .oui import _oui_table
 from .websocket_api import async_register_websocket
 
@@ -70,6 +74,16 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
+def _history_store(hass: HomeAssistant, entry: ConfigEntry) -> Store:
+    return Store(hass, 1, f"{DOMAIN}.ports.{entry.entry_id}", private=True, atomic_writes=True)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Delete saved addresses when the local map is removed."""
+    if entry.data[CONF_PLATFORM] == PLATFORM_LOCAL:
+        await _history_store(hass, entry).async_remove()
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Topograph from a config entry."""
     options = entry.options
@@ -98,6 +112,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
     coordinator.map_node_id = entry.data.get("map_node_id")
     if platform == PLATFORM_LOCAL:
+        days = options.get(CONF_HISTORY_DAYS, DEFAULT_HISTORY_DAYS)
+        store = _history_store(hass, entry)
+        if days:
+            coordinator.history = PortHistory(store, days)
+            await coordinator.history.async_load()
+        else:
+            await store.async_remove()
         local = LocalDiscovery(hass, coordinator.async_request_refresh)
         coordinator.local = local
         entry.async_on_unload(local.close)
@@ -148,7 +169,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
-        hass.data[DOMAIN].pop(entry.entry_id, None)
+        removed = hass.data[DOMAIN].pop(entry.entry_id, None)
+        if removed and removed.history:
+            await removed.history.async_flush()
         for coordinator in list(hass.data[DOMAIN].values()):
             if coordinator.local:
                 await coordinator.async_refresh()

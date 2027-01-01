@@ -7,7 +7,8 @@ Topograph is configured primarily through the **UI config flow** (sources + cred
 | Key | Default | Description |
 |-----|---------|-------------|
 | `poll_interval` | `60` | Seconds between discovery cycles. |
-| `grace_period` | `300` | Seconds a missing device stays `stale` before removal. |
+| `grace_period` | `300` | Seconds to mark a missing device as recently seen. |
+| `history_days` | `30` | Local map only. Days to retain the last measured port or Wi-Fi association per MAC (0–365). Set to 0 to erase and disable saved history. |
 | `overrides` | `[]` | Manual adjustments merged over discovery. |
 | `register_entities` | `true` | Expose per-device connectivity/speed/PoE entities. |
 

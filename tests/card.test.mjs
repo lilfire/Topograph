@@ -39,6 +39,7 @@ const OPTS = {
   show_legend: true,
   multiline_labels: true,
   show_virtual: true,
+  show_unconfirmed: true,
   show_ports: true,
 };
 
@@ -388,6 +389,25 @@ check("unlocated clients stay off the rack, manual and placed nodes stay visible
   assert.ok(html.includes('Uten kjent tilkobling · 2') && html.includes("Annonsert") && html.includes("Ubekreftet"));
   assert.ok(!html.includes('class="tg-neighbors" open'));
   assert.ok(T.renderGraph({id:"wan",children:[pending]},opts).includes('class="tg-neighbors" open'));
+});
+
+check("only active or located clients show by default, historical ports are marked", () => {
+  const cached = {id:"cached", name:"Cached", link_type:"unknown", observed_via:["Router ARP"]};
+  const prior = {id:"prior", name:"Guest", port:"7", link_type:"eth", discovery:"stale",
+    last_seen:Math.floor(Date.now()/1000)-86400};
+  const sw = {id:"edge",role:"Switch",rack_unit:1,children:[prior]};
+  const tree = {id:"wan",children:[sw,cached,{...cached,id:"down",status:"down"},
+    {...cached,id:"ssdp",status:"up",observed_via:["SSDP"]}]};
+  for (const layout of ["rack","topology"]) {
+    const cfg = {...T.DEFAULTS, layout, nb:true};
+    const html = T.renderGraph(tree,cfg);
+    assert.ok(!html.includes('data-id="cached"') && !html.includes('data-id="down"'));
+    assert.ok(html.includes("Uten kjent tilkobling · 1") && html.includes('data-id="ssdp"'));
+    assert.ok(html.includes('data-id="prior"') && html.includes("Sist sett") && html.includes('stroke-dasharray="3 5"'));
+    assert.ok(T.renderGraph(tree,{...cfg,show_unconfirmed:true}).includes("Uten kjent tilkobling · 3"));
+    assert.ok(!T.renderGraph({id:"wan",children:[cached]},cfg).includes("Uten kjent tilkobling"));
+  }
+  assert.ok(T.switchDetails(sw,tree,true,true).includes("Sist sett"));
 });
 
 check("only passive Docker prefix matches with changed addresses are hidden", () => {

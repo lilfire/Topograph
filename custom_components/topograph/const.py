@@ -15,6 +15,7 @@ CONF_PORT: Final = "port"
 CONF_USE_TLS: Final = "use_tls"
 CONF_POLL_INTERVAL: Final = "poll_interval"
 CONF_GRACE_PERIOD: Final = "grace_period"
+CONF_HISTORY_DAYS: Final = "history_days"
 
 # Supported driver platforms (M1 ships the MikroTik reference driver).
 PLATFORM_LOCAL: Final = "local"
@@ -23,6 +24,7 @@ PLATFORM_MIKROTIK: Final = "mikrotik"
 # Defaults (see docs/configuration.md).
 DEFAULT_POLL_INTERVAL: Final = 60
 DEFAULT_GRACE_PERIOD: Final = 300
+DEFAULT_HISTORY_DAYS: Final = 30
 DEFAULT_MIKROTIK_PORT: Final = 8728
 DEFAULT_MIKROTIK_TLS_PORT: Final = 8729
 

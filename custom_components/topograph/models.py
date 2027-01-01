@@ -104,6 +104,7 @@ class DriverResult:
     port_count: int | None = None
     # Identity is known while the first background poll is still in flight.
     pending: bool = False
+    sampled_at: int | None = None
 
 
 # --------------------------------------------------------------------------- #
@@ -141,6 +142,7 @@ class Node:
     poe: bool | None = None
     status: Status | None = None
     discovery: Discovery | None = None
+    last_seen: int | None = None
     role: str | None = None
     observed_via: list[str] = field(default_factory=list)
     # Physical placement — no wire signal, supplied by overrides (M4). Carried
@@ -179,6 +181,7 @@ class Node:
             "poe",
             "status",
             "discovery",
+            "last_seen",
             "role",
             "rack_unit",
             "is_vm",

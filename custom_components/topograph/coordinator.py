@@ -24,6 +24,7 @@ from .builder import build_topology
 from .const import DOMAIN, EVENT_TOPOLOGY_CHANGED, WAN_ID
 from .discovery.base import TopographDriver
 from .discovery.local import LocalDiscovery
+from .history import PortHistory
 from .models import DriverResult, Node
 
 _LOGGER = logging.getLogger(__name__)
@@ -61,6 +62,7 @@ class TopographCoordinator(DataUpdateCoordinator[TopographData]):
         )
         self._drivers = drivers
         self.local: LocalDiscovery | None = None
+        self.history: PortHistory | None = None
         self.results: list[DriverResult] = [
             driver.startup_result for driver in drivers if driver.startup_result is not None
         ]
@@ -101,6 +103,8 @@ class TopographCoordinator(DataUpdateCoordinator[TopographData]):
             placements=self.placements,
         )
         changes = self._apply_stale(root)
+        if self.history:
+            self.history.apply(root, results, self.placements)
         if self.local:
             managed = {r.device_ip for r in results}
             for node in root.walk():
@@ -128,7 +132,12 @@ class TopographCoordinator(DataUpdateCoordinator[TopographData]):
             if driver.startup_result is not None:
                 return [replace(driver.startup_result, pending=False)]
             return [DriverResult(device_id=f"{driver.platform}_error", reachable=False)]
-        return result if isinstance(result, list) else [result]
+        rows = result if isinstance(result, list) else [result]
+        # The local map can re-use this sample across multiple redraws.
+        sampled_at = int(time.time())
+        for row in rows:
+            row.sampled_at = sampled_at
+        return rows
 
     def _apply_stale(self, root: Node) -> dict[str, list[str]]:
         """Revive recently-missing nodes as stale; expire old ones.

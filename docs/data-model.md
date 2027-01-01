@@ -22,6 +22,7 @@ Everything resolves to a single **topology tree** of nodes. The root is the WAN/
 | `poe` | driver | PoE delivered on this port (bool / watts). |
 | `status` | driver | `up` \| `down` \| `warn`. |
 | `discovery` | builder | `resolved` \| `inferred` \| `manual` \| `stale`. |
+| `last_seen` | local history | Unix time in seconds of the last port or Wi-Fi measurement, shown on historical links. |
 | `pending` | driver | Present and true while the first background poll is running. The configured source keeps its identity and has no availability status yet. |
 | `is_vm` | placement | Optional boolean overriding VM detection on an endpoint. Omit for automatic detection. |
 | `rack_unit` | **override** | Top U-row the device occupies (physical, manual). |
@@ -75,5 +76,5 @@ This fictional tree shows wired, wireless and virtual connections.
 ## Stability contract
 
 - IDs persist across polls so the card animates changes instead of redrawing from scratch.
-- A node missing for one cycle becomes `stale` (greyed) for `grace_period` before removal, to ride out transient scrape failures.
+- A missing node is marked `stale` during `grace_period`. The local map can then restore a measured client under its last known parent with unknown availability until `history_days` expires.
 - Overrides match on `mac` (preferred), then `ip`, then `name`.
