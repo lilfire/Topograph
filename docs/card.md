@@ -49,7 +49,7 @@ A yellow dashed cable marks a recently missing connection during the grace perio
 | `show_unconfirmed` | `false` | Include unconfirmed devices without a current or remembered port. |
 | `show_virtual` | `false` | Show likely VM network interfaces and explicit virtual children. |
 | `show_legend` | `true` | Link-type + status legend. |
-| `tap_action` | more-info | Per-node action. |
+| `tap_action` | more-info | Open a linked entity or the switch client list. Use `none` to disable. |
 
 The **Show virtual machines (VMs)** option is independent of Docker. Starting in 0.8.10, the card hides virtual children and likely VM interfaces by default. It recognizes common QEMU/KVM, VMware, Hyper-V, VirtualBox and Xen MAC prefixes on leaf devices. The switch port alone never identifies a VM. Explicit cables, managed infrastructure and parent devices are protected from automatic MAC filtering.
 
@@ -69,7 +69,8 @@ The editor updates as you change the type or rename a device in automatic mode. 
 
 | Device type | Settings |
 | --- | --- |
-| Cameras, tablets and access points | **Room or location** appears in the device tooltip, the switch client list and the full rack label when space permits. |
+| Cameras | **Home Assistant entity** lists cameras. Previously saved room text stays hidden. |
+| Tablets and access points | **Room or location** appears in the device tooltip, the switch client list and the full rack label when space permits. |
 | Switches, routers and access points | **Faceplate color** and, for rack equipment, **Port count**. |
 | Servers | **Server roles**, **Faceplate color** and **Front drive bays** for rack servers (1–16, default 8). A connected port grid takes priority over drive bays. |
 
@@ -78,6 +79,22 @@ Under **Server roles**, select **VM host**, **Docker host**, both or neither. Th
 The port and drive counts control the drawing only. Rack position and height appear once a device is placed in the rack.
 
 Each server tray is numbered from left to right, starting at the top. The layout uses up to four rows according to the server height. For example, a 4U server with eight bays shows two columns and four rows. The numbers identify positions in the drawing. They do not indicate installed disks, health or the controller's slot numbering.
+
+### Link a Home Assistant entity
+
+In **Edit rack**, select a device, choose **Home Assistant entity** and save. The picker shows compatible entities and offers search by name or ID for lists longer than ten. Choose **No link** to remove the association. After editing, tap the device in either layout to open the entity's details. The card uses the entity's friendly name when the device has only an address or ID for a name.
+
+| Device type | Compatible entity domains |
+| --- | --- |
+| Camera, light or robot vacuum | `camera`, `light` or `vacuum` respectively |
+| TV or speaker | `media_player` |
+| Phone, watch, laptop or desktop | `device_tracker` |
+| Tablet | `device_tracker`, `media_player` |
+| Sensor or printer | `sensor`, `binary_sensor` |
+| EV charger | `sensor`, `switch`, `number` |
+| Sprinkler | `valve`, `switch` |
+
+The link is optional and stored locally on the map. It does not change discovery, port assignment or online status. A missing or incompatible entity cannot open. The picker and links require the Topograph WebSocket subscription. The topology sensor fallback contains no entity links.
 
 ## Device colours
 

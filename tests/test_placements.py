@@ -39,6 +39,26 @@ def test_release_without_moving_a_device(rack, key):
     assert saved == expected
 
 
+def test_entity_links_are_filtered_and_stay_out_of_sensor_data(rack, tg):
+    api, index, saved = rack
+    original = deepcopy(saved)
+    for key in saved:
+        api.update_placements(saved, index, {"node_id": key, "linked_entity": "camera." + key})
+    assert api.entity_links(saved, index, lambda eid: eid != "camera.nas") == {
+        "container": "camera.container"
+    }
+    assert api.entity_links(saved, index, lambda eid: False) == {}
+    assert api.entity_links(saved, index, lambda eid: True) == {
+        "container": "camera.container", "nas": "camera.nas"
+    }
+    node = tg.models.Node(id="nas", port="5")
+    tg.builder.apply_overrides(tg.models.Node(id="wan", children=[node]), None, None, saved)
+    assert node.port == "5" and "camera.nas" not in str(node.to_dict())
+    for key in original:
+        api.update_placements(saved, index, {"node_id": key, "linked_entity": None})
+    assert saved == original
+
+
 def test_server_roles_roundtrip_independently_of_placement_and_guest_flag(rack, tg):
     api, index, saved = rack
     original = deepcopy(saved)

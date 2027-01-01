@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.26";
+const CARD_VERSION = "0.8.27";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -170,7 +170,7 @@ function nodeMarkup(entry, opts) {
   const left = x - NODE_W / 2;
   const top = y - NODE_H / 2;
 
-  const name = clipped(node.name || node.id, 15);
+  const name = clipped(node.entityName || node.name || node.id, 15);
   const sub = addressLabel(node, opts.nb) || node.mac || "";
   const caption = [sub, node.port].filter(Boolean).join(" · ");
 
@@ -182,7 +182,7 @@ function nodeMarkup(entry, opts) {
   const nameY = sub && opts.multiline_labels ? y - 3 : y + 4;
 
   return `
-    <g class="tg-node" data-id="${esc(node.id)}"${faded}>
+    <g class="tg-node" data-id="${esc(node.id)}"${faded}${linkAction(node,opts)}>
       ${deviceTitle(node, opts)}
       <rect x="${left}" y="${top}" width="${NODE_W}" height="${NODE_H}" rx="8"
             fill="var(--card-background-color,#1c1f26)" stroke="${border}"
@@ -284,9 +284,9 @@ function renderNeighbors(devices, opts, standalone = false) {
       const state = node.discovery === "stale" ? t("Tidligere sett", "Previously seen") :
         node.status === "up" ? t("Annonsert", "Announced") :
         node.status === "down" ? t("Frakoblet", "Offline") : t("Ubekreftet", "Unconfirmed");
-      return `<div data-id="${esc(node.id)}" class="tg-node tg-neighbor">
+      return `<div data-id="${esc(node.id)}" class="tg-node tg-neighbor"${linkAction(node,opts)}>
       <div class="tg-meta"><span>${esc(node.role || t("Enhet", "Device"))}</span><span>${state}</span></div>
-      <strong><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">${rackIcon(node,0,0,null,opts)}</svg>${esc(node.name || node.ip || node.mac)}</strong>
+      <strong><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">${rackIcon(node,0,0,null,opts)}</svg>${esc(node.entityName || node.name || node.ip || node.mac)}</strong>
       <div>${esc(node.name === node.ip ? "" : node.ip)}</div><div>${esc(node.mac)}</div>
       <div>${esc(details.join(" · "))}</div>
       <small>${esc(sources)}</small>
@@ -886,7 +886,50 @@ function typeLabel(n, nb) {
   return [typeName(deviceType(n),nb), ...roles, deviceLocation(n)].filter(Boolean).join(" · ");
 }
 
-const LOCATION_TYPES = new Set(["camera", "tablet", "ap"]);
+const LOCATION_TYPES = new Set(["tablet", "ap"]);
+
+// Entity links are optional UI shortcuts, never evidence of network presence.
+const ENTITY_DOMAINS = {
+  camera:["camera"], bulb:["light"], vacuum:["vacuum"],
+  speaker:["media_player"], tv:["media_player"], sprinkler:["valve","switch"],
+  sensor:["sensor","binary_sensor"], charger:["sensor","switch","number"],
+  phone:["device_tracker"], watch:["device_tracker"], tablet:["device_tracker","media_player"],
+  laptop:["device_tracker"], desktop:["device_tracker"], printer:["sensor","binary_sensor"],
+};
+
+function matchesEntity(type, id) {
+  return typeof id === "string" && !!ENTITY_DOMAINS[type]?.includes(id.split(".")[0]);
+}
+
+function entityChoices(states, type) {
+  return Object.keys(states).filter(id => matchesEntity(type,id)).map(id => {
+    const name = states[id]?.attributes?.friendly_name;
+    return {id, label:name && name !== id ? name + " · " + id : id};
+  }).sort((a,b) => a.label.localeCompare(b.label));
+}
+
+function entityOptions(choices, selected, query, nb) {
+  const search = query.trim().toLowerCase();
+  const rows = choices.filter(c => c.id === selected || c.label.toLowerCase().includes(search));
+  if (selected && !rows.some(c => c.id === selected)) {
+    rows.unshift({id:selected,label:(nb ? "Inaktiv kobling" : "Inactive link") + " · " + selected});
+  }
+  return `<option value="">${nb ? "Ingen kobling" : "No link"}</option>` +
+    rows.map(({id,label}) => `<option value="${esc(id)}" ${id===selected ? "selected" : ""}>${esc(label)}</option>`).join("") +
+    (rows.length ? "" : `<option disabled>${nb ? "Ingen treff" : "No matches"}</option>`);
+}
+
+function bindEntity(node, id, states) {
+  if (!matchesEntity(deviceType(node),id) || !states?.[id] || node.role === "Switch") return;
+  node.linkedEntity = id;
+  const name = states[id].attributes?.friendly_name;
+  if (name && (!node.name || [node.id,node.mac,node.ip].includes(node.name))) node.entityName = name;
+}
+
+function linkAction(node,opts) {
+  return node.linkedEntity && !opts.edit && opts.tap_action !== "none"
+    ? ' role="button" tabindex="0" aria-haspopup="dialog"' : "";
+}
 
 function deviceLocation(n) {
   return n.location && LOCATION_TYPES.has(deviceType(n)) ? n.location : "";
@@ -937,7 +980,7 @@ function iconPicker(n, nb) {
 
 function rackLabels(node, x, y, width, opts, light = false, detail = "", server = false) {
   const ink = faceInk(faceColor(node, opts));
-  const name = (light && node.model && /^(switch|router)$/i.test(node.name) ? node.model : node.name) || node.ip || node.id;
+  const name = node.entityName || (light && node.model && /^(switch|router)$/i.test(node.name) ? node.model : node.name) || node.ip || node.id;
   const sub = [addressLabel(node, opts.nb), node.model, node.mac, node.vendor].find((t) => t && t !== name);
   const port = server && /^\d+$/.test(node.port) ? "Port " + node.port : node.port;
   const text = detail || (node.last_seen ?
@@ -982,7 +1025,7 @@ function deviceTitle(n, opts) {
   const previous = !n.ip && n.last_ip_seen && new Date(n.last_ip_seen * 1000).toLocaleString(opts.nb ? "nb-NO" : "en");
   const source = n.ip && n.observed_via?.includes("ARP broadcast") && (opts.nb ? "ARP fra enheten" : "ARP broadcast");
   const type = typeLabel(n,opts.nb);
-  return `<title>${esc([...new Set([n.name, type, n.model, addressLabel(n,opts.nb), previous, source, n.mac, n.port, n.speed, seenLabel(n,opts.nb)].filter(Boolean))].join(" · "))}</title>`;
+  return `<title>${esc([...new Set([n.entityName || n.name, type, n.linkedEntity, n.model, addressLabel(n,opts.nb), previous, source, n.mac, n.port, n.speed, seenLabel(n,opts.nb)].filter(Boolean))].join(" · "))}</title>`;
 }
 
 function switchDetails(node, parent, nb, admin) {
@@ -998,7 +1041,7 @@ function switchDetails(node, parent, nb, admin) {
   const rows = devices.map(d => {
     const port = d.port ? d.port + (d.manual_link ? t(" (manuell)"," (manual)") : "") : t("Ukjent","Unknown");
     const type = typeLabel(d,nb);
-    const values = [d.name || d.model || d.ip || d.id, type, addressLabel(d,nb), d.mac, d.vendor, port, seenLabel(d,nb) || states[d.status]];
+    const values = [d.entityName || d.name || d.model || d.ip || d.id, type, addressLabel(d,nb), d.mac, d.vendor, port, seenLabel(d,nb) || states[d.status]];
     return "<tr>" + values.map(v => "<td>" + esc(v || "—") + "</td>").join("") + "</tr>";
   }).join("");
   return `<form method="dialog"><button>${t("Lukk","Close")}</button></form>
@@ -1126,7 +1169,7 @@ function rackBoxMarkup(box, opts) {
     ${rackIcon(n, 18, cy - 12, ink || "#175373", opts)}
     ${rackLabels(n, 47, cy, 120, opts, true, detail)}
     ${opts.show_ports ? grid : ""}`;
-  return `<g class="tg-rackdev" data-id="${esc(n.id)}" ${clickable ? 'role="button" tabindex="0" aria-haspopup="dialog"' : ""}>${deviceTitle(n,opts)}${face}</g>`;
+  return `<g class="tg-rackdev" data-id="${esc(n.id)}" ${clickable ? 'role="button" tabindex="0" aria-haspopup="dialog"' : linkAction(n,opts)}>${deviceTitle(n,opts)}${face}</g>`;
 }
 
 function flankCardMarkup(b, opts) {
@@ -1136,7 +1179,7 @@ function flankCardMarkup(b, opts) {
   const detail = b.overflow ? "U" + n.rack_unit + (opts.nb ? " · utenfor rack" : " · outside rack") :
     b.conflict ? "U" + n.rack_unit + (opts.nb ? " · konflikt" : " · conflict") :
     n.access_driver ? "● " + n.access_driver + " · login" : "";
-  return `<g class="tg-node" data-id="${esc(n.id)}">${deviceTitle(n,opts)}
+  return `<g class="tg-node" data-id="${esc(n.id)}"${linkAction(n,opts)}>${deviceTitle(n,opts)}
     <rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="8" fill="${finish || "#191d23"}" stroke="${stroke}" stroke-width="1.6"/>
     ${rackIcon(n, b.x + 10, b.cy - 12, faceInk(finish), opts)}
     ${rackLabels(b.h < 50 ? {...n, port:null, speed:null, band:null, link_type:null, location:null} : n, b.x + 43, b.cy, b.w - 48, opts, false, detail)}</g>`;
@@ -1270,7 +1313,8 @@ function editorFields(node, {mounted, vm, manual, kind, hasGrid}) {
     (type === "unknown" && (!!node.port_count || !!node.children?.some(c => c.port && ["eth","fiber"].includes(c.link_type))));
   const inRack = mounted && !virtual;
   return {
-    suggested,
+    suggested, type,
+    entity: node.role !== "Switch" && Object.hasOwn(ENTITY_DOMAINS,type),
     inRack, canMount: !virtual,
     location: !virtual && LOCATION_TYPES.has(type),
     hosts: type === "server",
@@ -1412,6 +1456,9 @@ const STYLES = `
   .tg-editbar .tg-pin { display:flex; gap:8px; align-items:center; }
   .tg-editbar .tg-pin input { width:16px; height:16px; margin:0; accent-color:var(--accent); }
   .tg-editbar .tg-hosts { display:flex; flex-wrap:wrap; gap:8px; }
+  .tg-editbar .tg-entity { gap:6px; }
+  .tg-entity legend { color:var(--muted); font-size:12px; padding:0 0 6px; }
+  .tg-entity select { text-overflow:ellipsis; }
   .tg-hosts legend { padding:0 0 6px; font-size:12px; color:var(--muted); }
   .tg-hosts .tg-pin { flex:1 0 auto; cursor:pointer; padding:9px 10px; color:inherit;
     border:1px solid var(--edge); border-radius:8px; font-size:13px; }
@@ -1530,6 +1577,7 @@ class TopographCard extends HTMLElement {
     try {
       this._unsub = await this._hass.connection.subscribeMessage((payload) => {
         this._tree = payload.tree;
+        this._entityLinks = payload.entity_links;
         this._reservations = payload.reservations;
         this._summary = payload.summary;
         this._render();
@@ -1631,6 +1679,7 @@ class TopographCard extends HTMLElement {
       return;
     }
     if (ev.target.closest("[data-toggle]")) {
+      this._suppressClick = 0;
       this._edit = !this._editing();
       this._bar.replaceChildren();
       this._notice.textContent = "";
@@ -1651,6 +1700,10 @@ class TopographCard extends HTMLElement {
         const dialog = this.shadowRoot.querySelector("dialog");
         dialog.innerHTML = switchDetails(item.node, item.parent, this._nb(), this._hass?.user?.is_admin !== false);
         dialog.showModal();
+      } else if (item?.node.linkedEntity && this._hass?.states?.[item.node.linkedEntity]) {
+        this.dispatchEvent(new CustomEvent("hass-more-info", {
+          detail:{entityId:item.node.linkedEntity}, bubbles:true, composed:true,
+        }));
       }
       this.dispatchEvent(
         new CustomEvent("topograph-node-selected", { detail: { id }, bubbles: true, composed: true }),
@@ -1716,6 +1769,12 @@ class TopographCard extends HTMLElement {
       </div>
       <label>${t("Navn", "Name")}<input name="name" maxlength="96" value="${esc(n.name)}"/></label>
       ${typePicker(n,this._nb())}
+      <fieldset class="tg-entity">
+        <legend>${t("Home Assistant-entitet","Home Assistant entity")}</legend>
+        <input type="search" autocomplete="off" data-filter placeholder="${t("Søk etter navn eller entitets-ID","Search by name or entity ID")}" aria-label="${t("Søk etter entitet","Search entities")}"/>
+        <select name="linked_entity" aria-label="${t("Home Assistant-entitet","Home Assistant entity")}"></select>
+        <small data-entity-hint></small>
+      </fieldset>
       <fieldset class="tg-hosts">
         <legend>${t("Serverroller","Server roles")}</legend>
         ${HOST_ROLES.map(r => `<label class="tg-pin"><input type="checkbox" name="${r.key}" ${n[r.key] ? "checked" : ""}/>${t(r.nb,r.en)}</label>`).join("")}
@@ -1777,6 +1836,39 @@ class TopographCard extends HTMLElement {
     const form = this._bar.querySelector("form");
     const {finish, paint, vm, kind, unit, count, port, device_type: type} = form.elements;
     const {drive_bays: bays, location: room} = form.elements;
+    const entityField = form.querySelector(".tg-entity");
+    const entity = form.elements.linked_entity;
+    const search = entityField.querySelector("[data-filter]");
+    const hint = entityField.querySelector("[data-entity-hint]");
+    const savedEntity = this._entityLinks?.[id] || "";
+    entity.dataset.original = savedEntity;
+    let entityType, choices = [];
+    const updateEntities = (fields) => {
+      const enabled = fields.entity && this._entityLinks != null;
+      entityField.hidden = entityField.disabled = !enabled;
+      if (!enabled) return;
+      if (entityType !== fields.type) {
+        const selected = entityType === undefined || (entity.value && !matchesEntity(fields.type,entity.value))
+          ? savedEntity : entity.value;
+        entityType = fields.type;
+        choices = entityChoices(this._hass?.states || {},entityType);
+        search.value = "";
+        search.hidden = choices.length <= 10;
+        entity.innerHTML = entityOptions(choices,selected,"",this._nb());
+      }
+      const current = entity.value && choices.find(c => c.id === entity.value);
+      hint.textContent = entity.value && !current
+        ? t("Koblingen er utilgjengelig for denne typen. Velg en annen entitet eller fjern koblingen.",
+            "This link is unavailable for this type. Select another entity or remove the link.")
+        : choices.length ? t("Trykk på enheten utenfor redigering for å åpne entiteten.","Tap the device outside edit mode to open the entity.")
+          : t("Ingen tilgjengelige entiteter av denne typen.","No entities available for this type.");
+    };
+    search.oninput = () => {
+      entity.innerHTML = entityOptions(choices,entity.value,search.value,this._nb());
+    };
+    search.onkeydown = ev => {
+      if (ev.key === "Enter") { ev.preventDefault(); entity.focus(); }
+    };
     let mounted = !!rackBox, manual = !!n.manual_link;
     const picker = form.querySelector(".tg-icons");
     const previewIcon = (suggested) => {
@@ -1813,6 +1905,7 @@ class TopographCard extends HTMLElement {
       }
       show(form.querySelector(".tg-finish"), fields.color);
       show(form.querySelector(".tg-hosts"), fields.hosts);
+      updateEntities(fields);
       show(form.querySelector(".tg-route"), !manual);
       show(form.querySelector("[data-manual]"), manual);
       show(form.querySelector("[data-ports]"), fields.wired && !!form.elements.parent.value);
@@ -1823,6 +1916,7 @@ class TopographCard extends HTMLElement {
       previewIcon(fields.suggested);
     };
     picker.onchange = update;
+    entity.onchange = update;
     type.onchange = update;
     form.querySelector(".tg-hosts").onchange = update;
     for (const input of [room,bays,count]) input.oninput = update;
@@ -1860,6 +1954,9 @@ class TopographCard extends HTMLElement {
     const f = Object.fromEntries(new FormData(ev.target)),
       n = this._item;
     const patch = {};
+    if (f.linked_entity !== undefined && f.linked_entity !== ev.target.elements.linked_entity.dataset.original) {
+      patch.linked_entity = f.linked_entity || null;
+    }
     if (f.device_type !== undefined && f.device_type !== iconKey(n.device_type)) patch.device_type = f.device_type || null;
     for (const {key} of HOST_ROLES) {
       const input = ev.target.elements[key];
@@ -2055,8 +2152,12 @@ class TopographCard extends HTMLElement {
     }
     const cfg = { ...this._config, edit: this._editing(), expanded: this._expanded, nb: this._nb(),
       neighborsOpen: this._wrap.querySelector(".tg-neighbors")?.open };
-    const stamp = [this._tree, this._config, cfg.edit, this._hass?.language];
-    if (!force && stamp.every((v, i) => v === this._stamp?.[i])) return;
+    const stamp = [this._tree, this._config, cfg.edit, this._hass?.language, this._entityLinks];
+    for (const id of Object.values(this._entityLinks || {})) {
+      const state = this._hass?.states?.[id];
+      stamp.push(state ? state.attributes?.friendly_name || id : null);
+    }
+    if (!force && stamp.length === this._stamp?.length && stamp.every((v, i) => v === this._stamp[i])) return;
     this._stamp = stamp;
     const rack = cfg.layout === "rack";
     const fields = this._bar.querySelector("form")?.elements;
@@ -2083,6 +2184,12 @@ class TopographCard extends HTMLElement {
         if (!fields.drive_bays.disabled) draft.drive_bays = +fields.drive_bays.value || null;
         if (!fields.count.disabled) draft.port_count = +fields.count.value || null;
       }
+    }
+    for (const node of all) {
+      const editing = cfg.iconPreview && cfg.iconPreview.id === node.id;
+      const id = editing && !fields.linked_entity.matches(":disabled") ? fields.linked_entity.value : this._entityLinks?.[node.id];
+      if (id) bindEntity(node,id,this._hass?.states);
+      if (editing) this._bar.querySelector(".tg-identity strong").textContent = node.entityName || node.name || node.ip || node.id;
     }
     const waiting = all.filter(n => n.pending).map(n => n.model || n.name || n.ip || n.id);
     this.shadowRoot.querySelector(".tg-loading").textContent = waiting.length

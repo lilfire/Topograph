@@ -3,6 +3,15 @@
 from .const import WAN_ID
 
 
+def entity_links(placements, index, can_read):
+    """Send only links for visible nodes and readable entities, outside the sensor tree."""
+    return {
+        key: entity_id
+        for key, saved in placements.items()
+        if key in index and (entity_id := saved.get("linked_entity")) and can_read(entity_id)
+    }
+
+
 def rack_reservations(placements, index):
     """Return only the saved rack footprints needed by the admin editor."""
     return {
@@ -48,6 +57,7 @@ def update_placements(placements, index, msg):
         "docker_host",
         "drive_bays",
         "location",
+        "linked_entity",
         "is_vm",
         "rack_unit",
         "size_u",

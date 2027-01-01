@@ -10,13 +10,15 @@ from __future__ import annotations
 from typing import Any
 
 import voluptuous as vol
+from homeassistant.auth.permissions.const import POLICY_READ
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import config_validation as cv
 
 from .const import CONF_PLACEMENTS, DOMAIN, WAN_ID, WS_SET_PLACEMENT, WS_SUBSCRIBE
 from .coordinator import TopographCoordinator
-from .placements import rack_reservations, update_placements
+from .placements import entity_links, rack_reservations, update_placements
 
 _REGISTERED_KEY = f"{DOMAIN}_ws_registered"
 _DISPLAY_KEY = vol.Any(None, vol.All(str, vol.Match(r"^[a-z][a-z0-9-]{0,39}\Z")))
@@ -72,6 +74,11 @@ def _handle_subscribe(
     @callback
     def _forward() -> None:
         payload = _payload(coordinator)
+        if coordinator.data:
+            payload["entity_links"] = entity_links(
+                coordinator.placements, coordinator.data["index"],
+                lambda eid: connection.user.permissions.check_entity(eid, POLICY_READ),
+            )
         if connection.user.is_admin and coordinator.data:
             payload["reservations"] = rack_reservations(
                 coordinator.placements, coordinator.data["index"]
@@ -121,6 +128,7 @@ def _resolve_coordinator(
         vol.Optional("docker_host"): vol.Any(None, bool),
         vol.Optional("drive_bays"): vol.Any(None, vol.All(int, vol.Range(min=1, max=16))),
         vol.Optional("location"): vol.Any(None, vol.All(str, vol.Length(min=1, max=48))),
+        vol.Optional("linked_entity"): vol.Any(None, cv.entity_id),
         vol.Optional("port_count"): vol.Any(
             None, vol.All(int, vol.Range(min=1, max=96))
         ),
@@ -156,6 +164,12 @@ def _handle_set_placement(
         connection.send_error(
             msg["id"], websocket_api.ERR_NOT_FOUND, "Device unavailable"
         )
+        return
+    if (linked := msg.get("linked_entity")) and (
+        not connection.user.permissions.check_entity(linked, POLICY_READ)
+        or hass.states.get(linked) is None
+    ):
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Entity unavailable")
         return
     placements = dict(entry.options.get(CONF_PLACEMENTS, {}))
     try:

@@ -18,7 +18,7 @@ const cardPath = path.join(
 const src = readFileSync(cardPath, "utf8");
 const patched =
   src +
-  "\n;globalThis.__tg = { renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails, visibleTree, hiddenReservations, editorFields, suggestedType, deviceType, typePicker, iconPicker, driveLayout, TopographCard, DEFAULTS };";
+  "\n;globalThis.__tg = { renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails, visibleTree, hiddenReservations, editorFields, suggestedType, deviceType, typePicker, iconPicker, driveLayout, entityChoices, entityOptions, bindEntity, TopographCard, DEFAULTS };";
 
 const sandbox = {
   HTMLElement: class {},
@@ -771,12 +771,54 @@ check("editor controls follow suggested and selected categories, independent of 
       const f = T.editorFields(n,{mounted});
       assert.equal(f.count,mounted && ["switch","router","ap"].includes(type));
       assert.equal(f.bays,mounted && type==="server");
-      assert.equal(f.location,["tablet","camera","ap"].includes(type));
+      assert.equal(f.location,["tablet","ap"].includes(type));
     }
   }
   assert.ok(T.editorFields({name:"Office tablet"},{}).location);
   assert.ok(!T.editorFields({name:"Office tablet",device_type:"printer"},{}).location);
   assert.ok(!T.editorFields({device_type:"server"},{mounted:true,hasGrid:true}).bays);
+});
+
+check("camera links replace room settings and list only compatible entities", () => {
+  const states = {
+    "camera.studio":{attributes:{friendly_name:"Studio <A>"}},
+    "camera.entry":{}, "sensor.studio":{}, "light.studio":{}, "media_player.tv":{}, "vacuum.robot":{},
+  };
+  const fields = T.editorFields({name:"Office camera"},{});
+  assert.ok(fields.entity && !fields.location);
+  const options = T.entityChoices(states,"camera");
+  assert.equal(options.length,2);
+  const html = T.entityOptions(options,"camera.studio","studio",true);
+  assert.ok(html.includes('value="camera.studio" selected') && html.includes("Studio &lt;A&gt;"));
+  assert.ok(!html.includes("camera.entry") && !html.includes("sensor.studio"));
+  assert.ok(T.entityOptions(options,"camera.old","",true).includes("Inaktiv kobling"));
+  for (const [type,id] of [["speaker","media_player.tv"],["tv","media_player.tv"],
+    ["bulb","light.studio"],["vacuum","vacuum.robot"],["sensor","sensor.studio"]]) {
+    assert.equal(T.entityChoices(states,type)[0].id,id);
+  }
+});
+
+check("entity shortcuts preserve network identity, connectivity and custom names", () => {
+  const id="camera.lab", states={[id]:{state:"unavailable",attributes:{friendly_name:"Lab <camera>"}}};
+  const mac="00:00:5e:00:53:04";
+  const n={id:"client",name:mac,mac,port:"5",link_type:"eth",status:"up",device_type:"camera",location:"Old room"};
+  const tree={id:"wan",children:[{id:"sw",rack_unit:1,children:[n]}]};
+  T.bindEntity(n,id,{});
+  assert.ok(!n.linkedEntity);
+  T.bindEntity(n,id,states);
+  assert.ok(n.linkedEntity===id && n.name===mac && n.port==="5" && n.status==="up");
+  for (const render of [T.renderRack,T.renderTopology]) {
+    const svg=render(tree,OPTS);
+    assert.ok(svg.includes("Lab &lt;camera&gt;") && !svg.includes("Old room"));
+    assert.ok(svg.includes('data-id="client" role="button"') && !svg.includes("<camera>"));
+    assert.ok(!render(tree,{...OPTS,tap_action:"none"}).includes('data-id="client" role="button"'));
+  }
+  const renamed={name:"Manual label",device_type:"camera"};
+  T.bindEntity(renamed,id,states);
+  assert.ok(!renamed.entityName && renamed.linkedEntity===id);
+  const incompatible={device_type:"vacuum"};
+  T.bindEntity(incompatible,id,states);
+  assert.ok(!incompatible.linkedEntity);
 });
 
 check("both host roles are available on servers without changing guest filters", () => {
