@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.45";
+const CARD_VERSION = "0.8.46";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -821,6 +821,7 @@ const ICONS = {
   phone: ["Telefon","Phone","M8 2h8q2 0 2 2v16q0 2-2 2H8q-2 0-2-2V4q0-2 2-2 M11 19h2"],
   tablet: ["Nettbrett","Tablet","M3 4h18v16H3z M17 4v16 M19 12h.1"],
   watch: ["Klokke","Watch","M8 6l1-4h6l1 4M8 18l1 4h6l1-4 M5 12a7 7 0 1 0 14 0 7 7 0 1 0-14 0 M12 8v4l3 1"],
+  smartwatch: ["Smartklokke","Smartwatch","M8 5l1-4h6l1 4M8 19l1 4h6l1-4 M8 5h8a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3ZM21 10v3 M8 12h2l1.5-3 2 6 1.5-3h1"],
   printer: ["Skriver","Printer","M6 8V2h12v6 M6 17H2V8h20v9h-4 M6 14h12v8H6z M17 11h1"],
   chip: ["Mikrokontroller","Microcontroller","M5 5h14v14H5z M9 9h6v6H9z M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3"],
   sensor: ["Sensor","Sensor","M10 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M7 7q-5 5 0 10m10-10q5 5 0 10M4 4q-7 8 0 16M20 4q7 8 0 16"],
@@ -845,7 +846,8 @@ const ICON_HINTS = [
   ["speaker", /speaker|soundbar|lydplanke|sonos|audiocast|homepod|google home|nest (?:mini|audio)|høyttaler/],
   ["tv", /\btv\b|television|chromecast|bravia|\b(?:smart|android|google|webos)tv\b|\b\d{2,3}(?:pus|oled)\d{3,4}(?:\/\d{2})?\b/],
   ["tablet", /tablet|ipad|nettbrett|wall ?display|smart ?mirror/],
-  ["watch", /\bwatch\b|smartwatch|galaxy watch/],
+  ["smartwatch", /\bsm\s*r940\b|\b(?:(?:smart|galaxy|apple|pixel)\s*watch|smart\s*klokke)(?=\b|\d)/],
+  ["watch", /\bwatch\b/],
   ["phone", /phone|mobil|\bpixel\b|smarttelefon/],
   ["laptop", /macbook|laptop|thinkpad|notebook/],
   ["printer", /printer|skriver|laserjet/],
@@ -929,7 +931,8 @@ const ENTITY_DOMAINS = {
   speaker:["media_player"], tv:["media_player"], sprinkler:["valve","switch"],
   sensor:["sensor","binary_sensor"], charger:["sensor","switch","number"],
   "heat-pump":["climate"],
-  phone:["device_tracker"], watch:["device_tracker"], tablet:["device_tracker","media_player"],
+  phone:["device_tracker"], watch:["device_tracker"], smartwatch:["device_tracker"],
+  tablet:["device_tracker","media_player"],
   laptop:["device_tracker"], desktop:["device_tracker"], printer:["sensor","binary_sensor"],
 };
 

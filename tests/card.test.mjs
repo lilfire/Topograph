@@ -168,7 +168,7 @@ check("icons use equipment roles and descriptive hints without guessing from a p
   ]) assert.equal(T.suggestedType(node), expected);
   const picker = T.iconPicker({name:"Camera",icon:"printer"},true);
   assert.ok(picker.includes("Følg enhetstype · Kamera") && picker.includes('aria-label="Skriver" checked'));
-  assert.equal((picker.match(/name="icon"/g)||[]).length,27);
+  assert.equal((picker.match(/name="icon"/g)||[]).length,(T.typePicker({},true).match(/<option /g)||[]).length);
 });
 
 check("TV names, model numbers and Android TV announcements outrank weak vendor hints", () => {
@@ -249,6 +249,27 @@ check("heat pumps have a selectable icon and climate link without guessing from 
   T.bindEntity(device,"climate.demo",states);
   assert.equal(device.entityName,"Lab heating");
   assert.ok(T.renderRack({id:"wan",children:[device]},OPTS).includes('data-icon="heat-pump"'));
+});
+
+check("smartwatch detection keeps ordinary watches and manual overrides separate", () => {
+  for (const name of ["SM-R940","sm_r940","Samsung SM-R940","Galaxy Watch6","AppleWatch","Pixel-Watch","Smartklokke"]) {
+    assert.equal(T.suggestedType({name}),"smartwatch");
+  }
+  assert.equal(T.suggestedType({model:"SM-R940"}),"smartwatch");
+  assert.equal(T.suggestedType({name:"SM-R9400"}),"unknown");
+  assert.equal(T.suggestedType({name:"Desk watch"}),"watch");
+  const device={id:"wearable",name:"SM-R940",port:"Lab",link_type:"wifi"};
+  assert.ok(T.typePicker(device,true).includes("Automatisk · Smartklokke"));
+  assert.ok(T.iconPicker(device,true).includes("Følg enhetstype · Smartklokke"));
+  const render=()=>T.renderRack({id:"wan",children:[device]},OPTS);
+  assert.ok(render().includes('data-icon="smartwatch"'));
+  const states={"device_tracker.demo":{},"sensor.demo":{}};
+  assert.deepEqual(Array.from(T.entityChoices(states,"smartwatch"),c=>c.id),["device_tracker.demo"]);
+  device.device_type="watch";
+  assert.equal(T.deviceType(device),"watch");
+  Object.assign(device,{device_type:"smartwatch",icon:"phone",name:"Example"});
+  assert.ok(T.typePicker(device,false).includes('value="smartwatch" selected>Smartwatch'));
+  assert.ok(render().includes('data-icon="phone"'));
 });
 
 check("every suggested category is selectable by name, including tablets", () => {

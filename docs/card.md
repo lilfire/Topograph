@@ -62,6 +62,8 @@ The Docker filter matches leaf devices whose MAC is `02:42` followed by the four
 
 ## Device types and icons
 
+**Smartwatch** has its own icon and supports a Home Assistant device tracker. Topograph suggests it for SM-R940 and names such as Galaxy Watch, Pixel Watch and Apple Watch. Existing manual **Watch** selections are preserved.
+
 Open **Edit rack → select a device → Device type**. **Automatic** shows the type suggested by the role, model, name, detected product and VM classification. You can select any suggested type by name, including **Tablet**, **Heat pump** and **Alarm**. The type appears in the device tooltip and the switch client list. It leaves the measured network role, VM filter and cabling unchanged.
 
 Topograph suggests **Alarm** and displays a shield for a **Verisure alarm panel** when a `cu2-` hostname matches a Securitas Direct or Verisure MAC vendor in the local registry. The original hostname remains in the tooltip. Custom names, types and icons take priority. For other panels, select **Alarm** manually.
@@ -133,7 +135,7 @@ In **Edit rack**, select a device, choose **Home Assistant entity** and save. Th
 | --- | --- |
 | Camera, light or robot vacuum | `camera`, `light` or `vacuum` respectively |
 | TV or speaker | `media_player` |
-| Phone, watch, laptop or desktop | `device_tracker` |
+| Phone, watch, smartwatch, laptop or desktop | `device_tracker` |
 | Tablet | `device_tracker`, `media_player` |
 | Sensor or printer | `sensor`, `binary_sensor` |
 | EV charger | `sensor`, `switch`, `number` |
