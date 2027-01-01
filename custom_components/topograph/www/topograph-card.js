@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.43";
+const CARD_VERSION = "0.8.44";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -1173,13 +1173,19 @@ function switchDetails(node, parent, nb, admin) {
 
 // Size trays from the physical U count. Extra cable spacing may enlarge the
 // chassis but should never turn a drive handle into a full-height grille.
-function driveLayout(count, units, width, height) {
+function driveColumns(count, units, requested) {
+  if (Number.isInteger(requested) && requested>0 && requested<=count &&
+      count%requested===0 && count/requested<=(units===1?1:units*2)) return requested;
+  return Math.ceil(count / Math.min(units, 4));
+}
+
+function driveLayout(count, units, width, height, requested) {
   if (count === 0) return [];
-  const gap = 5;
-  const columns = Math.ceil(count / Math.min(units, 4));
+  const columns = driveColumns(count,units,requested);
   const rows = Math.ceil(count / columns);
+  const gap = height/rows<28 || width/columns<40 ? 3 : 5;
   const w = Math.min(400, (width - (columns - 1) * gap) / columns);
-  const h = Math.min(104, (height - (rows - 1) * gap) / rows);
+  const h = Math.min(requested && columns>rows && w>=80 ? 230 : 104, (height - (rows - 1) * gap) / rows);
   const top = (height - rows * h - (rows - 1) * gap) / 2;
   return Array.from({length:count}, (_,i) => {
     const row = Math.floor(i / columns), col = i % columns;
@@ -1212,8 +1218,8 @@ function driveTray({x,y,w,h,number}, opts, serverId) {
     <title>${esc(title)}</title>
     <rect width="${w}" height="${h}" rx="4" fill="url(#tg-tray)" stroke="${selected ? "#6ce4ff" : "#080c10"}" stroke-width="2"/>
     <path d="M4 1h${w-8}" stroke="#586673"/>
-    <rect x="${ventX}" y="${ventY}" width="${w-ventX-(compact ? 4 : latch+4)}" height="${h-ventY-(compact?6:ventY)}"
-      rx="3" fill="url(#tg-vent)" stroke="#0c1015"/>
+    ${compact && h<33 ? "" : `<rect x="${ventX}" y="${ventY}" width="${w-ventX-(compact ? 4 : latch+4)}" height="${h-ventY-(compact?6:ventY)}"
+      rx="3" fill="url(#tg-vent)" stroke="#0c1015"/>`}
     <text x="${compact ? w/2 : ventX/2}" y="${compact ? 15 : h/2+font*.35}" text-anchor="middle"
       font-family="monospace" font-size="${font}" font-weight="600" fill="${id ? ink : "#d7e2ec"}">${tag}</text>
     ${showValue ? `<rect x="${ventX}" y="${h/2-11}" width="${w-ventX-latch-4}" height="22" rx="3" fill="#101a22"/>
@@ -1247,17 +1253,22 @@ function guestDetails(node, key, nb) {
   const t = (no,en) => nb ? no : en;
   const fields = [t("Navn","Name"),"Type","IP","Status","MAC"];
   const states = {up:t("Aktiv","Online"),down:t("Frakoblet","Offline"),warn:t("Sist sett","Last seen")};
-  const roles = hostInventory(node,nb).filter(r => key ? r.key === key : node[r.kind+"_display"] !== "hidden");
+  const visible = hostInventory(node,nb).filter(r => node[r.kind+"_display"] !== "hidden" && r.items.length);
+  const roles = visible.filter(r => !key || r.key===key);
   const rows = roles.flatMap(r => r.items.map(g => {
     const status = g.missing ? t("Ikke sett","Not seen") : seenLabel(g,nb) || states[g.status];
     const cells = [g.named ? g.label : "—",r.kind === "vm" ? "VM" : "Docker",addressLabel(g,nb),status,g.mac || g.id];
     return `<tr><td><i style="background:${r.color}"></i>${esc(cells[0])}</td>` +
       cells.slice(1).map(v => "<td>" + esc(v || "—") + "</td>").join("") + "</tr>";
   }));
-  const title = key === "docker_host" ? "Docker" : key === "vm_host" ? "VM" : t("Alle gjester","All guests");
+  const title = key === "docker_host" ? "Docker" : key === "vm_host" ? "VM" : t("VM-er og containere","VMs and containers");
   const search = t("Søk etter navn, IP eller MAC","Search by name, IP or MAC");
   return `<form method="dialog"><button>${t("Lukk","Close")}</button></form>
     <h3 id="tg-switch-title">${esc(node.name || node.ip || node.id)} · ${title}</h3>
+    ${visible.length>1 ? `<select data-group aria-label="${t("Vis gruppe","Show group")}">
+      <option value="">${t("Begge grupper","Both groups")}</option>
+      ${visible.map(r=>`<option value="${r.key}" ${key===r.key?"selected":""}>${r.kind==="vm"?"VM":"Docker"}</option>`).join("")}
+    </select>` : ""}
     <label class="tg-find"><input type="search" aria-label="${search}" placeholder="${search}" autofocus>
       <output aria-live="polite">${rows.length} / ${rows.length}</output></label>
     <div><table class="tg-inventory"><thead><tr>${fields.map(f=>`<th>${f}</th>`).join("")}</tr></thead>
@@ -1277,99 +1288,150 @@ function filterGuests(dialog, query) {
   dialog.querySelector("p").hidden = !!count;
 }
 
-// Keep the drive grid full width. Each active host role has one summary strip.
-const HOST_BADGE_WIDTH = 156;
-function hostLayout(node, opts, space, bays) {
-  const roles = hostInventory(node,opts.nb).map(r => ({...r, mode:node[r.kind+"_display"]}))
-    .filter(r => r.mode !== "hidden");
-  const badges = [], strips = [];
-  for (const r of roles) {
-    if ((node.size_u || 1) === 1 || !r.items.length || r.mode === "count") badges.push(r);
-    else strips.push(r);
-  }
-  // Keep every tray usable. Give each role one row before sharing spare space.
-  const reserve = bays ? Math.min(Math.floor(space*.48), Math.min(bays,node.size_u || 1,4)*40) : 12;
-  const budget = space-reserve;
-  const cap = Math.floor(budget/Math.max(1,strips.length));
-  let height = 0;
-  for (const r of strips) {
-    r.details = r.mode === "details";
-    r.columns = r.details && cap < 40 ? 2 : 3;
-    r.step = Math.min(cap, r.details ? 48 : r.mode==="names" ? 32 : 42);
-    r.rows = 1;
-    height += r.step;
-  }
-  for (let added = true; added;) {
-    added = false;
-    for (const r of strips) {
-      if ((r.details || r.mode === "names") && r.rows*r.columns < r.items.length && height+r.step <= budget) {
-        height += r.step;
-        r.rows++;
-        added = true;
-      }
-    }
-  }
-  return {roles:[...badges,...strips], badgeCount:badges.length, height};
+// Small local service illustrations. Unrecognised names get a stable monogram.
+const SERVICE_ART = [
+  [/home[ -]?assistant|^hass(io)?$/, "#25bdee", '<path d="M2 11 12 1l10 10v11H2Z"/><path d="M12 22V8m0 9-5-4m5 1 5-4" stroke="white" stroke-width="1.6"/><g fill="white"><circle cx="7" cy="13" r="1.7"/><circle cx="17" cy="10" r="1.7"/><circle cx="12" cy="8" r="1.7"/></g>'],
+  [/sonarr/, "#14c6fb", '<circle cx="12" cy="12" r="11" fill="#e5ecf3"/><path d="M4 4Q12 12 20 4Q12 12 20 20Q12 12 4 20Q12 12 4 4" fill="#233144" stroke="#233144" stroke-width="3"/><circle cx="12" cy="12" r="3.2"/>'],
+  [/radarr|plex|jellyfin|emby/, "#ffc442", '<path d="M4 3Q4 0 7 2L22 11Q24 12 22 13L7 22Q4 24 4 21Z" opacity=".24"/><path d="M8 6 19 12 8 18Z"/>'],
+  [/listenarr|audiobookshelf|lidarr|music|airsonic/, "#389dfc", '<path d="M3 15v-3a9 9 0 0 1 18 0v3" fill="none" stroke="currentColor" stroke-width="2.5"/><rect x="1" y="12" width="5" height="9" rx="2"/><rect x="18" y="12" width="5" height="9" rx="2"/><path d="M7 11l4.5 2v9L7 20zm10 0-4.5 2v9l4.5-2z" opacity=".75"/>'],
+  [/adguard|pihole|pi-hole|firewall|guard/, "#75cd8b", '<path d="M12 1 22 5q0 12-10 18Q2 17 2 5z"/><path d="m6 11 5 5 8-9" fill="none" stroke="#163d34" stroke-width="2"/>'],
+  [/cloudflare|cloudflared/, "#ff9b36", '<path d="M2 15a5 5 0 0 1 4-5 7 7 0 0 1 13 2q4 0 4 5H1z"/><path d="M1 15h14l-2-2" stroke="white" fill="none"/>'],
+  [/rclone|nextcloud|syncthing|sync|backup/, "#42b6ff", '<path d="M5 18a4 4 0 0 1-1-8 7 7 0 0 1 14 0 4 4 0 0 1 0 8" stroke="currentColor" fill="none" stroke-width="2"/><path d="M6 15l4-5 4 5h-3v6H9v-6zm9-3h2v6h2l-3 4-3-4h2z"/>'],
+  [/postgres|maria|sql|redis|influx|mongo|databas/, "#69afff", '<ellipse cx="12" cy="5" rx="9" ry="4"/><path d="M3 8Q12 14 21 8v5q-9 6-18 0zm0 7q9 6 18 0v5q-9 6-18 0z"/>'],
+  [/grafana|prometheus|monitor|metrics|stat[s]?$/,"#ff9464",'<path d="M2 20V9h4v11zm6 0V4h4v16zm6 0v-7h3v7zm5 0V1h3v19z"/>'],
+  [/unraid/, "#ff693f", '<path d="M2 10v5m4-2v5m4-4v6m4-15v6m4-8v6m4-2v5" stroke="currentColor" stroke-width="2"/>'],
+  [/openmediavault|^omv|storage|^nas/, "#65bdf9", '<rect x="2" y="2" width="20" height="20" rx="3"/><path d="M5 7h14M5 12h14M5 17h14" stroke="#fff" stroke-width="4"/><path d="M6 7h2m-2 5h2m-2 5h2" stroke="currentColor" stroke-width="2"/>'],
+  [/portainer|docker/, "#4ebaf1", '<path d="m2 6 10-5 10 5-10 5zm0 2 9 5v10l-9-5zm20 0-9 5v10l9-5z"/>'],
+  [/frigate|camera/, "#61d5c9", '<path d="M1 4h15v16H1zm16 6 6-5v14l-6-5z"/><circle cx="8.5" cy="12" r="4" fill="#142733"/>'],
+  [/wordpress/, "#3babe6", '<circle cx="12" cy="12" r="11"/><text x="12" y="18" font-size="18" text-anchor="middle" font-family="serif" fill="white">W</text>'],
+  [/nginx|apache|website|^web|[- ]web$/, "#55d4bd", '<g fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="5" ry="10"/><path d="M2 12h20M4 6h16M4 18h16"/></g>'],
+];
+
+function serviceArt(g, x, y, size) {
+  const name = g.label.toLowerCase().replaceAll("_","-");
+  const match = SERVICE_ART.find(([re]) => re.test(name));
+  const ink = match?.[1] || DEVICE_PALETTE[_hash(name) % DEVICE_PALETTE.length];
+  const key = iconKey(g.icon);
+  const letter = esc(Array.from(g.label)[0]?.toUpperCase() || "?");
+  const art = key ? iconPath(key,0,0,ink) : match?.[2] ||
+    `<rect x="1" y="1" width="22" height="22" rx="6" opacity=".16"/>
+      <text x="12" y="17" text-anchor="middle" font-size="14" font-weight="600">${letter}</text>`;
+  return `<g transform="translate(${x} ${y}) scale(${size/24})" color="${ink}" fill="${ink}">${art}</g>`;
 }
 
-function hostPanel(layout, w, h, compact, opts) {
-  const {roles, badgeCount} = layout;
+// Guest panels and drive trays share one rectangle inside the rack ears.
+function serverLayout(node, opts, w, h, bays) {
+  const units = node.size_u || 1, compact = units === 1;
+  const roles = hostInventory(node,opts.nb).map(r => ({...r, mode:node[r.kind+"_display"]}))
+    .filter(r => r.mode !== "hidden");
+  const panels = roles.filter(r => !compact && r.items.length && r.mode !== "count");
+  const x = compact ? 334 : 48, y = compact ? 10 : h<200 ? 48 : 58;
+  const area = {x,y,w:w-x-48,h:h-y-10};
+  const drives = {...area}, guests = {...area};
+  const columns = driveColumns(bays,units,node.drive_columns);
+  const rows = bays ? Math.ceil(bays/columns) : 0;
+  const position = node.guest_position || (columns <= 2 || area.h<155 ? "right" : "below");
+  if (panels.length && bays) {
+    const minHeight = rows*24-4;
+    const gap = area.h<155 ? 8 : 14;
+    if (position === "left" || position === "right" || area.h-minHeight-gap < panels.length*31) {
+      drives.w = Math.max(330,Math.min(440,columns*154),columns*26);
+      guests.w -= drives.w+gap;
+      if (position==="left") drives.x += guests.w+gap;
+      else guests.x += drives.w+gap;
+    } else {
+      drives.h = Math.max(minHeight,Math.min(rows*99,Math.round((area.h-gap)*.55)));
+      guests.h -= drives.h+gap;
+      if (position==="above") drives.y += guests.h+gap;
+      else guests.y += drives.h+gap;
+    }
+  }
+  if (panels.length) {
+    const gap = guests.h<120 ? 4 : 8;
+    const available = guests.h-gap*(panels.length-1);
+    // A small VM group should not reserve half the face when Docker has many entries.
+    const weights = panels.map(r=>Math.sqrt(Math.ceil(r.items.length/Math.max(1,Math.floor(guests.w/110)))));
+    const share = Math.min(.67,Math.max(.33,weights[0]/(weights[0]+(weights[1]||0))));
+    const first = panels.length===1 ? available : available<110 ? Math.floor(available/2) : Math.round(available*share);
+    panels.forEach((r,i) => {
+      r.area = {...guests,y:guests.y+(i ? first+gap : 0),h:i ? available-first : first};
+    });
+  }
+  return {roles,drives: bays || !panels.length ? drives : null, columns, mid:compact?h/2:y/2};
+}
+
+function servicePanel(role, opts) {
+  const {x,y,w,h} = role.area;
+  const {items,mode,color} = role;
+  const icons = (!mode || mode==="icons") && h>=67;
+  const details = mode==="details" || (!mode && !icons && h>=44);
+  const large = mode==="icons" && icons;
+  const cols = Math.min(items.length, Math.max(2, Math.floor((w-6)/(large ? 135 : icons ? 105 : details ? 174 : 150))));
+  const rows = Math.min(Math.ceil(items.length/cols),Math.max(1,Math.floor(h/(large ? 108 : icons ? 85 : details ? 48 : 32))));
+  const more = items.length>cols*rows ? items.length-cols*rows+1 : 0;
+  const count = Math.min(items.length,cols*rows);
+  const stepX = (w-6)/cols, stepY = h/rows;
+  const tiles = Array.from({length:count}, (_,i)=>{
+    const last = more && i===count-1;
+    const g = items[i];
+    const ip = g.missing ? (opts.nb?"Ikke sett":"Not seen") : g.ip;
+    const hint = [...new Set([g.label,ip,g.mac].filter(Boolean))].join(" · ");
+    const width = stepX-6, height = stepY-6;
+    const mid = height/2;
+    const showIp = ip && ip!==g.label && (details ? height>=34 : icons && height>=143 && width>140);
+    const size = icons ? Math.min(108,width*.56,height-(showIp?64:42)) : Math.min(24,height-4);
+    const cx = width/2;
+    const labelX = icons ? cx : size+16;
+    const labelY = icons ? mid+size/2+(showIp?1:10) : mid+(showIp?-2:5);
+    const labelW = width-(icons ? 10 : labelX+20);
+    const font = icons && height>140 ? 17 : 14;
+    const limit = Math.max(5,Math.floor(labelW/(font*.56)));
+    const label = clipped(g.label,limit);
+    const status = g.missing ? STATUS_COLOR.stale : STATUS_COLOR[g.status] || STATUS_FALLBACK;
+    const content = last
+      ? `<text x="${cx}" y="${mid+6}" text-anchor="middle" font-size="${icons?20:15}" font-weight="600" fill="${color}">+${more}</text>`
+      : `<title>${esc(hint)}</title>
+        ${serviceArt(g,icons?cx-size/2:7,mid-size/2-(icons?(showIp?19:11):0),size)}
+        <svg x="${icons?5:labelX}" width="${labelW}" height="${height}" text-anchor="${icons?"middle":"start"}" fill="#e1ebf4" overflow="hidden">
+          <text x="${icons?labelW/2:0}" y="${labelY}" font-size="${font}" font-weight="500">${label}</text>
+          ${showIp ? `<text x="${icons?labelW/2:0}" y="${labelY+16}" font-family="monospace" font-size="13" fill="#adc1cf">${clipped(ip,Math.floor(labelW/8))}</text>` : ""}
+        </svg>
+        <circle cx="${width-10}" cy="${icons?11:mid}" r="3.6" fill="${status}"/>`;
+    return `<svg x="${9+(i%cols)*stepX}" y="${3+Math.floor(i/cols)*stepY}" width="${width}" height="${height}" overflow="hidden">
+      <rect x=".5" y=".5" width="${width-1}" height="${height-1}" rx="6" fill="${last?"#16212b":"#1d2935"}" stroke="${last?color:"#32414f"}" stroke-opacity="${last ? .5 : 1}"/>
+      ${content}</svg>`;
+  }).join("");
+  return `<g data-panel="${role.kind}" transform="translate(${x} ${y})">
+    <rect width="${w}" height="${h}" rx="6" fill="#101820"/>
+    <rect x="1" y="4" width="3" height="${h-8}" rx="1.5" fill="${color}"/>${tiles}</g>`;
+}
+
+function hostPanel(roles, w, mid, compact, opts) {
   const enabled = !opts.edit && opts.tap_action !== "none";
-  const action = title => enabled ? ` role="button" tabindex="0" aria-haspopup="dialog" aria-label="${esc(title)}"` : "";
-  const total = roles.reduce((sum,r) => sum+r.items.length,0);
-  const all = (opts.nb ? "Vis alle " : "View all ") + total;
-  const overview = layout.height ? `<g data-host-list="" transform="translate(${w-176} ${h<200?9:14})"${action(all)}>
-    <rect width="128" height="30" rx="6" fill="#131d27" stroke="#445363"/>
-    <text x="${enabled?56:64}" y="20" font-size="14" font-weight="600" text-anchor="middle" fill="#d1e6f5">${enabled ? all : total+" "+(opts.nb ? (total===1?"gjest":"gjester") : (total===1?"guest":"guests"))}</text>
-    ${enabled ? '<path d="M108 11l4 4-4 4" stroke="#97cbe4" stroke-width="2" fill="none"/>' : ""}
-  </g>` : "";
-  let top = h-6-layout.height;
-  const strips = roles.map((r,i) => {
-    const width = r.rows ? w-96 : compact ? 106 : HOST_BADGE_WIDTH;
-    const height = r.rows ? r.rows*r.step-4 : compact ? 21 : 30;
-    const x = r.rows ? 48 : compact ? 215 : w-48-(layout.height?138:0)-(badgeCount-i)*(width+10)+10;
-    const y = r.rows ? top : compact ? h/2-10+(i-(roles.length-1)/2)*25 : h<200?9:14;
-    if (r.rows) top += height+4;
+  return roles.map((r,i) => {
+    const width = compact ? 106 : 174;
+    const x = compact ? 215 : w-48-(roles.length-i)*(width+10)+10;
+    const y = compact ? mid-10+(i-(roles.length-1)/2)*25 : mid-16;
     const label = opts.nb ? r.nb : r.en;
     const title = label+" · "+r.items.length;
     const icon = r.kind === "docker" ? "M1 6l8-4 8 4-8 4zM1 6v9l8 4 8-4V6M9 10v9" :
       "M1 3h16v11H1zM9 14v4M5 18h8";
     const ink = r.items.length ? r.color : "#abb9c6";
-    const mid = height/2;
     const button = enabled && r.items.length > 0;
-    let preview = "";
-    if (r.rows) {
-      const shown = r.items.slice(0,r.columns*r.rows);
-      const more = r.items.length-shown.length;
-      const span = (width-174-84)/Math.min(r.columns,shown.length);
-      preview = shown.map((g,j) => {
-        const ip = g.missing ? (opts.nb ? "Ikke sett" : "Not seen") : g.ip;
-        const tip = [...new Set([g.label,ip,g.mac].filter(Boolean))].join(" · ");
-        const center = (r.step-4)/2;
-        const showIp = r.details && ip && ip!==g.label;
-        const inline = showIp && r.columns === 2;
-        return `<svg x="${174+(j%r.columns)*span}" y="${Math.floor(j/r.columns)*r.step}" width="${span}" height="${r.step-4}" overflow="hidden">
-          <title>${esc(tip)}</title>
-          <path d="M1 5V${r.step-9}" stroke="#344352"/>
-          <text x="14" y="${center+(showIp&&!inline?-2:5)}" fill="${g.missing?"#97a6b5":"#e0e9f2"}">${clipped(g.label,Math.floor((span-(inline?160:24))/8))}</text>
-          ${showIp ? `<text x="${inline?span-130:14}" y="${center+(inline?5:14)}" font-size="13" font-family="monospace" fill="#a6bbce">${clipped(ip,inline?15:18)}</text>` : ""}
-        </svg>`;
-      }).join("");
-      if (more) preview += `<text x="${width-32}" y="${mid+5}" text-anchor="end" fill="${ink}">+${more}</text>`;
-    }
-    return `<g data-host="${r.key}" transform="translate(${x} ${y})"${button ? action(title) : ""}>
+    return `<g data-host="${r.key}" font-family="Arial,sans-serif"${button ? ` role="button" tabindex="0" aria-haspopup="dialog" aria-label="${title}"` : ""}>
       <title>${title}</title>
-      <rect width="${width}" height="${height}" rx="5" fill="#121b25" stroke="#394654"/>
-      ${compact?"":`<path transform="translate(11 ${mid-10})" d="${icon}" fill="none" stroke="${ink}" stroke-linejoin="round" stroke-width="1.6"/>`}
-      <g font-size="${compact?11:14}" font-weight="600" fill="${ink}">
-        <text x="${compact?7:38}" y="${mid+(compact?4:5)}">${label}</text>
-        <text x="${r.rows ? 155 : width-(compact?7:12)}" y="${mid+(compact?4:5)}" text-anchor="end">${r.items.length}</text>
+      <g transform="translate(${x} ${y})">
+        <rect width="${width}" height="${compact?21:32}" rx="6" fill="#121b25" stroke="${ink}" stroke-opacity=".38"/>
+        ${compact?"":`<path transform="translate(10 6)" d="${icon}" fill="none" stroke="${ink}" stroke-linejoin="round" stroke-width="1.6"/>`}
+        <g font-size="${compact?11:14}" font-weight="600" fill="${ink}">
+          <text x="${compact?7:37}" y="${compact?15:21}">${label}</text>
+          <text x="${width-(compact?7:button?24:12)}" y="${compact?15:21}" text-anchor="end">${r.items.length}</text>
+        </g>
+        ${button && !compact?`<path d="M159 12l4 4-4 4" fill="none" stroke="${ink}" stroke-width="1.5"/>`:""}
       </g>
-      ${preview}
-      ${r.rows && button ? `<path d="M${width-18} ${mid-4}l4 4-4 4" fill="none" stroke="${ink}" stroke-width="1.6"/>` : ""}
+      ${r.area ? servicePanel(r,opts) : ""}
     </g>`;
   }).join("");
-  return `<g font-family="Arial,sans-serif" font-size="15">${overview}${strips}</g>`;
 }
 
 function serverFace(box, opts, detail, color) {
@@ -1380,17 +1442,11 @@ function serverFace(box, opts, detail, color) {
   const bays = Number.isInteger(node.drive_bays) && node.drive_bays >= 0 && node.drive_bays <= 16
     ? node.drive_bays : 8;
   const compact = units === 1;
-  const trayX = compact ? 334 : 48;
-  const trayY = compact ? 10 : h<200 ? 48 : 58;
-  const mid = compact ? h/2 : trayY/2;
-  const layout = hostLayout(node,opts,h-trayY-10,bays);
-  const trayHeight = h-trayY-10-layout.height;
-  const html = hostPanel(layout,w,h,compact,opts);
-  const trays = bays ? driveLayout(bays,units,w-trayX-48,trayHeight)
+  const {roles,drives,columns,mid} = serverLayout(node,opts,w,h,bays);
+  const html = hostPanel(roles,w,mid,compact,opts);
+  const trays = drives ? driveLayout(bays,units,drives.w,drives.h,columns)
     .map(slot => driveTray(slot,opts,node.id)).join("") : "";
-  const caption = opts.nb ? (bays === 1 ? "diskplass" : "diskplasser") : (bays === 1 ? "drive bay" : "drive bays");
-  const specX = w-48-(layout.height ? 150 : 0)-layout.badgeCount*(HOST_BADGE_WIDTH+10);
-  const labelWidth = compact ? (layout.badgeCount ? 126 : 240) : specX-230;
+  const labelWidth = compact ? (roles.length ? 126 : 240) : w-144-roles.length*184;
   const ears = [0,1].map(side => {
     const x = side ? w - 18 : 18;
     return `<g transform="translate(${x} 0)">
@@ -1399,14 +1455,11 @@ function serverFace(box, opts, detail, color) {
       ${box.cableSides?.has(side) ? `<rect x="-9" y="${h/2-8}" width="18" height="16" rx="2" stroke="${color}" stroke-width="2" fill="#0a1017"/>` : ""}
     </g>`;
   }).join("");
-  const grilleX = compact ? trayX-4 : 42;
   return `<svg class="tg-server" y="${box.y + inset}" width="${w}" height="${h}" overflow="hidden">
     <rect x="1" y="1" width="${w-2}" height="${h-2}" rx="5" fill="${finish || "url(#tg-dark)"}" stroke="${color}" stroke-opacity=".65" stroke-width="1.5" stroke-dasharray="${box.suggested ? "6 4" : "none"}"/>
     ${ears}
-    <rect x="${grilleX}" y="${trayY-4}" width="${w-grilleX-42}" height="${trayHeight+8}" rx="4" fill="url(#tg-mesh)" stroke="#414b55"/>
-    <g transform="translate(${trayX} ${trayY})">${trays}</g>
-    ${!compact ? `<text x="${specX}" y="${mid+5}" text-anchor="end" font-family="Arial,sans-serif" font-size="14"
-       fill="${faceInk(finish) || "#aec1d3"}">${units}U${bays ? ` · ${bays} ${caption}` : ""}</text>` : ""}
+    ${drives ? `<rect x="${drives.x-4}" y="${drives.y-4}" width="${drives.w+8}" height="${drives.h+8}" rx="4" fill="url(#tg-mesh)" stroke="#414b55"/>
+    <g transform="translate(${drives.x} ${drives.y})">${trays}</g>` : ""}
     ${rackIcon(node, 49, mid - 12, faceInk(finish), opts)}
     ${rackLabels(node, 84, mid, labelWidth, opts, false, detail, true)}
     ${html}
@@ -2111,7 +2164,7 @@ const STYLES = `
   .tg-reservation { cursor:pointer; }
   .tg-reservation:hover rect, .tg-reservation:focus-visible rect { stroke:#ffe1a1; stroke-width:2; }
   .tg-rackdev:hover rect:first-of-type { filter: brightness(1.2); }
-  :is([data-host],[data-host-list])[role=button]:is(:hover,:focus-visible) rect { stroke:#95cfff; }
+  [data-host][role=button]:is(:hover,:focus-visible) > g > rect:first-child { stroke:#95cfff; }
   .tg-edit .tg-node, .tg-edit .tg-rackdev { cursor: grab; }
   .tg-edit .tg-node:active, .tg-edit .tg-rackdev:active { cursor: grabbing; }
   .tg-node, .tg-bundle { cursor: pointer; }
@@ -2355,11 +2408,19 @@ class TopographCard extends HTMLElement {
     if (this._config.tap_action !== "none") {
       const item = flatten(this._visibleTree, true).find(e => e.node.id === id);
       const entityId = slot ? this._bayLinks?.[id]?.[slot] : item?.node.linkedEntity;
-      const host = ev.target.closest("[data-host][role=button],[data-host-list][role=button]");
+      const host = ev.target.closest("[data-host][role=button]");
       if (host && item) {
         const dialog = this.shadowRoot.querySelector("dialog");
-        dialog.innerHTML = guestDetails(item.node, host.dataset.host, this._nb());
-        dialog.querySelector("input").oninput = ev => filterGuests(dialog,ev.target.value);
+        const show = (key,query="") => {
+          dialog.innerHTML = guestDetails(item.node,key,this._nb());
+          const search = dialog.querySelector("input");
+          search.value = query;
+          search.oninput = () => filterGuests(dialog,search.value);
+          if (query) filterGuests(dialog,query);
+          const group = dialog.querySelector("[data-group]");
+          if (group) group.onchange = () => { show(group.value,search.value); dialog.querySelector("[data-group]").focus(); };
+        };
+        show(host.dataset.host);
         dialog.showModal();
       } else if (item?.node.role === "Switch") {
         const dialog = this.shadowRoot.querySelector("dialog");
@@ -2521,9 +2582,21 @@ class TopographCard extends HTMLElement {
       <label>${t("Diskplasser på fronten","Front drive bays")}<input name="drive_bays" type="number" min="0" max="16" placeholder="8" value="${n.drive_bays ?? ""}"/>
         <small>${t("Velg 0 for en front uten diskskuffer. Tomt felt gir 8.","Enter 0 for a front without drive trays. Leave blank for 8.")}</small>
       </label>
+      <label>${t("Diskoppsett · kolonner × rader","Drive layout · columns × rows")}
+        <select name="drive_columns"></select>
+      </label>
+      <label>${t("Plassering av VM-er og containere","VM and container placement")}
+        <select name="guest_position">
+          ${[["",t("Automatisk","Automatic")],["left",t("Til venstre for diskene","Left of drives")],
+             ["right",t("Til høyre for diskene","Right of drives")],["above",t("Over diskene","Above drives")],
+             ["below",t("Under diskene","Below drives")]].map(([value,label]) =>
+            `<option value="${value}" ${n.guest_position===value?"selected":""}>${label}</option>`).join("")}
+        </select>
+      </label>
       ${HOST_ROLES.map(({kind}) => `<label>${kind==="vm" ? t("VM-er på fronten","VMs on front") : t("Docker på fronten","Docker on front")}
         <select name="${kind}_display">
-          ${[["",t("Automatisk · kort oversikt","Auto · short preview")],
+          ${[["",t("Automatisk","Automatic")],
+             ["icons",t("Store ikoner","Large icons")],
              ["count",t("Bare antall","Count only")],
              ["names",t("Flere navn","More names")],
              ["details",t("Navn og IP-adresser","Names and IP addresses")],
@@ -2573,7 +2646,8 @@ class TopographCard extends HTMLElement {
     forget.hidden = !this._canForget(n);
     forget.onclick = () => this._forgetDevice(n,form);
     const {finish, paint, vm, kind, unit, count, port, device_type: type} = form.elements;
-    const {drive_bays: bays, location: room} = form.elements;
+    const {drive_bays:bays, drive_columns:columns, guest_position:position, location:room, size} = form.elements;
+    let preferredColumns = n.drive_columns || "";
     const ssh = form.querySelector(".tg-ssh");
     const login = ssh && setupDockerLogin(ssh,this._hass,n,this._config.entry_id,t);
     if (ssh) ssh.onclick = async ev => {
@@ -2690,18 +2764,37 @@ class TopographCard extends HTMLElement {
       show(form.querySelector(".tg-finish"), fields.color);
       show(form.querySelector(".tg-hosts"), fields.hosts);
       let hostVisible = false;
+      let hasPanel = false;
       for (const {kind,key} of HOST_ROLES) {
         const select = form.elements[kind+"_display"];
         const active = fields.bays && (form.elements[key].checked || (kind==="vm" && n.autoHost));
         show(select.parentElement,active);
         select.disabled = !active;
         hostVisible ||= active;
+        hasPanel ||= active && !["count","hidden"].includes(select.value);
       }
       show(form.querySelector("[data-host-hint]"),hostVisible);
       const autoHostHint = form.querySelector("[data-auto-host]");
       if (autoHostHint) show(autoHostHint,fields.hosts && !form.elements.vm_host.checked);
       form.guests.update(fields.hosts);
       const slots = bays.value === "" ? 8 : bays.valueAsNumber;
+      const units = size.validity.valid ? size.valueAsNumber : n.size_u || 1;
+      const grid = fields.bays && bays.validity.valid && slots>0;
+      if (grid && columns.dataset.grid !== slots+"-"+units) {
+        columns.dataset.grid = slots+"-"+units;
+        const auto = driveColumns(slots,units);
+        const layouts = Array.from({length:slots},(_,i)=>i+1).filter(c=>driveColumns(slots,units,c)===c && slots%c===0);
+        columns.innerHTML = `<option value="">${t("Automatisk","Automatic")} · ${auto} × ${Math.ceil(slots/auto)}</option>` +
+          layouts.map(c=>`<option value="${c}">${c} × ${slots/c}</option>`).join("");
+        columns.value = layouts.includes(+preferredColumns) ? preferredColumns : "";
+      }
+      columns.disabled = !grid || units===1 || slots===1;
+      show(columns.parentElement,!columns.disabled);
+      position.disabled = !grid || !hasPanel || units===1;
+      show(position.parentElement,!position.disabled);
+      const slotGrid = form.querySelector("[data-slots]");
+      const across = driveColumns(slots,units,+columns.value);
+      slotGrid.style.gridTemplateColumns = grid && across<=6 ? `repeat(${across},minmax(0,1fr))` : "";
       form.bayEditor.setCount(fields.bays && this._bayLinks && bays.validity.valid ? slots : 0);
       updateEntities(fields);
       show(form.querySelector(".tg-route"), !manual);
@@ -2721,7 +2814,9 @@ class TopographCard extends HTMLElement {
       const details = form.querySelector('[data-guests="'+ev.target.name.split("_")[0]+'"]');
       if (details && ev.target.checked) details.open = true;
     };
-    for (const input of [room,bays,count]) input.oninput = update;
+    for (const input of [room,bays,count,size]) input.oninput = update;
+    columns.onchange = () => { preferredColumns = columns.value; update(); };
+    position.onchange = update;
     for (const {kind} of HOST_ROLES) form.elements[kind+"_display"].onchange = update;
     form.elements.namedItem("name").oninput = update;
     form.querySelector("[data-mount]").onclick = () => {
@@ -2774,6 +2869,10 @@ class TopographCard extends HTMLElement {
     if (f.drive_bays !== undefined) {
       const bays = f.drive_bays === "" ? null : Number(f.drive_bays);
       if (bays !== (n.drive_bays ?? null)) patch.drive_bays = bays;
+      if (f.drive_columns !== undefined && (+f.drive_columns || null) !== (n.drive_columns ?? null))
+        patch.drive_columns = +f.drive_columns || null;
+      if (f.guest_position !== undefined && f.guest_position !== (n.guest_position || ""))
+        patch.guest_position = f.guest_position || null;
       const edits = ev.target.bayEditor.changes();
       if (Object.keys(edits).length) patch.bay_links = edits;
     }
@@ -3065,7 +3164,12 @@ class TopographCard extends HTMLElement {
           draft[kind+"_display"] = fields[kind+"_display"].value || null;
         }
         if (!fields.location.disabled) draft.location = fields.location.value.trim();
-        if (!fields.drive_bays.disabled) draft.drive_bays = fields.drive_bays.value === "" ? null : fields.drive_bays.valueAsNumber;
+        if (!fields.drive_bays.disabled) {
+          draft.drive_bays = fields.drive_bays.value === "" ? null : fields.drive_bays.valueAsNumber;
+          draft.drive_columns = +fields.drive_columns.value || null;
+          draft.guest_position = fields.guest_position.value || null;
+          if (fields.size.validity.valid) draft.size_u = fields.size.valueAsNumber;
+        }
         if (!fields.count.disabled) draft.port_count = +fields.count.value || null;
       }
     }

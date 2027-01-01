@@ -109,15 +109,17 @@ To pause polling, disable the Docker host role. To revoke access, remove that pu
 
 To move a manual assignment, uncheck it on the old host and save before selecting the new host. Disabling a role suspends its assignments and keeps them for later. The measured port stays intact. Enable **Show virtual machines (VMs)** or **Show likely Docker containers** to see the corresponding virtual links. Assignments require the Topograph WebSocket subscription.
 
-In **Edit rack**, select a mounted server and choose **VMs on front** and **Docker on front** independently under **Rack position**. Choose a short preview (default), counts only, more names, names and IP addresses, or hide a group on this server. These settings leave guest assignments and the card's separate visibility filters unchanged.
+In **Edit rack**, select a mounted server and choose **VMs on front** and **Docker on front** independently under **Rack position**. Choose **Automatic**, **Large icons**, **Count only**, **More names**, **Names and IP addresses**, or **Hide on front**. These settings leave guest assignments and the card's visibility filters unchanged.
 
-A 1U front shows counts for visible roles. Taller servers show guest rows below the drive bays, fitting as many entries as space permits. Purple marks VMs and blue marks Docker containers. A plus sign shows how many more entries are available. Outside edit mode, select a counter or row to search that group by name, IP or MAC. **View all** combines the groups shown on the front. Unnamed guests use their IP when available.
+A 1U front shows counts for visible roles. On taller servers, **VM and container placement** lets you put services beside, above or below the drives. Automatic placement favours a side panel for narrow drive banks. If there is too little height for stacked panels, the card uses a side panel. Set the drive count to **0** to use the entire front for services.
+
+Service tiles use local illustrations for common names and a coloured initial for other names. An assigned device icon takes priority. The status dot reflects the latest network observation. It does not measure application health. Purple marks VMs and blue marks Docker containers. A plus sign shows how many more entries are available. Outside edit mode, select a group or its counter to search by name, IP or MAC. Choose **Both groups** in the dialog for a combined search.
 
 ### Link entities to drive bays
 
 The port and drive counts control the drawing only. Rack position and height appear once a device is placed in the rack.
 
-Each server tray is numbered from left to right, starting at the top. The layout uses up to four rows according to the server height. For example, a 4U server with eight bays shows two columns and four rows. The numbers identify positions in the drawing. They do not indicate installed disks, health or the controller's slot numbering.
+Choose **Drive layout** in columns × rows. For example, four bays on a 4U server support 1 × 4, 2 × 2 and 4 × 1. Automatic layout uses up to four rows according to server height. Trays are numbered from left to right, starting at the top. Changing the layout keeps each entity linked to its numbered slot. The numbers identify positions in the drawing. They do not indicate installed disks, health or the controller's slot numbering.
 
 In **Edit rack**, tap a tray or select its number in the server editor. Choose any readable Home Assistant entity for that slot, such as a temperature sensor, and save. Underlined numbers have links. Choose **No link** to remove one. The association follows the server and slot number through moves and height changes. Reducing the tray count hides higher slots and preserves their links. Recheck the assignments after physically moving drives.
 

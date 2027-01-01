@@ -18,7 +18,7 @@ const cardPath = path.join(
 const src = readFileSync(cardPath, "utf8");
 const patched =
   src +
-  "\n;globalThis.__tg = { mapSummary, renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails, guestDetails, filterGuests, visibleTree, hiddenReservations, editorFields, suggestedType, deviceType, typePicker, iconPicker, driveLayout, entityChoices, entityOptions, bindEntity, TopographCard, DEFAULTS };";
+  "\n;globalThis.__tg = { serverLayout, mapSummary, renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails, guestDetails, filterGuests, visibleTree, hiddenReservations, editorFields, suggestedType, deviceType, typePicker, iconPicker, driveLayout, entityChoices, entityOptions, bindEntity, TopographCard, DEFAULTS };";
 
 const sandbox = {
   HTMLElement: class {},
@@ -344,7 +344,7 @@ check("4U storage shows two columns of four numbered trays and reflects edits", 
   for (const count of [8,1,7,12,16]) {
     storage.drive_bays=count;
     const html=render();
-    assert.ok(html.includes(`4U · ${count} ${count===1?"diskplass":"diskplasser"}<`));
+    assert.ok(!html.includes("4U ·") && !html.includes("diskplasser"));
     assert.equal((html.match(/data-bay=/g)||[]).length,count);
     for (let i=1;i<=count;i++) assert.ok(html.includes(`>${String(i).padStart(2,"0")}</text>`));
   }
@@ -1000,7 +1000,7 @@ check("rack host lists assigned and detected guests even with both filters off",
   assert.ok(svg.includes("Gallery") && svg.includes("Compute") && svg.includes("Lab &lt;VM&gt;"));
   assert.ok(svg.includes("192.0.2.40") && svg.includes("192.0.2.41"));
   assert.ok(!svg.includes('data-id="vm"') && !svg.includes('data-id="app"') && !svg.includes("<VM>"));
-  assert.ok(svg.includes('data-host-list=""') && tagsBalanced(svg,"svg"));
+  assert.ok(svg.includes('data-panel="vm"') && tagsBalanced(svg,"svg"));
   assert.ok(!T.renderRack(view.tree,{...opts,tap_action:"none"}).includes('aria-haspopup="dialog"'));
   assert.equal(JSON.stringify(tree),before);
 });
@@ -1028,15 +1028,16 @@ check("uneven inventories have separate previews and independent counts", () => 
   const render=()=>T.renderRack({id:"wan",children:[server]},{...OPTS,rack_units:4});
   const svg=render();
   assert.ok(svg.includes(">Machine 2</text>") && svg.includes(">Service 5</text>"));
-  assert.ok(!svg.includes(">Service 6</text>") && svg.includes(">+39</text>"));
-  assert.ok(svg.includes("View all 45"));
+  assert.ok(!svg.includes(">Service 44</text>") && />\+\d+<\/text>/.test(svg));
+  assert.ok(svg.includes("VM host · 3") && svg.includes("Docker host · 42"));
+  assert.doesNotMatch(svg,/View all 45|45 guests|data-host-list/);
   server.vm_display="details";
   server.docker_display="count";
   const mixed=render();
   assert.ok(mixed.includes(">192.0.2.3</text>") && mixed.includes("Docker host · 42"));
-  assert.ok(!mixed.includes("Service 3") && mixed.includes("View all 45"));
+  assert.ok(!mixed.includes("Service 3") && mixed.includes('data-panel="vm"'));
   server.docker_display="hidden";
-  assert.ok(!render().includes("docker_host") && render().includes("View all 3"));
+  assert.ok(!render().includes("docker_host") && render().includes("VM host · 3"));
   assert.ok(!T.guestDetails(server,"",false).includes("Service 3"));
   server.docker_display="names";
   assert.ok(render().includes(">Service 8</text>"));
@@ -1045,7 +1046,7 @@ check("uneven inventories have separate previews and independent counts", () => 
 });
 
 check("all VM and Docker display combinations keep disk links and fit the faceplate", () => {
-  const modes=[null,"count","names","details","hidden"];
+  const modes=[null,"count","names","details","icons","hidden"];
   const hostGuests=Array.from({length:60},(_,i)=>({id:"g"+i,guestKind:i%2?"vm":"docker",
     name:"Service "+i,ip:"192.0.2."+(i+1)}));
   for (const size_u of [1,2,3,4,8]) for (const drive_bays of [0,4,16]) {
@@ -1059,15 +1060,46 @@ check("all VM and Docker display combinations keep disk links and fit the facepl
       assert.equal((svg.match(/data-bay=/g)||[]).length,drive_bays);
       assert.doesNotMatch(svg,/NaN|Infinity|height="-/);
       const h=Number(svg.match(/class="tg-server"[^>]* height="([\d.]+)"/)[1]);
-      const grille=svg.match(/y="([\d.]+)" width="[\d.]+" height="([\d.]+)" rx="4" fill="url\(#tg-mesh\)"/);
-      let bottom=Number(grille[1])+Number(grille[2]);
-      for (const m of svg.matchAll(/data-host="\w+" transform="translate\(48 ([\d.]+)\)"[^>]*>[\s\S]*?<rect width="[\d.]+" height="([\d.]+)"/g)) {
-        assert.ok(Number(m[1])>=bottom);
-        bottom=Number(m[1])+Number(m[2]);
+      const layout=T.serverLayout(server,OPTS,900,h,drive_bays);
+      const boxes=[layout.drives,...layout.roles.map(r=>r.area)].filter(Boolean);
+      for (const [i,b] of boxes.entries()) {
+        assert.ok(b.x>=0 && b.y>=0 && b.w>0 && b.h>0 && b.x+b.w<=900 && b.y+b.h<=h);
+        for (const a of boxes.slice(0,i)) {
+          assert.ok(a.x+a.w<=b.x || b.x+b.w<=a.x || a.y+a.h<=b.y || b.y+b.h<=a.y);
+        }
       }
-      assert.ok(bottom<=h);
+      if (!drive_bays && layout.roles.some(r=>r.area)) assert.ok(!svg.includes("url(#tg-mesh)"));
     }
   }
+});
+
+check("drive orientation and guest placement change independently without moving entity links", () => {
+  const server={id:"lab",device_type:"server",vm_host:true,rack_unit:1,size_u:4,drive_bays:4,
+    hostGuests:[{id:"app",name:"Home Assistant",guestKind:"vm"}]};
+  for (const cols of [1,2,4]) for (const position of ["above","below","left","right"]) {
+    Object.assign(server,{drive_columns:cols,guest_position:position});
+    const {drives,roles,columns}=T.serverLayout(server,OPTS,900,356,4);
+    const area=roles[0].area;
+    assert.ok(({left:area.x+area.w<drives.x,right:area.x>drives.x+drives.w,
+      above:area.y+area.h<drives.y,below:area.y>drives.y+drives.h})[position]);
+    const slots=T.driveLayout(4,4,drives.w,drives.h,columns);
+    assert.equal(new Set(slots.map(s=>s.x)).size,cols);
+    assert.equal(new Set(slots.map(s=>s.y)).size,4/cols);
+    const svg=T.renderRack({id:"wan",children:[server]}, {...OPTS,rack_units:4,bayLinks:{lab:{4:"sensor.disk"}}});
+    assert.match(svg,/Drive bay 4 · sensor.disk/);
+  }
+});
+
+check("diskless hosts use the full face for local icons and escape unrecognized services", () => {
+  const server={id:"lab",device_type:"server",docker_host:true,rack_unit:1,size_u:4,drive_bays:0,
+    docker_display:"icons",hostGuests:["Sonarr","<img src=x>","Home Assistant"].map((name,i)=>
+      ({id:"g"+i,name,guestKind:"docker"}))};
+  const svg=T.renderRack({id:"wan",children:[server]}, {...OPTS,rack_units:4});
+  assert.doesNotMatch(svg,/<img |<image |url\(#tg-mesh\)|data-bay=/);
+  assert.ok(svg.includes("&lt;img") && svg.includes("#14c6fb") && svg.includes("#25bdee"));
+  const layout=T.serverLayout(server,OPTS,900,356,0);
+  assert.equal(layout.drives,null);
+  assert.equal(layout.roles[0].area.h,288);
 });
 
 check("compact hosts show counters and dense lists fit the chassis", () => {
@@ -1078,10 +1110,10 @@ check("compact hosts show counters and dense lists fit the chassis", () => {
     const view=T.visibleTree({id:"wan",children:[{...host,size_u}]},cfg);
     const svg=T.renderRack(view.tree,cfg);
     assert.ok(svg.includes("VM host · 25") && svg.includes('aria-haspopup="dialog"'));
-    assert.equal(svg.includes("data-host-list"),size_u>1);
+    assert.equal(svg.includes("data-panel="),size_u>1);
     assert.equal(svg.includes("Lab 0"),size_u>1);
     assert.ok(!svg.includes("Lab 24") && !svg.includes("NaN"));
-    if (size_u===4) assert.ok(svg.includes(">+22</text>"));
+    if (size_u===4) assert.match(svg,/>\+\d+<\/text>/);
   }
 });
 

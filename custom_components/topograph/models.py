@@ -167,6 +167,8 @@ class Node:
     vm_host: bool | None = None
     docker_host: bool | None = None
     drive_bays: int | None = None
+    drive_columns: int | None = None
+    guest_position: str | None = None
     vm_display: str | None = None
     docker_display: str | None = None
     location: str | None = None
@@ -225,6 +227,8 @@ class Node:
             "vm_host",
             "docker_host",
             "drive_bays",
+            "drive_columns",
+            "guest_position",
             "vm_display",
             "docker_display",
             "location",

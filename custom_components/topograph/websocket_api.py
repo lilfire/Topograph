@@ -28,7 +28,7 @@ from .coordinator import TopographCoordinator
 from .placements import bay_links, entity_links, rack_reservations, update_placements
 
 _REGISTERED_KEY = f"{DOMAIN}_ws_registered"
-_GUEST_DISPLAY = vol.Any(None, vol.In(("count", "names", "details", "hidden")))
+_GUEST_DISPLAY = vol.Any(None, vol.In(("count", "names", "details", "icons", "hidden")))
 _DISPLAY_KEY = vol.Any(None, vol.All(str, vol.Match(r"^[a-z][a-z0-9-]{0,39}\Z")))
 _RESERVATION = {
     vol.Required("unit"): int,
@@ -156,6 +156,8 @@ def _resolve_coordinator(
         vol.Optional("docker_display"): _GUEST_DISPLAY,
         vol.Optional("guest_links"): {str: vol.Any(None, vol.In(("vm", "docker")))},
         vol.Optional("drive_bays"): vol.Any(None, vol.All(int, vol.Range(min=0, max=16))),
+        vol.Optional("drive_columns"): vol.Any(None, vol.All(int, vol.Range(min=1, max=16))),
+        vol.Optional("guest_position"): vol.Any(None, vol.In(("left", "right", "above", "below"))),
         vol.Optional("bay_links"): {
             vol.In(tuple(str(i) for i in range(1, 17))): vol.Any(None, cv.entity_id)
         },

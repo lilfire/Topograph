@@ -505,6 +505,8 @@ _SETTABLE = (
     "vm_host",
     "docker_host",
     "drive_bays",
+    "drive_columns",
+    "guest_position",
     "vm_display",
     "docker_display",
     "location",

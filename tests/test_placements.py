@@ -135,6 +135,16 @@ def test_server_roles_roundtrip_independently_of_placement_and_guest_flag(rack, 
         "node_id": "nas", "vm_display": "details", "docker_display": "count",
     })
     assert snapshot() == {**both, "vm_display": "details", "docker_display": "count"}
+    api.update_placements(saved, index, {
+        "node_id": "nas", "drive_columns": 2, "guest_position": "left", "docker_display": "icons",
+    })
+    assert snapshot() == {
+        **both, "vm_display": "details", "docker_display": "icons",
+        "drive_columns": 2, "guest_position": "left",
+    }
+    api.update_placements(saved, index, {
+        "node_id": "nas", "drive_columns": None, "guest_position": None, "docker_display": "count",
+    })
     api.update_placements(saved, index, {"node_id": "nas", "vm_display": None})
     assert snapshot() == {**both, "docker_display": "count"}
     api.update_placements(saved, index, {"node_id": "nas", "docker_display": None})
