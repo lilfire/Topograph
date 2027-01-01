@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import TYPE_CHECKING
 
@@ -44,6 +45,32 @@ class PortHistory:
     async def async_flush(self) -> None:
         if self.scheduled:
             await self.store.async_save(self._snapshot())
+
+    def can_forget(self, node: Node) -> bool:
+        """Only a missing client still backed by the displayed measurement."""
+        if (
+            node.discovery != "stale" or node.status not in (None, "warn")
+            or not node.mac or node.id != mac_to_id(node.mac) or not node.last_seen
+            or node.children or node.manual_link or node.pending
+        ):
+            return False
+        row = self.records.get(node.mac)
+        return bool(
+            row and row["last_seen"] == node.last_seen
+            and row["parent"] == node.parent and row["port"] == node.port
+        )
+
+    async def async_forget(self, mac: str) -> None:
+        """Persist one removal immediately. No deny list or discovery filter."""
+        row = self.records.pop(mac)
+        try:
+            await self.store.async_save(self._snapshot())
+        except (Exception, asyncio.CancelledError):
+            # A new measurement received during the write wins over the old row.
+            self.records.setdefault(mac, row)
+            self.scheduled = True
+            self.store.async_delay_save(self._snapshot, 60)
+            raise
 
     def apply(self, root: Node, results: list[DriverResult], placements: dict) -> None:
         """Prefer current observations. Restore only leaves with a known parent."""

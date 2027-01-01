@@ -221,3 +221,68 @@ def test_combined_map_grace_then_history_then_fresh_link(tg, history):
     poll("9")
     fresh = refresh()
     assert fresh.status == "up" and fresh.port == "9" and fresh.last_seen is None
+
+
+@pytest.mark.parametrize("in_grace", [True, False])
+def test_forget_one_missing_device_and_rediscover_it(tg, history, in_grace):
+    """A retained lease and a second device of the same name are independent."""
+    m = tg.models
+    stamp = int(time.time()) - 600
+    other = "00:00:5e:00:53:09"
+    placements = {KEY: {"name": "Watch", "device_type": "watch"}}
+    hass = SimpleNamespace(data={}, bus=SimpleNamespace(async_fire=Mock()))
+    local = tg.coordinator.TopographCoordinator(
+        hass, [], poll_interval=30, grace_period=300, placements=placements
+    )
+    local.hass, local.history = hass, history
+    local.local = tg.local.LocalDiscovery(hass, AsyncMock())
+    local.local.async_collect = AsyncMock(return_value=[])
+    source = m.DriverResult("ap", sampled_at=stamp, wifi=[m.WifiEntry(MAC, "radio1"), m.WifiEntry(other, "radio2")],
+                            leases=[m.LeaseEntry(MAC, IP, "Watch"), m.LeaseEntry(other, "192.0.2.9", "Watch")])
+    hass.data[tg.const.DOMAIN] = {"ap": SimpleNamespace(results=[source], local=None, map_node_id=None)}
+
+    async def refresh():
+        local.data = await local._async_update_data()
+
+    local.async_refresh = refresh
+
+    async def run():
+        await refresh()
+        assert not await local.async_forget_device(KEY, stamp)  # active
+        source.wifi.pop(0)
+        if not in_grace:
+            local._last_seen[KEY] -= 301
+        await refresh()
+        missing = local.data["index"][KEY]
+        assert missing.discovery == "stale" and history.can_forget(missing)
+        assert missing.status == ("warn" if in_grace else None)
+        assert not await local.async_forget_device(KEY, stamp-1)
+        assert await local.async_forget_device(KEY, stamp)
+        assert not await local.async_forget_device(KEY, stamp)
+        assert set(history.store.async_save.await_args.args[0]) == {other}
+        assert set(history.records) == {other}
+        assert placements[KEY]["device_type"] == "watch"
+        for _ in range(2):
+            await refresh()
+            [online] = local.data["index"]["ap"].children
+            assert online.mac == other and online.status == "up"
+            assert local.data["index"][KEY].port is None
+            assert not local.data["index"][KEY].last_seen
+        source.wifi.append(m.WifiEntry(MAC, "radio3"))
+        source.sampled_at = stamp + 500
+        await refresh()
+        fresh = local.data["index"][KEY]
+        assert fresh.status == "up" and fresh.port == "radio3" and fresh.device_type == "watch"
+        assert history.records[MAC]["last_seen"] == stamp + 500
+        assert not await local.async_forget_device(KEY, stamp)
+
+    asyncio.run(run())
+
+
+def test_forget_preserves_history_on_storage_error(tg, history):
+    stamp = int(time.time()) - 500
+    _sample(tg, history, stamp, "4")
+    history.store.async_save.side_effect = OSError
+    with pytest.raises(OSError):
+        asyncio.run(history.async_forget(MAC))
+    assert history.records[MAC]["last_seen"] == stamp and history.scheduled

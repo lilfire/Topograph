@@ -16,7 +16,14 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 
-from .const import CONF_PLACEMENTS, DOMAIN, WAN_ID, WS_SET_PLACEMENT, WS_SUBSCRIBE
+from .const import (
+    CONF_PLACEMENTS,
+    DOMAIN,
+    WAN_ID,
+    WS_FORGET_DEVICE,
+    WS_SET_PLACEMENT,
+    WS_SUBSCRIBE,
+)
 from .coordinator import TopographCoordinator
 from .placements import bay_links, entity_links, rack_reservations, update_placements
 
@@ -37,6 +44,7 @@ def async_register_websocket(hass: HomeAssistant) -> None:
     hass.data[_REGISTERED_KEY] = True
     websocket_api.async_register_command(hass, _handle_subscribe)
     websocket_api.async_register_command(hass, _handle_set_placement)
+    websocket_api.async_register_command(hass, _handle_forget_device)
     websocket_api.async_register_command(hass, _handle_docker_ssh)
 
 
@@ -92,6 +100,11 @@ def _handle_subscribe(
                 and (connection.user.is_admin or key in index)
             }
         if connection.user.is_admin and coordinator.data:
+            if coordinator.local and coordinator.history:
+                payload["forgettable"] = {
+                    node.id: node.last_seen for node in coordinator.data["index"].values()
+                    if coordinator.history.can_forget(node)
+                }
             payload["reservations"] = rack_reservations(
                 coordinator.placements, coordinator.data["index"]
             )
@@ -198,6 +211,25 @@ def _handle_set_placement(
     hass.config_entries.async_update_entry(
         entry, options={**entry.options, CONF_PLACEMENTS: placements}
     )
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): WS_FORGET_DEVICE,
+        vol.Optional("entry_id"): str,
+        vol.Required("node_id"): str,
+        vol.Required("last_seen"): vol.All(int, vol.Range(min=1)),
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def _handle_forget_device(hass, connection, msg):
+    """A stale dialog cannot remove a new observation of the same client."""
+    coordinator = _resolve_coordinator(hass, msg.get("entry_id"))
+    if not coordinator or not await coordinator.async_forget_device(msg["node_id"], msg["last_seen"]):
+        connection.send_error(msg["id"], "device_changed", "Device is no longer eligible")
+        return
     connection.send_result(msg["id"])
 
 

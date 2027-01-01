@@ -49,3 +49,4 @@ SERVICE_REFRESH: Final = "refresh"
 # WebSocket command names used by the card.
 WS_SUBSCRIBE: Final = f"{DOMAIN}/subscribe"
 WS_SET_PLACEMENT: Final = f"{DOMAIN}/set_placement"
+WS_FORGET_DEVICE: Final = f"{DOMAIN}/forget_device"

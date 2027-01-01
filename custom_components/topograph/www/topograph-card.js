@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.40";
+const CARD_VERSION = "0.8.41";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -1914,6 +1914,10 @@ const STYLES = `
   dialog.tg-release { width:min(430px,80vw); overflow-wrap:anywhere; }
   .tg-release form { display:flex; gap:8px; }
   .tg-release button[value="confirm"] { background:var(--primary-color,#007da5); color:var(--text-primary-color,#fff); }
+  .tg-release button.tg-forget[value="confirm"] { background:var(--error-color,#b63737); color:white; }
+  .tg-release p { line-height:1.5; }
+  .tg-last-link { padding:12px; border-radius:8px; background:var(--secondary-background-color,#111820); }
+  .tg-last-link span { display:block; font-size:13px; color:var(--secondary-text-color,#b8c6d3); }
   dialog div { overflow:auto; margin-top:10px; max-height:50vh; }
   dialog table { width:100%; border-spacing:0; font-size:14px; text-align:left; }
   dialog th { position:sticky; top:0; background:var(--secondary-background-color,#262e35); }
@@ -2018,6 +2022,8 @@ const STYLES = `
   .tg-finish input[type=color] { width:42px; padding:3px; cursor:pointer; }
   .tg-editbar button { padding:9px 15px; border-radius:8px; font-weight:500; white-space:nowrap; }
   .tg-editbar button[type=submit] { color:var(--text-primary-color,#fff); background:var(--accent); border-color:transparent; }
+  .tg-actions { flex-wrap:wrap; }
+  .tg-actions button[data-forget] { color:var(--error-color,#ff8079); background:transparent; border-color:currentColor; }
   .tg-editbar .tg-link { border:none; background:transparent; padding:4px 0; font-size:13px; color:var(--accent); }
   .tg-editbar .tg-link:hover { text-decoration:underline; }
   .tg-modes { display:flex; padding:3px; gap:4px; border:1px solid var(--edge); border-radius:10px; }
@@ -2133,6 +2139,7 @@ class TopographCard extends HTMLElement {
         this._bayLinks = payload.bay_links;
         this._guestLinks = payload.guest_links;
         this._reservations = payload.reservations;
+        this._forgettable = payload.forgettable;
         this._summary = payload.summary;
         this._render();
       }, msg);
@@ -2155,6 +2162,7 @@ class TopographCard extends HTMLElement {
   }
 
   _readFromSensor() {
+    this._forgettable = null;
     const sensor = this._resolveSensor();
     const state = sensor && this._hass.states[sensor];
     if (state && state.attributes && state.attributes.tree) {
@@ -2321,6 +2329,7 @@ class TopographCard extends HTMLElement {
           <div><strong>${esc(n.name || n.ip || n.id)}</strong>${address ? `<small>${esc(address)}</small>` : ""}</div>
         </div>
         <div class="tg-actions">
+          <button type="button" data-forget hidden>${t("Glem enhet","Forget device")}</button>
           <button type="button" data-close>${t("Avbryt","Cancel")}</button>
           <button type="submit">${t("Lagre","Save")}</button>
         </div>
@@ -2454,6 +2463,9 @@ class TopographCard extends HTMLElement {
     this._item = n;
     this._notice.textContent = "";
     const form = this._bar.querySelector("form");
+    const forget = form.querySelector("[data-forget]");
+    forget.hidden = !this._canForget(n);
+    forget.onclick = () => this._forgetDevice(n,form);
     const {finish, paint, vm, kind, unit, count, port, device_type: type} = form.elements;
     const {drive_bays: bays, location: room} = form.elements;
     const ssh = form.querySelector(".tg-ssh");
@@ -2777,21 +2789,64 @@ class TopographCard extends HTMLElement {
     return this._sendPlacement(id, {clear_reservation: item.slot});
   }
 
+  _canForget(node) {
+    return this._hass?.user?.is_admin === true && node?.discovery === "stale" &&
+      !!node.last_seen && this._forgettable?.[node.id] === node.last_seen;
+  }
+
+  async _forgetDevice(node, form) {
+    if (!this._canForget(node)) return;
+    const t = (no,en) => this._t(no,en);
+    const title = t("Glem enhet?", "Forget device?");
+    const address = [node.ip || node.last_ip,node.mac].filter(Boolean).join(" · ");
+    const detail = [node.port,seenLabel(node,this._nb())].filter(Boolean).join(" · ");
+    const content = `<p class="tg-last-link"><strong>${esc(node.name || node.id)}</strong>
+      <span>${esc(address)}</span><span>${esc(detail)}</span></p>
+      <p>${t("Sletter siste kjente tilkobling fra kartet. Lagrede innstillinger beholdes. Enheten vises igjen hvis den oppdages på nytt.",
+        "Remove the last known connection from the map. Saved settings are kept. The device will reappear if detected again.")}</p>`;
+    if (!await this._confirmAction(title,content,t("Glem enhet","Forget device"),true)) return;
+    const changed = t("Enheten er oppdatert. Ingen historikk ble slettet.","The device changed. No history was deleted.");
+    if (!this._canForget(node)) {
+      this._notice.textContent = changed;
+      return;
+    }
+    const msg = {type:"topograph/forget_device",node_id:node.id,last_seen:node.last_seen};
+    if (this._config.entry_id) msg.entry_id = this._config.entry_id;
+    const button = form.querySelector("[data-forget]");
+    button.disabled = true;
+    this._notice.textContent = t("Fjerner siste tilkobling…","Removing last connection…");
+    try {
+      await this._hass.connection.sendMessagePromise(msg);
+      if (this._bar.contains(form)) this._bar.replaceChildren();
+      this._notice.textContent = t("Siste tilkobling er fjernet. Enheten kan oppdages på nytt.",
+        "Last connection removed. The device can be discovered again.");
+    } catch (e) {
+      button.disabled = false;
+      this._notice.textContent = e.code === "device_changed" ? changed :
+        t("Kunne ikke glemme enheten. Prøv igjen.","Could not forget the device. Try again.");
+    }
+  }
+
   async _confirmRelease(node, unit, conflicts) {
+    const t = (no, en) => this._t(no, en);
+    const title = node
+      ? `${t("Flytt", "Move")} ${node.name || node.ip || node.id} ${t("til", "to")} U${unit}?`
+      : t("Frigjør rackplass?", "Release rack position?");
+    const action = node ? t("Frigjør og flytt", "Release and move") : t("Frigjør plass", "Release position");
+    const content = `<ul>${conflicts.map(c => `<li>${esc(c.label)}</li>`).join("")}</ul>
+      <p>${t("Bare rackplasseringen ovenfor fjernes. Enheter, kabling og andre innstillinger beholdes.",
+        "Only the listed rack positions will be cleared. Devices, cabling and other settings are kept.")}</p>`;
+    return this._confirmAction(title,content,action);
+  }
+
+  async _confirmAction(title,content,action,forget=false) {
     const dialog = this.shadowRoot.querySelector(".tg-release");
     if (dialog.open) return false;
     const t = (no, en) => this._t(no, en);
     dialog.returnValue = "";
-    const title = node
-      ? `${t("Flytt", "Move")} ${esc(node.name || node.ip || node.id)} ${t("til", "to")} U${unit}?`
-      : t("Frigjør rackplass?", "Release rack position?");
-    const action = node ? t("Frigjør og flytt", "Release and move") : t("Frigjør plass", "Release position");
-    dialog.innerHTML = `<h3 id="tg-release-title">${title}</h3>
-      <ul>${conflicts.map(c => `<li>${esc(c.label)}</li>`).join("")}</ul>
-      <p>${t("Bare rackplasseringen ovenfor fjernes. Enheter, kabling og andre innstillinger beholdes.",
-        "Only the listed rack positions will be cleared. Devices, cabling and other settings are kept.")}</p>
+    dialog.innerHTML = `<h3 id="tg-release-title">${esc(title)}</h3>${content}
       <form method="dialog"><button autofocus value="cancel">${t("Avbryt", "Cancel")}</button>
-        <button value="confirm">${action}</button></form>`;
+        <button value="confirm" class="${forget?"tg-forget":""}">${esc(action)}</button></form>`;
     const closed = new Promise(resolve => dialog.addEventListener("close", resolve, {once:true}));
     dialog.showModal();
     await closed;
@@ -2839,6 +2894,7 @@ class TopographCard extends HTMLElement {
     const rack = cfg.layout === "rack";
     const form = this._bar.querySelector("form");
     const fields = form?.elements;
+    if (form) form.querySelector("[data-forget]").hidden = !this._canForget(this._item);
     cfg.guestLinks = this._guestLinks;
     const stamp = [this._tree, this._config, cfg.edit, this._hass?.language, this._entityLinks, this._bayLinks, this._guestLinks];
     if (rack && this._bayLinks) {

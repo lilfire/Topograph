@@ -33,6 +33,8 @@ Both layouts read the **same dataset** — switching is one config key.
 
 A yellow dashed cable marks a recently missing connection during the grace period (five minutes by default). A grey dashed cable indicates the last confirmed attachment from local history. Hover over the device or open the switch details for the timestamp. A cached address cannot refresh that timestamp. New port or radio data replaces the old connection immediately. Historical connections do not count as online. Home Assistant connectivity sensors report unknown when evidence is insufficient.
 
+On the local map, administrators can open **Edit rack**, select a missing device and choose **Forget device**. Check the MAC address before confirming. This clears only that device's remembered connection and previous address. Saved names, icons, entity links and rack settings remain. The next port or Wi-Fi observation brings it back automatically. If the device reconnects while the dialog is open, the old confirmation expires. Unconfirmed addresses may still appear when that optional view is enabled.
+
 ## Options
 
 | Option | Default | Description |

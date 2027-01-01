@@ -70,6 +70,21 @@ function check(name, fn) {
   tests += 1;
 }
 
+check("forget is only available for the selected administrator history snapshot", () => {
+  const card=Object.create(T.TopographCard.prototype);
+  const client={id:"watch",discovery:"stale",last_seen:123};
+  card._hass={user:{is_admin:true}};
+  assert.ok(!card._canForget(client));
+  card._forgettable={watch:123};
+  assert.ok(card._canForget(client));
+  assert.ok(!card._canForget({...client,discovery:"resolved"}));
+  assert.ok(!card._canForget({...client,id:"other"}));
+  card._forgettable.watch++;
+  assert.ok(!card._canForget(client));
+  card._hass.user.is_admin=false;
+  assert.ok(!card._canForget({...client,last_seen:124}));
+});
+
 check("topology layout counts + finite coords", () => {
   const L = T.computeLayout(topoTree, OPTS);
   // wan + src + a + b + vm + c = 6 nodes; every non-root node has one edge.

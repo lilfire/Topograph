@@ -65,6 +65,7 @@ class TopographCoordinator(DataUpdateCoordinator[TopographData]):
         self.docker = DockerInventory()
         self.local: LocalDiscovery | None = None
         self.history: PortHistory | None = None
+        self._forget_lock = asyncio.Lock()
         self.results: list[DriverResult] = [
             driver.startup_result for driver in drivers if driver.startup_result is not None
         ]
@@ -127,6 +128,24 @@ class TopographCoordinator(DataUpdateCoordinator[TopographData]):
             changes=changes,
             index=index,
         )
+
+    async def async_forget_device(self, node_id: str, last_seen: int) -> bool:
+        """Forget the selected historical sighting, leaving manual edits intact."""
+        async with self._forget_lock:
+            node = self.data["index"].get(node_id) if self.data else None
+            if (
+                not self.local or not self.history or not node or not node.mac
+                or node.last_seen != last_seen or not self.history.can_forget(node)
+                or self.placements.get(node_id, {}).get("link")
+            ):
+                return False
+            # Clear the grace window before yielding so a concurrent poll cannot
+            # restore the old link. A genuinely new sample can be used immediately.
+            self._cache.pop(node_id, None)
+            self._last_seen.pop(node_id, None)
+            await self.history.async_forget(node.mac)
+            await self.async_refresh()
+            return True
 
     async def _safe_fetch(self, driver: TopographDriver) -> list[DriverResult]:
         """Run one driver, normalising to a list and never raising.
