@@ -17,6 +17,10 @@
 - When a single switch advertises itself on a shared connection, Topograph can show the other addresses behind it by default. Pale blue dashed lines indicate an inferred path with an unknown port. For example, the HP 1810-48G can announce itself as J9660A. To identify individual ports, grant SNMP read access under **Settings → Devices & services → Discovered**. Manual links still take priority.
 - While a RouterOS login is pending, the card shows a loading message and groups the switch's interface addresses under its management address. For a discovered HP 1810-48G, the setup form uses SNMP v2c. Enter the Community Name configured under **Network Setup → Get Connected → SNMP** on the switch.
 
+![Example rack with a switch and two file servers](images/server-fronts.png)
+
+Server panels leave the cable lanes clear and show the upstream port beside the device information. The grille is illustrative. It does not report the number or health of installed disks.
+
 ### `layout: topology`
 A free graph: router centred, nodes auto-laid-out, edges coloured by link type. Use when physical placement doesn't matter.
 

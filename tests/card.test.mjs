@@ -142,6 +142,31 @@ check("rack placement + port cells + PoE", () => {
   assert.ok(tagsBalanced(svg, "svg") && tagsBalanced(svg, "g"));
 });
 
+check("server panels stay inside the faceplate even with wide cable lanes", () => {
+  for (const size of [1, 2, 4]) {
+    const storage = {id:"storage", name:"Example storage server", ip:"192.0.2.4",
+      role:"File server", rack_unit:2, size_u:size, link_type:"eth", port:"11"};
+    const clients = Array.from({length:10},(_,i)=>({
+      id:"c"+i, link_type:"eth", port:String(i*2+1),
+    })).filter(c=>c.port!=="11");
+    const tree = {id:"wan",children:[{id:"sw", rack_unit:1, role:"Switch", port_count:48,
+      children:[storage,...clients]}]};
+    const opts = {...OPTS, layout:"rack", rack_units:1+size};
+    const layout = T.computeRack(tree,opts);
+    assert.ok(layout.rack.pitch > 120);
+    const box = layout.rackBoxes.find(b=>b.node===storage);
+    const face = T.renderRack(tree,opts,layout);
+    assert.ok(face.includes(`class="tg-server" y="${box.y+box.inset}" width="${box.w}" height="${box.h-2*box.inset}" overflow="hidden"`));
+    assert.ok(face.includes(">Example storage server</text>") && face.includes(">Port 11</text>"));
+    assert.equal((face.match(/fill="url\(#tg-vent\)"/g)||[]).length,8);
+    const wire = layout.cables.find(c=>c.node===storage);
+    assert.equal(wire.points.at(-1)[0],18);
+    assert.equal(wire.points.at(-1)[1],box.cy);
+    assert.ok(box.cableSides.has(0));
+    assert.ok(!face.includes("NaN") && tagsBalanced(face,"svg"));
+  }
+});
+
 check("rack height is exact, with reversible saved positions and tall side columns", () => {
   const storage = {id:"storage",rack_unit:5,link_type:"eth",port:"2"};
   const clients = Array.from({length:32},(_,i)=>({id:"c"+i,link_type:"eth",port:String(i+3)}));

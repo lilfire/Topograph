@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.15";
+const CARD_VERSION = "0.8.16";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -656,7 +656,9 @@ function computeRack(tree, opts) {
       const track = edgeX(side, RAIL + 10 + (from < to ? outer-- : inner++) * 7);
       const end = (box, cell, y) => {
         if (!box.rack) return [[edgeX(side, gap), y]];
-        return cell ? [[cell.x,cell.y],[cell.x,y]] : [[edgeX(side,-18),y]];
+        if (cell) return [[cell.x,cell.y],[cell.x,y]];
+        (box.cableSides ??= new Set()).add(side);
+        return [[edgeX(side,-18),y]];
       };
       const points = [...end(a,ac,from),[track,from]];
       const branches = [];
@@ -718,22 +720,23 @@ function rackIcon(node, x, y) {
   return `<path transform="translate(${x} ${y})" d="${d}" stroke="#25c4ee" fill="none" stroke-width="1.8" stroke-linejoin="round"/>`;
 }
 
-function rackLabels(node, x, y, width, opts, light = false, detail = "") {
+function rackLabels(node, x, y, width, opts, light = false, detail = "", server = false) {
   const name = (light && node.model && /^(switch|router)$/i.test(node.name) ? node.model : node.name) || node.ip || node.id;
   const sub = [node.ip, node.model, node.mac, node.vendor].find((t) => t && t !== name);
+  const port = server && /^\d+$/.test(node.port) ? "Port " + node.port : node.port;
   const text = detail || (node.last_seen ?
-    [node.port, seenLabel(node, opts.nb, true)].filter(Boolean).join(" · ") :
+    [port, seenLabel(node, opts.nb, true)].filter(Boolean).join(" · ") :
     node.discovery === "stale" && node.status === "warn" ?
-    [opts.nb ? "Sist sett" : "Last seen", node.port].filter(Boolean).join(" · ") :
+    [opts.nb ? "Sist sett" : "Last seen", port].filter(Boolean).join(" · ") :
     node.link_type === "wifi" ? (node.band ? node.band + " GHz" : "Wi-Fi") :
-    [node.port, node.speed].filter(Boolean).join(" · "));
+    [port, node.speed].filter(Boolean).join(" · "));
   const lines = opts.multiline_labels ? [name, sub, text].filter(Boolean) : [name];
   return (
     `<svg x="${x}" y="${y - 26}" width="${width}" height="52" overflow="hidden">` +
     lines
       .map(
         (line, i) => `<text x="1" y="${31 + (i - (lines.length - 1) / 2) * 15}" font-family="Arial,sans-serif"
-      font-size="${i ? 12 : 14}" font-weight="${i ? 400 : 700}" fill="${light ? "#152332" : i ? "#aec1d3" : "#f4f7fc"}">${clipped(line, Math.floor(width / (i ? 7 : 8)))}</text>`,
+      font-size="${server ? (i ? 13 : 16) : (i ? 12 : 14)}" font-weight="${i ? 400 : 700}" fill="${light ? "#152332" : i ? "#aec1d3" : "#f4f7fc"}">${clipped(line, Math.floor(width / (i ? 7 : server ? 9 : 8)))}</text>`,
       )
       .join("") +
     "</svg>"
@@ -781,9 +784,42 @@ function switchDetails(node, parent, nb, admin) {
     <div><table><thead><tr>${fields.map(f => "<th>" + f + "</th>").join("")}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
+function serverFace(box, opts, detail, color) {
+  // Work in chassis coordinates. The extra space in a rack row belongs to cables.
+  const {node, w, inset} = box;
+  const h = box.h - 2 * inset, mid = h / 2;
+  const grilleX = 334, grilleW = w - grilleX - 54;
+  const trays = Array.from({length:8}, (_,i) => {
+    const step = grilleW / 8, width = step - 5;
+    return `<g transform="translate(${grilleX + i * step + 2.5} 10)">
+      <rect width="${width}" height="${h - 20}" rx="3" fill="url(#tg-tray)" stroke="#070b10" stroke-width="2"/>
+      <path d="M3 1h${width - 6}" stroke="#667381"/>
+      <rect x="5" y="5" width="${width - 10}" height="${h - 40}" rx="2" fill="url(#tg-vent)" stroke="#131920"/>
+      <rect x="5" y="${h - 31}" width="${width - 10}" height="7" rx="2" fill="#11161c"/>
+      <path d="M9 ${h - 29}h${width - 18}" stroke="#606b78" stroke-width="1.5"/>
+    </g>`;
+  }).join("");
+  const ears = [0,1].map(side => {
+    const x = side ? w - 18 : 18;
+    return `<g transform="translate(${x} 0)">
+      <rect x="-15" y="3" width="30" height="${h - 6}" rx="3" fill="#1d242d" stroke="#11171e"/>
+      ${[12,h-12].map(y => `<circle cy="${y}" r="4" fill="#0d1117" stroke="#505966"/><path d="M-2 ${y}h4" stroke="#838c95"/>`).join("")}
+      ${box.cableSides?.has(side) ? `<rect x="-9" y="${mid-8}" width="18" height="16" rx="2" stroke="${color}" stroke-width="2" fill="#0a1017"/>` : ""}
+    </g>`;
+  }).join("");
+  return `<svg class="tg-server" y="${box.y + inset}" width="${w}" height="${h}" overflow="hidden">
+    <rect x="1" y="1" width="${w-2}" height="${h-2}" rx="5" fill="url(#tg-dark)" stroke="${color}" stroke-opacity=".65" stroke-width="1.5" stroke-dasharray="${box.suggested ? "6 4" : "none"}"/>
+    ${ears}
+    <rect x="${grilleX-4}" y="6" width="${grilleW+8}" height="${h-12}" rx="4" fill="#0b1015" stroke="#414b55"/>
+    ${trays}
+    ${rackIcon(node, 49, mid - 12)}
+    ${rackLabels(node, 84, mid, grilleX-94, opts, false, detail, true)}
+  </svg>`;
+}
+
 function rackBoxMarkup(box, opts) {
   const { node: n, x, y, w, h, cy, cells } = box;
-  const server = (n.size_u || 1) > 1 && !cells.length;
+  const server = !cells.length && ((n.size_u || 1) > 1 || n.role === "File server");
   const color = STATUS_COLOR[n.status] || STATUS_FALLBACK;
   const grid = cells
     .map((c) => {
@@ -798,22 +834,18 @@ function rackBoxMarkup(box, opts) {
       ${c.links.some((n) => n.poe) ? `<circle cx="${c.x + 6}" cy="${c.y - 6}" r="2.5" fill="#ffd32a"/>` : ""}</g>`;
     })
     .join("");
-  const vents = Array.from(
-    { length: 9 },
-    (_, i) =>
-      `<rect x="${215 + i * 48}" y="${y + box.inset + 8}" width="43" height="${h - 2 * box.inset - 16}" stroke="#48525d" fill="url(#tg-vent)"/>`,
-  ).join("");
   const clickable = n.role === "Switch" && !opts.edit && opts.tap_action !== "none";
   const total = n.children?.length || 0;
   const detail = n.pending ? (opts.nb ? "Henter portdata…" : "Loading ports…") :
     needsPortAccess(n) ? (opts.nb ? "Porter krever SNMP" : "Ports require SNMP") :
     clickable ? total + (opts.nb ? (total === 1 ? " enhet · Vis" : " enheter · Se alle") :
     (total === 1 ? " device · View" : " devices · View")) : "";
-  return `<g class="tg-rackdev" data-id="${esc(n.id)}" ${clickable ? 'role="button" tabindex="0" aria-haspopup="dialog"' : ""}>${deviceTitle(n,opts)}
-    <rect x="0" y="${y + box.inset}" width="${w}" height="${h - box.inset * 2}" rx="4" stroke="${color}" stroke-width="1.5" stroke-dasharray="${box.suggested ? "6 4" : "none"}" fill="url(#${server ? "tg-dark" : "tg-silver"})"/>
-    ${server ? vents + rackIcon(n, 18, cy - 12) : `<rect x="10" y="${cy - 13}" width="4" height="26" rx="2" fill="${color}"/>`}
-    ${rackLabels(n, server ? 50 : 20, cy, server ? 160 : 147, opts, !server, detail)}
-    ${opts.show_ports ? grid : ""}</g>`;
+  const face = server ? serverFace(box, opts, detail, color) : `
+    <rect x="0" y="${y + box.inset}" width="${w}" height="${h - box.inset * 2}" rx="4" stroke="${color}" stroke-width="1.5" stroke-dasharray="${box.suggested ? "6 4" : "none"}" fill="url(#tg-silver)"/>
+    <rect x="10" y="${cy - 13}" width="4" height="26" rx="2" fill="${color}"/>
+    ${rackLabels(n, 20, cy, 147, opts, true, detail)}
+    ${opts.show_ports ? grid : ""}`;
+  return `<g class="tg-rackdev" data-id="${esc(n.id)}" ${clickable ? 'role="button" tabindex="0" aria-haspopup="dialog"' : ""}>${deviceTitle(n,opts)}${face}</g>`;
 }
 
 function flankCardMarkup(b, opts) {
@@ -869,7 +901,8 @@ function renderRack(tree, opts, layout = computeRack(tree, opts)) {
     <defs>
       <linearGradient id="tg-silver" x2="0" y2="100%"><stop stop-color="#f1f4f7"/><stop offset="1" stop-color="#bec8d2"/></linearGradient>
       <linearGradient id="tg-dark" x2="0" y2="100%"><stop stop-color="#2c323a"/><stop offset="1" stop-color="#1e242b"/></linearGradient>
-      <pattern id="tg-vent" width="5" height="5" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="#101419"/><path d="M0 0h5" stroke="#434950" stroke-width="2"/></pattern>
+      <linearGradient id="tg-tray" x2="0" y2="100%"><stop stop-color="#39434e"/><stop offset="1" stop-color="#242c35"/></linearGradient>
+      <pattern id="tg-vent" width="6" height="6" patternUnits="userSpaceOnUse"><rect width="6" height="6" fill="#10151b"/><path d="M0 1h6" stroke="#39414a" stroke-width="2"/></pattern>
     </defs>
     <g class="tg-rack" data-totalu="${r.totalU}">
       <rect class="tg-rail" x="-32" y="-12" width="${r.w + 64}" height="${r.h + 24}" rx="6" fill="#1b222b" stroke="#46505d"/>
