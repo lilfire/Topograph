@@ -46,6 +46,18 @@ def _address(value: str | None) -> str | None:
     return str(ip)
 
 
+def _ssdp_sender(headers) -> str | None:
+    """Read transport metadata added by async-upnp-client, never the HOST header."""
+    remote = headers.get("_remote_addr")
+    if remote is None:
+        host = headers.get("_host")
+    elif isinstance(remote, (tuple, list)) and remote:
+        host = remote[0]
+    else:
+        return None
+    return _address(host) if isinstance(host, str) else None
+
+
 def _label(value) -> str | None:
     if isinstance(value, bytes):
         value = value.decode("utf-8", errors="replace")
@@ -195,13 +207,15 @@ class LocalDiscovery(asyncio.DatagramProtocol):
         if change is SsdpChange.BYEBYE:
             self._store(key, None)
             return
-        try:
-            ip = _address(urlsplit(info.ssdp_location or "").hostname)
-        except ValueError:
-            return
+        ip = _ssdp_sender(getattr(info, "ssdp_headers", None) or {})
         if not ip:
             return
-        meta = info.upnp
+        # A multi-homed device can advertise another interface. A description
+        # retrieved via that URL might even belong to a different machine.
+        meta = {}
+        with suppress(ValueError):
+            if urlsplit(info.ssdp_location or "").hostname == ip:
+                meta = info.upnp or {}
         kind = str(meta.get("deviceType") or info.ssdp_st)
         role = next(
             (

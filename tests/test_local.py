@@ -2,8 +2,9 @@
 
 import asyncio
 import struct
+import sys
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 
 def test_advertised_hp_switch_and_forwarding_table(tg):
@@ -127,6 +128,67 @@ def test_mndp(tg):
     assert (item.role, item.name, item.mac) == ("Switch", "Lab", "00:00:5e:00:53:01")
     assert tg.local._mndp(packet[:-1], "192.0.2.1") is None
     assert tg.local._mndp(packet, "0.0.0.0") is None
+
+
+def test_ssdp_sender_uses_transport_metadata_only(tg):
+    sender = tg.local._ssdp_sender
+    assert sender({"_host": "192.0.2.4"}) == "192.0.2.4"
+    assert sender({"_remote_addr": ("192.0.2.3", 1900), "_host": "192.0.2.4"}) == "192.0.2.3"
+    assert sender({"HOST": "192.0.2.4", "_local_addr": ("192.0.2.4", 1900)}) is None
+    for remote in (
+        (), "192.0.2.4", (42, 1900), ("::1", 1900, 0, 0),
+        ("127.0.0.1", 1900), ("239.255.255.250", 1900),
+    ):
+        assert sender({"_remote_addr": remote}) is None
+
+
+def test_ssdp_other_interface_keeps_one_device_on_measured_port(tg, monkeypatch):
+    m = tg.models
+    changes = SimpleNamespace(ALIVE=object(), BYEBYE=object())
+    monkeypatch.setitem(
+        sys.modules, "homeassistant.components.ssdp", SimpleNamespace(SsdpChange=changes)
+    )
+    listener = tg.local.LocalDiscovery(SimpleNamespace(loop=Mock()), AsyncMock())
+    ip, other = "192.0.2.10", "192.0.2.20"
+    mac = "00:00:5e:00:53:01"
+    info = SimpleNamespace(
+        ssdp_usn="uuid:lab",
+        ssdp_st="upnp:rootdevice",
+        ssdp_headers={},
+        ssdp_location=f"http://{other}/description.xml",
+        upnp={"friendlyName": "Unrelated", "deviceType": "InternetGatewayDevice"},
+    )
+    listener._ssdp(info, changes.ALIVE)
+    assert not listener._records
+    info.ssdp_headers = {"_remote_addr": (ip, 1900)}
+    listener._ssdp(info, changes.ALIVE)
+    [(item, _)] = listener._records.values()
+    assert item == m.Observation(ip, "SSDP")
+    source = m.DriverResult(
+        "edge", hosts=[m.HostEntry(mac, "7")], leases=[m.LeaseEntry(mac, ip, "Lab")]
+    )
+    [switch] = tg.builder.build_topology([source], observations=[item]).children
+    [device] = switch.children
+    assert (device.mac, device.ip, device.name, device.port) == (mac, ip, "Lab", "7")
+    assert "SSDP" in device.observed_via
+
+    # An independent sighting at the advertised address stays independent.
+    other_item = m.Observation(other, "ARP", mac="00:00:5e:00:53:02")
+    tree = tg.builder.build_topology([source], observations=[item, other_item])
+    [peer] = [n for n in tree.walk() if n.ip == other]
+    assert peer.observed_via == ["ARP"] and peer.status is None
+
+    for location in (None, "http://[invalid", "http://lab.local/"):
+        info.ssdp_location = location
+        listener._ssdp(info, changes.ALIVE)
+        [(updated, _)] = listener._records.values()
+        assert updated == item
+    info.ssdp_location = f"http://{ip}/description.xml"
+    listener._ssdp(info, changes.ALIVE)
+    [(updated, _)] = listener._records.values()
+    assert updated.ip == ip and updated.name == "Unrelated" and updated.role == "Router"
+    listener._ssdp(SimpleNamespace(ssdp_usn=info.ssdp_usn), changes.BYEBYE)
+    assert not listener._records
 
 
 def test_merge_without_inventing_ports(tg):

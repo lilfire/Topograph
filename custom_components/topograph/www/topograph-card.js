@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.13";
+const CARD_VERSION = "0.8.14";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
