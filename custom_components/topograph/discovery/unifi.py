@@ -65,6 +65,19 @@ def parse_unifi(
             device_mac=mac,
             reachable=True,
         )
+        result = results[dev["mac"]]
+        wan_names = {str(info["ifname"]) for key in ("wan1","wan2","wan3")
+                     if isinstance(info := dev.get(key), dict) and info.get("ifname")}
+        for row in dev.get("port_table") or []:
+            if not isinstance(row, dict) or not str(row.get("port_idx","")).isdigit():
+                continue
+            port = "Port " + str(row["port_idx"])
+            is_wan = row.get("ifname") in wan_names or row.get("is_wan") is True
+            result.port(port, up=row.get("up") if isinstance(row.get("up"), bool) else None,
+                        wan_role=True if is_wan else None)
+        for name in wan_names:
+            if not any(isinstance(r,dict) and r.get("ifname")==name for r in dev.get("port_table") or []):
+                result.port(name, wan_role=True)
 
     # Uplinks -> neighbours (downstream device points at its upstream by name).
     for dev in devices:

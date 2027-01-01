@@ -97,13 +97,17 @@ def test_independent_routeros_commands(tg, monkeypatch):
                             b"!re", b"=name=sfp1", b"=mac-address=00:00:5E:00:53:AB",
                             b"=orig-mac-address=00:00:5E:00:53:AC",
                         ))
-                        writer.write(_reply(b"!re", b"=name=ether1", b"=default-name=ether1", b"=mac-address=00:00:00:00:00:00"))
+                        writer.write(_reply(b"!re", b"=name=ether1", b"=default-name=ether1", b"=running=true", b"=mac-address=00:00:00:00:00:00"))
                         writer.write(_reply(b"!re", b"=name=uplink", b"=default-name=sfp2", b"=.id=*A"))
+                    elif command == "/ip/route/print":
+                        writer.write(_reply(b"!re", b"=active=true", b"=dst-address=0.0.0.0/0",
+                                            b"=immediate-gw=192.0.2.254%ether1"))
                     elif command == "/interface/ethernet/monitor":
                         if "/system/resource/print" not in calls:
                             await reader.read()
                             return
                         writer.write(_reply(b"!re", b"=name=uplink", b"=sfp-connector-type=LC"))
+                        writer.write(_reply(b"!re", b"=name=ether1", b"=status=link-ok", b"=rate=1Gbps"))
                         writer.write(_reply(b"!re", b"=name=sfp1", b"=sfp-connector-type=copper-pigtail"))
                     elif command == "/ip/arp/print":
                         writer.write(
@@ -150,6 +154,8 @@ def test_independent_routeros_commands(tg, monkeypatch):
             assert [h.port for h in result.hosts] == ["ether48"]
             assert result.interface_macs == {"00:00:5e:00:53:aa", "00:00:5e:00:53:ab"}
             assert result.port_count == 1
+            assert result.ports["ether1"]["route"]
+            assert result.ports["ether1"]["speed"] == "1Gbps"
             assert result.port_media == {"sfp1":"dac", "uplink":"fiber", "ether1":"copper"}
             assert calls.count("/interface/ethernet/monitor") == 1
             assert result.leases[0].ip == "192.0.2.40"

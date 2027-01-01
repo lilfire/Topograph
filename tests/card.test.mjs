@@ -18,7 +18,7 @@ const cardPath = path.join(
 const src = readFileSync(cardPath, "utf8");
 const patched =
   src +
-  "\n;globalThis.__tg = { serviceGrid, serverLayout, mapSummary, rackLegend, nearbyCables, renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails, guestDetails, filterGuests, visibleTree, hiddenReservations, editorFields, suggestedType, deviceType, typePicker, iconPicker, driveLayout, entityChoices, entityOptions, bindEntity, TopographCard, DEFAULTS };";
+  "\n;globalThis.__tg = { wanSummary, serviceGrid, serverLayout, mapSummary, rackLegend, nearbyCables, renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails, guestDetails, filterGuests, visibleTree, hiddenReservations, editorFields, suggestedType, deviceType, typePicker, iconPicker, driveLayout, entityChoices, entityOptions, bindEntity, TopographCard, DEFAULTS };";
 
 const sandbox = {
   HTMLElement: class {},
@@ -1397,6 +1397,48 @@ check("rack edit controls and hints follow permissions, mode and placement warni
   assert.match(conflict, /Done/);
   assert.doesNotMatch(conflict, /Drag to move/);
   assert.doesNotMatch(T.mapSummary([], {edit:true, canEdit:false}), /data-toggle|Drag to move/);
+});
+
+check("WAN and live jacks are map annotations, not extra discovered devices", () => {
+  const opts = {...OPTS,layout:"rack",editCables:true,nb:true,rack_units:3};
+  const sw = {id:"sw",name:"Switch",role:"Switch",rack_unit:1,port_count:8,
+    ports:{outside:{wan:"route",slot:"ether7",up:true,speed:"1Gbps"},
+      1:{up:true},2:{up:false},3:{up:true,learned:true},4:{up:true},5:{up:true},
+      6:{wan:"manual",name:"Backup",up:false},bridge:{logical:true,up:true}},
+    peer_port:"5",children:[{id:"pc",name:"PC",port:"4",link_type:"eth"}]};
+  const {tree} = T.visibleTree({id:"wan",children:[sw]},opts);
+  const node = tree.children[0];
+  assert.equal(sw.children.length,1);
+  assert.equal(node.children.length,4);
+  assert.equal(node.children.find(n=>n.port==="6").status,"down");
+  assert.equal(node.children.find(n=>n.port==="outside").icon,"cloud");
+  const layout = T.computeRack(tree,opts);
+  assert.equal(layout.rackBoxes[0].cells[6].label,"outside");
+  const svg = T.renderRack(tree,opts);
+  assert.match(svg,/Internett/);
+  assert.match(svg,/Ukjent enhet/);
+  assert.match(svg,/data-jack="outside"/);
+  assert.doesNotMatch(T.renderRack(tree,{...opts,editCables:false}),/data-jack=/);
+  assert.doesNotMatch(T.switchDetails(node,tree,true,true),/Ukjent enhet|Backup/);
+});
+
+check("a known peer keeps its one cable and a WAN badge names the physical ingress", () => {
+  const sw = {id:"edge",ports:{"17":{wan:"gateway",name:"ISP <test>",up:true,vlan:70}},
+    children:[{id:"terminal",link_type:"eth",port:"17"}]};
+  const {tree} = T.visibleTree({id:"wan",children:[sw]},OPTS);
+  assert.equal(tree.children[0].children.length,1);
+  const badge = T.wanSummary([sw],{nb:true,edit:true,editCables:true});
+  for (const label of ["VLAN 70","Link oppe","ISP &lt;test&gt;","data-add-wan"]) assert.ok(badge.includes(label));
+  assert.doesNotMatch(T.wanSummary([sw],{}),/data-jack|data-add-wan/);
+  assert.equal(T.wanSummary([{ports:{1:{mode:"lan",egress:true}}}],{}),"");
+});
+
+check("distinct stack ports with the same number never share a socket", () => {
+  const sw = {id:"edge",role:"Switch",rack_unit:1,ports:{"Gi1/0/1":{up:true},"Gi2/0/1":{up:true}}};
+  const {tree} = T.visibleTree({id:"wan",children:[sw]},OPTS);
+  const box = T.computeRack(tree,{...OPTS,rack_units:2}).rackBoxes[0];
+  assert.equal(box.cells.length,2);
+  assert.ok(box.cells.every(c=>c.links.length===1));
 });
 
 console.log(`card.test.mjs: ${tests} checks passed`);

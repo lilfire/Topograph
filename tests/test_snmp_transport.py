@@ -12,7 +12,7 @@ from pysnmp.entity import config
 from pysnmp.entity.rfc3413 import cmdrsp, context
 from pysnmp.hlapi.v3arch import asyncio as snmp
 from pysnmp.proto import errind
-from pysnmp.proto.rfc1902 import Integer, ObjectName, OctetString
+from pysnmp.proto.rfc1902 import Integer, IpAddress, ObjectName, OctetString
 
 
 class _Switch:
@@ -27,6 +27,10 @@ class _Switch:
                 driver.OID_FDB_PORT + ".0.0.94.0.83.171": Integer(4),
                 driver.OID_BASEPORT_IFINDEX + ".4": Integer(10),
                 driver.OID_IFHIGH_SPEED + ".10": Integer(1000),
+                driver.OID_IFOPER + ".10": Integer(1),
+                driver.OID_IFTYPE + ".10": Integer(6),
+                driver.OID_DEFAULT_IF: Integer(10),
+                driver.OID_DEFAULT_HOP: IpAddress("192.0.2.50"),
                 driver.OID_IFNAME + ".10": OctetString("eth4"),
                 driver.OID_IF_MAU_TYPE + ".10.1": ObjectName(driver.OID_MAU_TYPES + ".26"),
                 driver.OID_IFDESCR + ".10": OctetString("backup-name"),
@@ -103,6 +107,8 @@ def test_snmp_loopback(tg, version):
             assert result.device_name == "lab-switch"
             assert result.device_model == "Lab Model"
             assert result.hosts[0].speed == "1G"
+            assert result.ports["eth4"] == {"speed": "1G", "up": True, "route": True}
+            assert result.gateway_macs["eth4"] == "00:00:5e:00:53:ab"
             assert result.port_media == {"eth4": "fiber"}
             assert [(h.mac, h.port) for h in result.hosts] == [
                 ("00:00:5e:00:53:ab", "eth4")

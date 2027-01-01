@@ -19,6 +19,7 @@ from collections import Counter, defaultdict, deque
 from .const import WAN_ID
 from .models import DriverResult, Node, Observation, WifiEntry
 from .oui import lookup_vendor, mac_to_id
+from .ports import attach_ports
 
 
 def build_topology(
@@ -306,6 +307,7 @@ def build_topology(
         known = readings - {"unknown"}
         if readings:
             node.medium = next(iter(known)) if len(known) == 1 else "unknown"
+    attach_ports(root, results, placements or {})
     return root
 
 

@@ -2,6 +2,20 @@
 
 Topograph is **vendor-neutral**. Each source is a small driver behind one interface, so supporting a new brand never touches the builder or the card.
 
+## Internet and link detection
+
+Topograph uses the managed sources you configure. The port number alone never identifies a WAN. A default route requires a recognized router. A switch's management route alone cannot mark its uplink as the internet connection.
+
+| Source | Optional evidence when available |
+|---|---|
+| RouterOS | Ethernet link state and rate, WAN list, active main IPv4 and IPv6 default routes, VLAN and PPPoE parents |
+| SNMP | Ethernet interface status and speed, IPv4 default route interface and next hop |
+| OpenWrt and EdgeOS | Link state, IPv4 and IPv6 default routes, tagged interfaces and next-hop neighbors |
+| Cisco and ArubaOS-CX | Port status and IPv4 default route output with a matching physical port |
+| UniFi and Omada | Explicit WAN assignments and link state returned by the controller |
+
+A next-hop MAC can locate the provider connection on another managed switch when a single downstream port matches. Ambiguous paths, tunnels and unsupported tables may require manual assignment in the rack. Each port can be configured independently.
+
 ## Capability matrix
 
 | Vendor / OS | Transport | Port map | Wi-Fi clients | Uplinks (LLDP) | PoE status | Status |

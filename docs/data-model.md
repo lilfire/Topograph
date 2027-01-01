@@ -4,6 +4,12 @@
 
 Everything resolves to a single **topology tree** of nodes. The root is the WAN/Internet; children nest by physical/logical connection.
 
+## WAN and physical ports
+
+Each source can publish a `ports` dictionary keyed by local interface name. It can include physical link state (`up`), `speed`, original jack (`slot`), `vlan`, cable medium, default route (`route`), routing exit (`egress`) and provider connection (`wan`). A missing state is unknown. Gateway MACs used to join forwarding tables are internal to the drivers. The root ID remains stable regardless of the number of WAN ports.
+
+The administrator command `topograph/set_placement` accepts `wan_port` with `port`, `mode` (`auto`, `wan`, or `lan`), optional `name` and optional `medium`. It updates one port on `node_id`. The cable medium remains independent of the role. Use a null medium to restore detection.
+
 ## Node fields
 
 | Field | Source | Description |

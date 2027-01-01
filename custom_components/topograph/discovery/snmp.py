@@ -55,6 +55,10 @@ OID_BASEPORT_IFINDEX = "1.3.6.1.2.1.17.1.4.1.2"  # dot1dBasePortIfIndex
 OID_IFNAME = "1.3.6.1.2.1.31.1.1.1.1"  # ifName
 OID_IFHIGH_SPEED = "1.3.6.1.2.1.31.1.1.1.15"  # ifHighSpeed in Mbps
 OID_IFDESCR = "1.3.6.1.2.1.2.2.1.2"  # ifDescr (fallback)
+OID_IFTYPE = "1.3.6.1.2.1.2.2.1.3"
+OID_IFOPER = "1.3.6.1.2.1.2.2.1.8"
+OID_DEFAULT_IF = "1.3.6.1.2.1.4.21.1.2.0.0.0.0"  # ipRouteIfIndex, default route only
+OID_DEFAULT_HOP = "1.3.6.1.2.1.4.21.1.7.0.0.0.0"  # ipRouteNextHop
 OID_IF_MAU_TYPE = "1.3.6.1.2.1.26.2.1.1.3"  # ifMauType.<ifIndex>.<MAU index>
 OID_MAU_TYPES = "1.3.6.1.2.1.26.4"
 OID_ARP_PHYS = "1.3.6.1.2.1.4.22.1.2"  # ipNetToMediaPhysAddress
@@ -265,6 +269,21 @@ class SnmpDriver(TopographDriver):
             lldp=resolve_lldp(_lldp_rem_by_port(data), _lldp_loc_by_port(data)),
         )
         result.port_media = _mau_media(data, names)
+        types = _suffix_last_int(data, OID_IFTYPE)
+        speeds = _suffix_last_int(data, OID_IFHIGH_SPEED)
+        default = _scalar(data, OID_DEFAULT_IF)
+        for idx, state in _suffix_last_int(data, OID_IFOPER).items():
+            if idx not in names or types.get(idx) != 6:  # ethernetCsmacd, exclude VLANs and bridges
+                continue
+            mbps = speeds.get(idx, 0)
+            speed = (f"{mbps/1000:g}G" if mbps >= 1000 else f"{mbps}M") if mbps else None
+            result.port(names[idx], up=state == 1 if state in (1,2,6,7) else None,
+                        route=True if str(idx) == default and state == 1 else None, speed=speed)
+            if str(idx) == default and state == 1 and OID_DEFAULT_HOP in data:
+                address = data[OID_DEFAULT_HOP]
+                mac = _phys_to_mac(data.get(f"{OID_ARP_PHYS}.{idx}.{address}"))
+                if mac:
+                    result.gateway_macs[names[idx]] = mac
         return result
 
     async def _read(self, *, validate_only: bool = False) -> dict[str, Any]:
@@ -297,6 +316,20 @@ class SnmpDriver(TopographDriver):
                     data.update(await _walk(args, OID_IF_MAU_TYPE))
             except (OSError, PySnmpError, PyAsn1Error, ValueError):
                 _LOGGER.debug("Optional SNMP MAU table unavailable")
+            try:
+                async with asyncio.timeout(3):
+                    for oid in (OID_IFTYPE, OID_IFOPER):
+                        data.update(await _walk(args, oid))
+                    err, status, _, bindings = await snmp.get_cmd(
+                        *args, snmp.ObjectType(snmp.ObjectIdentity(OID_DEFAULT_IF)),
+                        snmp.ObjectType(snmp.ObjectIdentity(OID_DEFAULT_HOP)), lookupMib=False
+                    )
+                    if not err and not status and bindings and str(bindings[0][1]).isdecimal():
+                        data[OID_DEFAULT_IF] = int(bindings[0][1])
+                        if len(bindings) > 1 and hasattr(bindings[1][1], "prettyPrint"):
+                            data[OID_DEFAULT_HOP] = bindings[1][1].prettyPrint()
+            except (OSError, PySnmpError, PyAsn1Error, ValueError):
+                _LOGGER.debug("Optional SNMP interface data unavailable")
             return data
         except (OSError, PySnmpError, PyAsn1Error, ValueError) as err:
             # Never propagate the library message, which can contain credentials.
@@ -408,7 +441,10 @@ def _suffix_last_int(table: dict[str, Any], prefix: str) -> dict[int, int]:
     for oid, value in table.items():
         suffix = _suffix(oid, prefix)
         if suffix:
-            out[suffix[-1]] = int(value)
+            try:
+                out[suffix[-1]] = int(value)
+            except (ValueError, TypeError):
+                continue
     return out
 
 

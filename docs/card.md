@@ -28,6 +28,18 @@ A free graph: router centred, nodes auto-laid-out, edges coloured by link type. 
 
 Both layouts read the **same dataset** — switching is one config key.
 
+## Internet connections in the rack
+
+Select a port or an internet badge below the rack. Administrators can also use **Edit rack → + WAN** to choose a device and enter a port name when the grid is unavailable. Use the interface name reported by the source. These settings only change the map.
+
+- **Automatic** follows the available routing and port information. It removes a saved role on this port.
+- **Internet (WAN)** marks the physical connection and lets you name it. Repeat on another port for a backup line.
+- **Local network (LAN)** suppresses automatic WAN detection on this port.
+
+The cloud marks a WAN port without a mapped peer. When a device already occupies the port, its cable stays in place and the badge identifies the WAN port. **Egress** indicates where the router sends traffic when the provider cable may be elsewhere. A traced VLAN can have an egress on the router and a WAN port on a switch.
+
+**Link up** and **Link down** describe the physical port. **Active route** is routing evidence when link state is unavailable. These indicators do not test internet access or guarantee failover. A live jack with no identified device can show **Unknown device**. These markers are excluded from device counts and history.
+
 ## Connection status
 
 **Connection unknown** lists active announcements without a known attachment. Passive addresses without a remembered port are hidden by default. Enable **Show unconfirmed devices without a port** to inspect them or assign a manual cable in rack edit mode. Explicit rack positions and manual cables remain visible.

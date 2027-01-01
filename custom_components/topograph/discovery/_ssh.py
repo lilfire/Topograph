@@ -11,6 +11,7 @@ trust-on-first-use option is planned rather than silently disabling the check.
 
 from __future__ import annotations
 
+import asyncio
 import re
 
 from .base import DriverAuthError, DriverConnectionError
@@ -34,6 +35,7 @@ async def run_commands(
     commands: list[str],
     *,
     port: int = 22,
+    optional: tuple[str, ...] = (),
 ) -> dict[str, str]:
     """Run commands over SSH and return ``{command: stdout}``.
 
@@ -54,6 +56,14 @@ async def run_commands(
             for command in commands:
                 result = await conn.run(command, check=False)
                 output[command] = result.stdout or ""
+            for command in optional:
+                try:
+                    async with asyncio.timeout(2):
+                        result = await conn.run(command, check=False)
+                        if not result.exit_status:
+                            output[command] = result.stdout or ""
+                except (OSError, asyncssh.Error):
+                    continue
             return output
     except asyncssh.PermissionDenied as err:
         raise DriverAuthError(str(err)) from err

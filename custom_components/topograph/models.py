@@ -109,6 +109,14 @@ class DriverResult:
     # Current, locally owned interface addresses, never learned client MACs.
     interface_macs: set[str] = field(default_factory=set)
     port_media: dict[str, CableMedium] = field(default_factory=dict)
+    # Keyed by the same local interface names used in FDB and neighbour rows.
+    ports: dict[str, dict] = field(default_factory=dict)
+    # Next-hop identity is used only for joining switch tables, never published.
+    gateway_macs: dict[str, str] = field(default_factory=dict)
+
+    def port(self, name: str, **facts: Any) -> None:
+        if name and len(name) <= 255:
+            self.ports.setdefault(name, {}).update({k:v for k,v in facts.items() if v is not None})
 
 
 # --------------------------------------------------------------------------- #
@@ -144,6 +152,7 @@ class Node:
     link_type: LinkType | None = None
     medium: CableMedium | None = None
     medium_override: CableMedium | None = None
+    ports: dict[str, dict] = field(default_factory=dict)
     band: str | None = None
     poe: bool | None = None
     status: Status | None = None
@@ -244,6 +253,8 @@ class Node:
                 data[key] = value
         if self.children:
             data["children"] = [child.to_dict() for child in self.children]
+        if self.ports:
+            data["ports"] = self.ports
         if self.pending:
             data["pending"] = True
         if self.name_from_vendor:

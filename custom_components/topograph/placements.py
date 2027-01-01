@@ -122,6 +122,43 @@ def _update_cable(placements, index, node_id, cable):
 def update_placements(placements, index, msg):
     """Validate against saved positions even when a refresh is still pending."""
     node_id = msg["node_id"]
+    if "wan_port" in msg:
+        if msg.keys() - {"id", "type", "entry_id", "node_id", "wan_port"}:
+            raise ValueError("Edit the port separately")
+        rule = msg["wan_port"]
+        port = rule["port"].strip()
+        mode = rule["mode"]
+        if not port or mode not in ("auto", "lan", "wan"):
+            raise ValueError("Invalid WAN port")
+        saved = dict(placements.get(node_id, {}))
+        rules = dict(saved.get("wan_ports", {}))
+        if mode == "auto":
+            rules.pop(port, None)
+        else:
+            rules[port] = {"mode": mode}
+            if mode == "wan" and (name := rule.get("name", "").strip()):
+                rules[port]["name"] = name
+        if len(rules) > 128:
+            raise ValueError("Too many port settings")
+        if rules:
+            saved["wan_ports"] = rules
+        else:
+            saved.pop("wan_ports", None)
+        if "medium" in rule:
+            media = dict(saved.get("cable_media", {}))
+            if rule["medium"] is None:
+                media.pop(port, None)
+            else:
+                media[port] = rule["medium"]
+            if media:
+                saved["cable_media"] = media
+            else:
+                saved.pop("cable_media", None)
+        if saved:
+            placements[node_id] = saved
+        else:
+            placements.pop(node_id, None)
+        return placements
     if "cable" in msg:
         if msg.keys() - {"id", "type", "entry_id", "node_id", "cable"}:
             raise ValueError("Edit the cable separately")

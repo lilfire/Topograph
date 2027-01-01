@@ -16,6 +16,7 @@ from homeassistant.core import HomeAssistant
 from ..const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from ..models import DriverResult
 from ._ssh import run_commands
+from .port_status import LINUX_COMMANDS, linux_ports
 from .base import DriverConnectionError, TopographDriver
 from .openwrt import parse_fdb, parse_leases, parse_lldp
 
@@ -54,13 +55,14 @@ class EdgeOsDriver(TopographDriver):
             out = await run_commands(
                 self._host, self._user, self._password,
                 [CMD_FDB, CMD_LEASES, CMD_LLDP],
+                optional=LINUX_COMMANDS,
             )
         except DriverConnectionError as err:
             _LOGGER.warning("EdgeOS %s unreachable: %s", self._host, err)
             return DriverResult(
                 device_id=self._device_id, device_ip=self._host, reachable=False
             )
-        return DriverResult(
+        result = DriverResult(
             device_id=self._device_id,
             device_name=self._host,
             device_ip=self._host,
@@ -69,3 +71,4 @@ class EdgeOsDriver(TopographDriver):
             neighbors=parse_lldp(out.get(CMD_LLDP, "")),
             reachable=True,
         )
+        return linux_ports(result, out)

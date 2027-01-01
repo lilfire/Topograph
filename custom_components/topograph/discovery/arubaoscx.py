@@ -15,11 +15,14 @@ from ..const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from ..models import DriverResult, HostEntry, NeighborEntry
 from ..oui import normalize_mac
 from ._ssh import find_mac, run_commands
+from .port_status import switch_ports
 from .base import DriverConnectionError, TopographDriver
 
 _LOGGER = logging.getLogger(__name__)
 
 CMD_MAC = "show mac-address-table"
+CMD_STATUS = "show interface brief"
+CMD_ROUTE = "show ip route 0.0.0.0/0"
 CMD_LLDP = "show lldp neighbor-info"
 CMD_POE = "show power-over-ethernet brief"
 
@@ -96,7 +99,8 @@ class ArubaOsCxDriver(TopographDriver):
     async def async_fetch(self) -> DriverResult:
         try:
             out = await run_commands(
-                self._host, self._user, self._password, [CMD_MAC, CMD_LLDP, CMD_POE]
+                self._host, self._user, self._password, [CMD_MAC, CMD_LLDP, CMD_POE],
+                optional=(CMD_STATUS, CMD_ROUTE),
             )
         except DriverConnectionError as err:
             _LOGGER.warning("ArubaOS-CX %s unreachable: %s", self._host, err)
@@ -105,7 +109,7 @@ class ArubaOsCxDriver(TopographDriver):
             )
         hosts = parse_mac_table(out.get(CMD_MAC, ""))
         _merge_poe(hosts, parse_poe(out.get(CMD_POE, "")))
-        return DriverResult(
+        result = DriverResult(
             device_id=self._device_id,
             device_name=self._host,
             device_ip=self._host,
@@ -113,3 +117,4 @@ class ArubaOsCxDriver(TopographDriver):
             neighbors=parse_lldp(out.get(CMD_LLDP, "")),
             reachable=True,
         )
+        return switch_ports(result, out, CMD_STATUS, CMD_ROUTE)

@@ -15,6 +15,7 @@ from ..const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from ..models import DriverResult, HostEntry, LeaseEntry, NeighborEntry, WifiEntry
 from ..oui import normalize_mac
 from ._ssh import run_commands
+from .port_status import LINUX_COMMANDS, linux_ports
 from .base import DriverConnectionError, TopographDriver
 
 _LOGGER = logging.getLogger(__name__)
@@ -126,6 +127,7 @@ class OpenWrtDriver(TopographDriver):
                 self._user,
                 self._password,
                 [CMD_FDB, CMD_LEASES, CMD_WIFI, CMD_LLDP],
+                optional=LINUX_COMMANDS,
             )
         except DriverConnectionError as err:
             _LOGGER.warning("OpenWrt %s unreachable: %s", self._host, err)
@@ -137,7 +139,7 @@ class OpenWrtDriver(TopographDriver):
         wifi = parse_wifi(out.get(CMD_WIFI, ""))
         wifi_macs = {w.mac for w in wifi}
         hosts = [h for h in parse_fdb(out.get(CMD_FDB, "")) if h.mac not in wifi_macs]
-        return DriverResult(
+        result = DriverResult(
             device_id=self._device_id,
             device_name=self._host,
             device_ip=self._host,
@@ -147,3 +149,4 @@ class OpenWrtDriver(TopographDriver):
             neighbors=parse_lldp(out.get(CMD_LLDP, "")),
             reachable=True,
         )
+        return linux_ports(result, out)

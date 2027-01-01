@@ -214,7 +214,7 @@ class TopographCoordinator(DataUpdateCoordinator[TopographData]):
                 parent = index.get(node.parent) if node.parent else None
                 if parent is None:
                     continue
-                stale = replace(node, children=[], discovery="stale", status="warn")
+                stale = replace(node, children=[], ports={}, discovery="stale", status="warn")
                 parent.children.append(stale)
                 index[stale.id] = stale
                 revived.append(stale.id)

@@ -100,14 +100,17 @@ class _Poll:
         self.api: AsyncApi | None = None
         self.read_any = False
 
-    async def read(self, *path: str, timeout: float | None = None, **params: str) -> list[dict]:
+    async def read(self, *path: str, timeout: float | None = None, words: tuple[str,...] = (), **params: str) -> list[dict]:
         if self.api is None:
             self.api = await self.driver._connect()
         try:
             async with asyncio.timeout(
                 timeout if timeout is not None else _COMMAND_TIMEOUT
             ):
-                response = self.api("/" + "/".join(path), **params) if params else self.api.path(*path)
+                if words:
+                    response = self.api.rawCmd("/" + "/".join(path) + "/print", *words)
+                else:
+                    response = self.api("/" + "/".join(path), **params) if params else self.api.path(*path)
                 rows = [row async for row in response]
             self.read_any = True
             return rows
@@ -210,7 +213,8 @@ class MikroTikDriver(TopographDriver):
                 await poll.read("ip", "dhcp-server", "lease")
             )
             leased = {lease.mac for lease in result.leases}
-            for row in await poll.read("ip", "arp"):
+            arp = await poll.read("ip", "arp")
+            for row in arp:
                 if (
                     _truthy(row.get("disabled"))
                     or row.get("status") in ("failed", "incomplete")
@@ -229,18 +233,23 @@ class MikroTikDriver(TopographDriver):
             )
             ethernet = await poll.read("interface", "ethernet")
             result.interface_macs.update(_interface_macs(ethernet))
-            cages = {}
+            monitor_ports = {}
             for row in ethernet:
                 name = str(row.get("name") or "")
                 default = str(row.get("default-name") or "")
                 if not name:
                     continue
+                disabled = _truthy(row.get("disabled"))
+                up = _truthy(row["running"]) if "running" in row else None
+                result.port(name, slot=default or name, up=False if disabled else up)
                 if re.fullmatch(r"ether\d+", default):
                     result.port_media[name] = "copper"
+                    if up and not disabled:
+                        monitor_ports[str(row.get(".id") or name)] = name
                 elif re.match(r"^(?:q?sfp|combo)", default or name, re.I):
                     result.port_media[name] = "unknown"
                     if not _truthy(row.get("disabled")):
-                        cages[str(row.get(".id") or name)] = name
+                        monitor_ports[str(row.get(".id") or name)] = name
             result.port_count = (
                 sum(
                     str(row.get("default-name") or row.get("name")).startswith("ether")
@@ -274,19 +283,23 @@ class MikroTikDriver(TopographDriver):
                 )
                 if resource:
                     self._model = resource[0].get("board-name") or self._model
-            # One bounded, one-shot read, last so a timeout cannot delay
-            # other tables or trigger another login for an optional feature.
-            if cages and poll.api is not None:
+            if poll.api is not None and ethernet:
+                await _read_routes(poll, result, arp)
+            # One bounded, one-shot read for transceiver details and link rates.
+            if monitor_ports and poll.api is not None:
                 monitors = await poll.read(
                     "interface", "ethernet", "monitor",
-                    numbers=",".join(cages), once="", timeout=_SYSTEM_TIMEOUT,
+                    numbers=",".join(monitor_ports), once="", timeout=_SYSTEM_TIMEOUT,
                 )
                 for row in monitors:
-                    name = row.get("name") or cages.get(str(row.get(".id")))
-                    if not name and len(cages) == 1 and len(monitors) == 1:
-                        name = next(iter(cages.values()))
-                    if name in cages.values():
-                        result.port_media[name] = _module_medium(row)
+                    name = row.get("name") or monitor_ports.get(str(row.get(".id")))
+                    if not name and len(monitor_ports) == 1 and len(monitors) == 1:
+                        name = next(iter(monitor_ports.values()))
+                    if name in monitor_ports.values():
+                        if result.port_media[name] != "copper":
+                            result.port_media[name] = _module_medium(row)
+                        if row.get("status") in ("link-ok", "no-link"):
+                            result.port(name, up=row["status"] == "link-ok", speed=row.get("rate"))
         except (DriverAuthError, DriverConnectionError) as exc:
             # A failed login is a session failure. Do not retry credentials for
             # each remaining command. Preserve anything already read.
@@ -394,6 +407,68 @@ class MikroTikDriver(TopographDriver):
                 )
             )
         return neighbors
+
+
+async def _read_routes(poll: _Poll, result: DriverResult, arp: list[dict]) -> None:
+    """Read only default routes. Never request PPPoE credentials or a full routing table."""
+    routes = []
+    for family, prefix in (("ip", "0.0.0.0/0"), ("ipv6", "::/0")):
+        if poll.api is None:
+            break
+        routes.extend(await poll.read(family, "route", timeout=_SYSTEM_TIMEOUT, words=(
+            "=.proplist=dst-address,active,disabled,gateway,immediate-gw,gateway-status,routing-table,routing-mark",
+            "?dst-address=" + prefix,
+        )))
+    vlans, ppp = [], []
+    if routes and poll.api is not None:
+        vlans = await poll.read("interface","vlan",timeout=_SYSTEM_TIMEOUT,
+                                words=("=.proplist=name,interface,vlan-id",))
+        # PPPoE clients can be renamed. Request only their interface mapping.
+        if poll.api is not None:
+            ppp = await poll.read("interface","pppoe-client",timeout=_SYSTEM_TIMEOUT,
+                                  words=("=.proplist=name,interface",))
+    _resolve_routes(result, routes, arp, vlans + ppp)
+    if poll.api is not None:
+        members = await poll.read("interface", "list", "member", timeout=_SYSTEM_TIMEOUT,
+                                  words=("=.proplist=list,interface,disabled", "?list=WAN"))
+        for row in members:
+            name = row.get("interface")
+            if row.get("list") == "WAN" and name in result.ports and not _truthy(row.get("disabled")):
+                result.port(name, wan_list=True)
+
+
+def _resolve_routes(result: DriverResult, routes: list[dict], arp: list[dict], interfaces: list[dict]) -> None:
+    parents = {str(row["name"]): row for row in interfaces if row.get("name") and row.get("interface")}
+    neighbors = {str(r["address"]):r for r in arp if r.get("address") and r.get("interface")
+                 and r.get("status") not in ("failed", "incomplete") and not _truthy(r.get("disabled"))}
+    physical = set(result.ports)
+    for row in routes:
+        if (row.get("dst-address") not in ("0.0.0.0/0","::/0") or not _truthy(row.get("active"))
+                or _truthy(row.get("disabled")) or (row.get("routing-table") or row.get("routing-mark") or "main") != "main"):
+            continue
+        for hop in str(row.get("immediate-gw") or row.get("gateway") or "").split(","):
+            ip, _, interface = hop.strip().partition("%")
+            neighbor = neighbors.get(ip, {})
+            if not interface:
+                if ip in physical or ip in parents:
+                    interface = ip
+                else:
+                    match = re.search(r"\breachable via (.+)$", str(row.get("gateway-status","")))
+                    interface = match[1] if match else neighbor.get("interface")
+            if not interface:
+                continue
+            port, vlan = str(interface), None
+            for _ in range(4):
+                if port not in parents:
+                    break
+                parent = parents[port]
+                vlan = parent.get("vlan-id") or vlan
+                port = str(parent["interface"])
+            if port not in physical and not vlan:
+                continue
+            result.port(port, route=True, vlan=vlan, logical=True if port not in physical else None)
+            if neighbor.get("interface") == interface and (mac := normalize_mac(neighbor.get("mac-address"))):
+                result.gateway_macs[port] = mac
 
 
 def _module_medium(row: dict) -> CableMedium:

@@ -159,6 +159,12 @@ def _resolve_coordinator(
         vol.Optional("drive_columns"): vol.Any(None, vol.All(int, vol.Range(min=1, max=16))),
         vol.Optional("guest_position"): vol.Any(None, vol.In(("left", "right", "above", "below"))),
         vol.Optional("medium_override"): vol.Any(None, vol.In(("copper", "fiber", "dac", "unknown"))),
+        vol.Optional("wan_port"): {
+            vol.Required("port"): vol.All(str, vol.Length(min=1, max=255)),
+            vol.Required("mode"): vol.In(("auto", "lan", "wan")),
+            vol.Optional("name"): vol.All(str, vol.Length(max=64)),
+            vol.Optional("medium"): vol.Any(None, vol.In(("copper", "fiber", "dac", "unknown"))),
+        },
         vol.Optional("cable"): {
             vol.Required("port"): vol.All(str, vol.Length(min=1, max=255)),
             vol.Required("peer"): str,

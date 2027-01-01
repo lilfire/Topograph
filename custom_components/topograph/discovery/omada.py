@@ -61,6 +61,16 @@ def parse_omada(
             device_mac=mac,
             reachable=True,
         )
+        result = results[dev["mac"]]
+        for row in dev.get("portTable") or dev.get("portList") or []:
+            if not isinstance(row,dict):
+                continue
+            number = row.get("port", row.get("portId"))
+            if not str(number).isdigit():
+                continue
+            is_wan = row.get("isWan") is True or str(row.get("portType","")).lower() == "wan"
+            result.port(f"Port {number}", up=row.get("linkStatus") if isinstance(row.get("linkStatus"),bool) else None,
+                        wan_role=True if is_wan else None)
 
     for dev in devices:
         result = results.get(dev.get("mac"))

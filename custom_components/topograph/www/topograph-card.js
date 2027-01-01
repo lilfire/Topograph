@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.51";
+const CARD_VERSION = "0.8.52";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -361,6 +361,10 @@ function portGrid(box, entries) {
     .filter((e) => e.parent === n && e.node.port && !["wifi", "virt", "unknown"].includes(e.node.link_type))
     .map(({ node }) => ({ node, label: node.port }));
   if (n.peer_port) connections.push({ node: n, label: n.peer_port });
+  for (const [label,info] of Object.entries(n.ports || {})) {
+    if (!info.logical && !connections.some(c=>c.label===label)) connections.push({label});
+  }
+  for (const c of connections) c.slot = n.ports?.[c.label]?.slot || c.label;
   // A saved port count from a former switch must not cover the server front.
   // Keep any actual connections and managed port grids.
   box.requiresGrid = !!connections.length || ["Switch","Router","Access point"].includes(n.role);
@@ -370,10 +374,10 @@ function portGrid(box, entries) {
   }
   const model = n.model || "";
   const hp48 = /\b1810-48G\b/i.test(model);
-  const copper = connections.filter((c) => !/sfp/i.test(c.label) && (!hp48 || portIndex(c.label) <= 48));
+  const copper = connections.filter((c) => !/sfp/i.test(c.slot) && (!hp48 || portIndex(c.slot) <= 48));
   const spec = model.match(/(?:CRS\d+-|CSS\d+-|[- ])(8|16|24|48)(?:[GP-]|$)/i);
   const count = Math.min(96, Math.max(n.port_count || (spec ? +spec[1] : 0),
-    ...copper.map((c) => portIndex(c.label))));
+    ...copper.map((c) => portIndex(c.slot))));
   // Some chassis expose a separate management jack after the paired banks.
   const management = spec && count === +spec[1] + 1;
   const bank = count - (management ? 1 : 0);
@@ -391,15 +395,19 @@ function portGrid(box, entries) {
   if (hp48) for (let i = 49; i <= 52; i++) addOptic(String(i), "SFP " + i);
   if (management) addOptic("M", "ether" + count);
   for (const c of connections) {
-    const optic = String(c.label).match(/(q?sfp)(?:-sfp)?(?:plus|\+)?[- ]?(\d+)/i);
-    const number = portIndex(c.label);
+    const optic = String(c.slot).match(/(q?sfp)(?:-sfp)?(?:plus|\+)?[- ]?(\d+)/i);
+    const number = portIndex(c.slot);
     let slot;
     if (hp48 && number >= 49 && number <= 52) slot = optics.get(String(number));
     else if (hp48 && optic && number >= 1 && number <= 4) slot = optics.get(String(48 + number));
     else if (optic) slot = addOptic((/^q/i.test(optic[1]) ? "Q" : "+") + Number(optic[2]), c.label);
     else if (management && number === count) slot = optics.get("M");
     else slot = slots[number - 1] || addOptic(c.label, c.label);
-    slot.links.push(c.node);
+    // Stack members may have the same trailing port number (e.g. Gi1/0/1
+    // and Gi2/0/1). Never route the second cable to the first jack.
+    if (slot.assigned && slot.label !== c.label) slot = addOptic(c.label, c.label);
+    slot.assigned = true;
+    if (c.node) slot.links.push(c.node);
     slot.label = c.label;
   }
   const rows = bank > 16 ? 2 : 1;
@@ -1172,7 +1180,7 @@ function deviceTitle(n, opts) {
 
 function switchDetails(node, parent, nb, admin) {
   const t = (no, en) => nb ? no : en;
-  const devices = [...(node.children || [])].sort((a,b) =>
+  const devices = (node.children || []).filter(n => !n.portMarker).sort((a,b) =>
     (a.port || "~").localeCompare(b.port || "~", "en", { numeric:true }) ||
     (a.name || a.ip || a.id).localeCompare(b.name || b.ip || b.id, "en", { numeric:true }));
   const title = [...new Set([node.name, node.model, node.ip].filter(Boolean))].join(" · ");
@@ -1537,12 +1545,15 @@ function rackBoxMarkup(box, opts, preview = false) {
   const color = STATUS_COLOR[n.status] || STATUS_FALLBACK;
   const grid = cells
     .map((c) => {
-      const lit = c.links.length > 0;
+      const info = n.ports?.[c.label];
+      const lit = c.links.length > 0 || info?.up != null || info?.wan;
       const label = c.short;
-      const active = c.links.some(n => n.status === "up");
-      const stroke = active ? STATUS_COLOR.up : lit ? STATUS_COLOR[c.links[0].status] || STATUS_FALLBACK :
+      const active = info?.up ?? c.links.some(n => n.status === "up");
+      const stroke = info?.wan ? "#40d7ff" : active ? STATUS_COLOR.up : lit ? STATUS_COLOR[c.links[0]?.status] || STATUS_FALLBACK :
         ink === "#ffffff" ? "#8493a3" : "#52606d";
-      return `<g data-socket="${esc(c.links.map(n => n.id).join(" "))}"><title>${esc(c.label)} ${esc(c.links.map((n) => n.name || n.ip).join(", "))}</title>
+      const title = [c.label,info?.wan && (info.name || "WAN"),portStatus(info,opts.nb),...c.links.map(n=>n.name || n.ip)].filter(Boolean).join(" · ");
+      const action = opts.editCables && !preview ? portAction(n.id,c.label,title) : "";
+      return `<g data-socket="${esc(c.links.map(n => n.id).join(" "))}"${action}><title>${esc(title)}</title>
       <rect x="${c.x - c.width / 2}" y="${c.y - 8}" width="${c.width}" height="16" rx="1" fill="#17202b" stroke="${stroke}" stroke-width="${lit ? 2 : 1}"/>
       <path d="M${c.x - 4} ${c.y - 5}h8" stroke="${active ? "#63ee8a" : "#525c64"}" stroke-width="2"/>
       <text x="${c.x}" y="${c.y + (c.bottom ? 17 : -10)}" fill="${ink || "#162632"}" font-size="9" text-anchor="middle">${esc(label)}</text>
@@ -1550,7 +1561,7 @@ function rackBoxMarkup(box, opts, preview = false) {
     })
     .join("");
   const clickable = n.role === "Switch" && !opts.edit && opts.tap_action !== "none";
-  const total = n.children?.length || 0;
+  const total = n.children?.filter(c=>!c.portMarker).length || 0;
   const detail = n.pending ? (opts.nb ? "Henter portdata…" : "Loading ports…") :
     needsPortAccess(n) ? (opts.nb ? "Porter krever SNMP" : "Ports require SNMP") :
     clickable ? total + (opts.nb ? (total === 1 ? " enhet · Vis" : " enheter · Se alle") :
@@ -1572,10 +1583,13 @@ function flankCardMarkup(b, opts) {
     stroke = b.conflict || b.overflow ? "#ffc442" : STATUS_COLOR[n.status] || STATUS_FALLBACK;
   const detail = b.overflow ? "U" + n.rack_unit + (opts.nb ? " · utenfor rack" : " · outside rack") :
     b.conflict ? "U" + n.rack_unit + (opts.nb ? " · konflikt" : " · conflict") :
-    n.access_driver ? "● " + n.access_driver + " · login" : "";
-  return `<g class="tg-node" data-id="${esc(n.id)}"${linkAction(n,opts)}>${deviceTitle(n,opts)}
+    n.access_driver ? "● " + n.access_driver + " · login" :
+    n.wanLabel ? [n.wanLabel,n.port].join(" · ") : "";
+  const action = n.portMarker ? (opts.editCables ? portAction(n.parent,n.port,n.name) : "") :
+    ` data-id="${esc(n.id)}"${linkAction(n,opts)}`;
+  return `<g class="tg-node"${action}>${deviceTitle(n,opts)}
     <rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="8" fill="${finish || "#191d23"}" stroke="${stroke}" stroke-width="1.6"/>
-    ${rackIcon(n, b.x + 10, b.cy - 12, faceInk(finish), opts)}
+    ${rackIcon(n.wanLabel && !n.icon && !n.device_type ? {...n,icon:"cloud"} : n, b.x + 10, b.cy - 12, faceInk(finish), opts)}
     ${rackLabels(b.h < 50 ? {...n, port:null, speed:null, band:null, link_type:null, location:null} : n, b.x + 43, b.cy, b.w - 48, opts, false, detail)}</g>`;
 }
 
@@ -2001,6 +2015,32 @@ function withGuests(tree, links, preview) {
   return root;
 }
 
+function portAction(owner,port,title) {
+  return ` data-jack="${esc(port)}" data-owner="${esc(owner)}" role="button" tabindex="0" aria-haspopup="dialog" aria-label="${esc(title)}"`;
+}
+
+function portStatus(info,nb) {
+  if (info?.up === true) return nb ? "Link oppe" : "Link up";
+  if (info?.up === false) return nb ? "Link nede" : "Link down";
+  return info?.route ? (nb ? "Aktiv rute" : "Active route") : "";
+}
+
+function portMarkers(node,nb) {
+  const markers = [];
+  for (const [port,info] of Object.entries(node.ports || {})) {
+    if (info.logical || (!info.wan && (!info.up || info.learned)) || node.peer_port === port ||
+        node.children?.some(c=>c.port === port && c.link_type !== "wifi" && c.link_type !== "virt")) continue;
+    const label = info.wan ? info.name || (nb ? "Internett" : "Internet") : (nb ? "Ukjent enhet" : "Unknown device");
+    const speed = String(info.speed || "").replace(/bps$/i,"");
+    markers.push({id:`:port:${node.id}/${port}`, parent:node.id,port,portMarker:true,
+      name:label,device_type:info.wan ? "cloud" : "unknown",icon:info.wan ? "cloud" : "unknown",
+      model:[info.wan && "WAN",info.vlan && "VLAN "+info.vlan,portStatus(info,nb)].filter(Boolean).join(" · "),
+      link_type:"eth",medium:info.medium,medium_override:info.medium_override,speed,
+      status:info.up === false ? "down" : info.up || info.route ? "up" : null,children:[]});
+  }
+  return markers;
+}
+
 function visibleTree(tree, opts) {
   let docker = 0, vms = 0;
   function visit(node) {
@@ -2025,6 +2065,15 @@ function visibleTree(tree, opts) {
           (item.link_type === "unknown" || item.discovery === "stale")) continue;
       children.push(item);
     }
+    if (node.ports) {
+      for (const c of children) {
+        const info = node.ports[c.port];
+        if (info?.wan && ["eth","fiber"].includes(c.link_type) && c.discovery !== "stale") {
+          c.wanLabel = info.name || "WAN";
+        }
+      }
+      children.push(...portMarkers(node,opts.nb));
+    }
     const copy = { ...node, children };
     // Localize only the rendering copy. Preserve the discovered name for
     // diagnostics and never save the translation as a manual override.
@@ -2046,6 +2095,26 @@ function visibleTree(tree, opts) {
 function renderGraph(tree, opts) {
   const view = visibleTree(tree, opts).tree;
   return opts.layout === "rack" ? renderRack(view, opts) : renderTopology(view, opts);
+}
+
+function wanSummary(nodes,opts) {
+  const nb = opts.nb;
+  const items = [];
+  for (const n of nodes) {
+    for (const [port,info] of Object.entries(n.ports || {})) {
+      if (!info.wan && !(info.egress && !info.mode) && !(opts.edit && info.mode)) continue;
+      const label = info.wan ? info.name || (nb ? "Internett" : "Internet") :
+        info.mode === "lan" ? "LAN" : (nb ? "Rute ut" : "Egress");
+      const origin = [n.name || n.model || n.ip || n.id,port,info.vlan && "VLAN "+info.vlan].filter(Boolean).join(" · ");
+      const status = portStatus(info,nb) || (nb ? "Ukjent status" : "Status unknown");
+      const color = info.up === false ? STATUS_COLOR.down : info.up || info.route ? STATUS_COLOR.up : STATUS_FALLBACK;
+      const cloud = info.wan ? `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24">${iconPath("cloud",0,0)}</svg>` : "";
+      items.push(`<button type="button" ${opts.editCables ? `data-owner="${esc(n.id)}" data-jack="${esc(port)}"` : "disabled"}>
+        ${cloud}<b>${esc(label)}</b><span>${esc(origin)}</span><i style="background:${color}"></i><span>${status}</span></button>`);
+    }
+  }
+  if (opts.editCables && opts.edit && nodes.length) items.push(`<button type="button" data-add-wan>+ WAN</button>`);
+  return items.length ? `<div class="tg-wan">${items.join("")}</div>` : "";
 }
 
 function rackLegend(opts) {
@@ -2146,6 +2215,20 @@ const STYLES = `
   .tg-wrap.rack { background: #191c20; color: #c1d0dc; border-radius: 9px; }
   .tg-edit [data-id] { touch-action: none; user-select: none; -webkit-user-select: none; }
   .tg-cables { pointer-events:none; }
+  [data-jack] { cursor:pointer; }
+  g[data-jack]:is(:hover,:focus-visible) > rect:first-of-type { stroke:#65e8ff; stroke-width:2.5; }
+  .tg-wan { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0; }
+  .tg-wan button { display:flex; align-items:center; gap:5px 10px; flex-wrap:wrap; font-size:12px;
+    background:#17242f; border:1px solid #354857; padding:7px 10px; color:#b9cad9; max-width:100%; overflow-wrap:anywhere; }
+  .tg-wan button:enabled:hover { border-color:#40d7ff; }
+  .tg-wan button:disabled { cursor:default; }
+  .tg-wan i { width:8px; height:8px; border-radius:50%; }
+  .tg-wan b, .tg-wan [data-add-wan] { color:#75e1ff; }
+  .tg-wire-editor .tg-port-field { display:grid; grid-template-columns:minmax(0,1fr); border:0; padding:0; gap:5px; margin-top:14px; cursor:default; background:none; }
+  .tg-wire-editor .tg-port-field[hidden] { display:none; }
+  .tg-port-field :is(input,select) { box-sizing:border-box; margin:0; width:100%; max-width:none; padding:10px; }
+  .tg-port-readout { margin:14px 0; padding:12px; background:#111a23; border-radius:9px; color:#bfeaff;
+    overflow-wrap:anywhere; line-height:1.55; }
   .tg-hit { fill:none; stroke:transparent; stroke-width:13; pointer-events:stroke; cursor:pointer; }
   @media (pointer:coarse) { .tg-hit { stroke-width:23; } }
   .tg-wire:is(.tg-selected,:focus-visible) { outline:none; }
@@ -2593,6 +2676,14 @@ class TopographCard extends HTMLElement {
 
   _onClick(ev) {
     const wire = ev.target.closest("[data-wire]");
+    let jack = ev.target.closest("[data-jack],[data-add-wan]");
+    if (wire && ev.type === "click" && ev.detail) {
+      jack = this.shadowRoot.elementsFromPoint(ev.clientX,ev.clientY)
+        .map(el => el.closest("[data-socket][data-jack]")).find(Boolean);
+    }
+    if (jack && !this._drag && this._hass?.user?.is_admin) {
+      return this._editPort(jack.dataset.owner,jack.dataset.jack);
+    }
     if (wire && !this._drag && this._hass?.user?.is_admin) {
       return this._editCable(this._cableHits(ev,wire));
     }
@@ -2680,6 +2771,103 @@ class TopographCard extends HTMLElement {
     }
   }
 
+  _editPort(owner,initial) {
+    const dialog = this._wireEditor, nb = this._nb(), t = (no,en) => nb ? no : en;
+    if (dialog.open) return;
+    const nodes = flatten(this._visibleTree,true).map(e=>e.node).filter(n =>
+      !n.portMarker && n!==this._visibleTree && !n.guestKind && n.link_type !== "virt");
+    nodes.sort((a,b)=>Number(!!b.ports || !!b.port_count)-Number(!!a.ports || !!a.port_count));
+    if (!nodes.length) return;
+    const name = n=>n.name || n.model || n.ip || n.id;
+    dialog.innerHTML = `<form>
+      <header><h3 id="tg-cable-title">${t("Port og internett","Port and internet")}</h3>
+        <button type="button" autofocus aria-label="${t("Lukk","Close")}">×</button></header>
+      <label class="tg-port-field">${t("Enhet","Device")}
+        <select name="owner">${nodes.map(n=>`<option value="${esc(n.id)}" ${n.id===owner?"selected":""}>${esc([name(n),n.ip!==name(n)&&n.ip].filter(Boolean).join(" · "))}</option>`).join("")}</select></label>
+      <label class="tg-port-field">Port<input name="jack" required maxlength="255" autocomplete="off" list="tg-ports" placeholder="${t("Velg eller skriv portnavn","Choose or enter port name")}"/></label>
+      <datalist id="tg-ports"></datalist>
+      <div class="tg-port-readout"></div>
+      <label class="tg-port-field">${t("Portrolle","Port role")}<select name="mode">
+        <option value="auto">${t("Automatisk","Automatic")}</option>
+        <option value="wan">${t("Internett (WAN)","Internet (WAN)")}</option>
+        <option value="lan">${t("Lokalt nett (LAN)","Local network (LAN)")}</option>
+      </select></label>
+      <label class="tg-port-field">${t("Navn på forbindelsen","Connection name")}<input name="wanName" maxlength="64" placeholder="${t("Internett","Internet")}"/></label>
+      <label class="tg-port-field">${t("Kabeltype","Cable medium")}<select name="medium">
+        <option value="">${t("Automatisk","Automatic")}</option>
+        ${["copper","fiber","dac","unknown"].map(k=>`<option value="${k}">${mediumLabel(k,nb)}</option>`).join("")}</select></label>
+      <small>${t("Gjelder kun kartet. Linkstatus viser den fysiske forbindelsen. Internett testes ikke.",
+        "Map only. Link status is physical. Internet reachability is not tested.")}</small>
+      <div role="status"></div><footer><button type="button">${t("Avbryt","Cancel")}</button>
+        <button type="submit">${t("Lagre","Save")}</button></footer>
+    </form>`;
+    const form = dialog.querySelector("form"), f = form.elements;
+    const notice = form.querySelector("[role=status]");
+    let device, original;
+    const modeChanged = () => { f.wanName.parentElement.hidden = f.mode.value !== "wan"; };
+    const read = () => {
+      const port = f.jack.value.trim();
+      const facts = Object.hasOwn(device.ports || {},port) ? device.ports[port] : {};
+      const peers = device.children.filter(c=>!c.portMarker && c.port===port && ["eth","fiber"].includes(c.link_type));
+      const via = nodes.find(n=>n.id===facts.via);
+      const source = facts.wan==="gateway" ? t("Gateway via switch","Gateway via switch") :
+        facts.wan_role || facts.wan_list ? t("WAN meldt av utstyret","Device reports WAN") :
+        facts.route ? t("Standardrute","Default route") : "";
+      form.querySelector(".tg-port-readout").textContent = [
+        portStatus(facts,nb),facts.speed,source,via && name(via),facts.vlan && "VLAN "+facts.vlan,
+        peers.length===1 ? name(peers[0]) : peers.length ? peers.length+t(" enheter"," devices") : ""
+      ].filter(Boolean).join(" · ") || t("Ingen portstatus rapportert","No link status reported");
+      f.mode.value = facts.mode || (owner || facts.wan ? "auto" : "wan");
+      f.wanName.value = facts.name || "";
+      original = f.medium.value = facts.medium_override || "";
+      f.medium.options[0].textContent = [t("Automatisk","Automatic"),mediumLabel(facts.medium,nb)].filter(Boolean).join(" · ");
+      f.medium.parentElement.hidden = !!peers.length || port===device.peer_port || !!facts.logical;
+      notice.textContent = "";
+      modeChanged();
+    };
+    const choose = () => {
+      device = nodes.find(n=>n.id===f.owner.value);
+      const grid = this._layout.rackBoxes.find(b=>b.node.id===device.id)?.cells || [];
+      const ports = new Set([...grid.map(c=>c.label),...Object.keys(device.ports || {}),
+        ...device.children.filter(c=>c.port && c.link_type==="eth").map(c=>c.port)]);
+      form.querySelector("datalist").innerHTML = [...ports].map(p=>`<option value="${esc(p)}"></option>`).join("");
+      f.jack.value = device.id === owner ? initial || "" : "";
+      read();
+    };
+    f.owner.onchange = choose;
+    f.jack.oninput = read;
+    f.mode.onchange = modeChanged;
+    choose();
+    for (const button of form.querySelectorAll("[type=button]")) button.onclick = () => dialog.close();
+    dialog.oncancel = ev => { if (form.inert) ev.preventDefault(); };
+    dialog.onclose = () => {
+      if (dialog.open) return;
+      dialog.replaceChildren();
+      dialog.onclose = dialog.oncancel = null;
+      this._highlightCable(null);
+      if (this.isConnected) this._render(true);
+    };
+    form.onsubmit = async ev => {
+      ev.preventDefault();
+      if (form.inert || !this._hass?.user?.is_admin) return;
+      const wan_port = {port:f.jack.value.trim(),mode:f.mode.value};
+      if (wan_port.mode==="wan") wan_port.name = f.wanName.value.trim();
+      if (!f.medium.parentElement.hidden && f.medium.value !== original) wan_port.medium = f.medium.value || null;
+      const msg = {type:"topograph/set_placement",node_id:device.id,wan_port};
+      if (this._config.entry_id) msg.entry_id = this._config.entry_id;
+      form.inert = true;
+      notice.textContent = t("Lagrer…","Saving…");
+      try {
+        await this._hass.connection.sendMessagePromise(msg);
+        if (dialog.contains(form)) dialog.close();
+      } catch {
+        form.inert = false;
+        notice.textContent = t("Kunne ikke lagre porten. Kontroller portnavnet.","Could not save. Check the port name.");
+      }
+    };
+    dialog.showModal();
+  }
+
   _editCable(indices) {
     const dialog = this._wireEditor;
     const nb = this._nb(), t = (no,en) => nb ? no : en;
@@ -2745,7 +2933,11 @@ class TopographCard extends HTMLElement {
       if (form.inert || !this._hass?.user?.is_admin) return;
       const {node,parent} = current.wire;
       const cable = {port:node.port,peer:node.id,peer_port:node.peer_port || null,medium:form.elements.medium.value || null};
-      const msg = {type:"topograph/set_placement",node_id:parent.id,cable};
+      const msg = {type:"topograph/set_placement",node_id:parent.id};
+      if (node.portMarker) {
+        const info = parent.ports[node.port];
+        msg.wan_port = {port:node.port,mode:info.mode || "auto",name:info.name || "",medium:cable.medium};
+      } else msg.cable = cable;
       if (this._config.entry_id) msg.entry_id = this._config.entry_id;
       form.inert = true;
       notice.textContent = t("Lagrer…","Saving…");
@@ -2788,7 +2980,7 @@ class TopographCard extends HTMLElement {
     const parent = item.parent !== this._visibleTree ? item.parent.id : "";
     const targets = entries
       .map((e) => e.node)
-      .filter((v) => !exclude.has(v.id))
+      .filter((v) => !exclude.has(v.id) && !v.portMarker)
       .sort((a, b) => (a.rack_unit || 99) - (b.rack_unit || 99));
     const label = (v) => [v.name, v.ip !== v.name ? v.ip : null].filter(Boolean).join(" · ") || v.id;
     const presets = [
@@ -3266,6 +3458,7 @@ class TopographCard extends HTMLElement {
   }
 
   _onPointerDown(ev) {
+    if (ev.target.closest("[data-jack]")) return;
     if (!this._editing() || this._drag || ev.button !== 0 || ev.isPrimary === false) return;
     const group = ev.target.closest("[data-id]");
     if (!group) return;
@@ -3539,7 +3732,7 @@ class TopographCard extends HTMLElement {
     const pending = all.filter((n) => n.access_driver);
     this._layout = rack ? computeRack(tree, cfg) : null;
     const unlocated = this._layout?.unlocated ?? tree.children.filter(n => n.link_type === "unknown" && !n.children.length);
-    const mapped = all.filter(n => !unlocated.includes(n));
+    const mapped = all.filter(n => !n.portMarker && !unlocated.includes(n));
     const access = this.shadowRoot.querySelector(".tg-access");
     if (this._hass?.user?.is_admin !== false && pending.length) {
       const open = access.querySelector("details")?.open;
@@ -3584,7 +3777,7 @@ class TopographCard extends HTMLElement {
     });
     this._summaryBar.innerHTML = rack ? "" : summary;
     this._footer.innerHTML = rack
-      ? rackLegend(cfg) +
+      ? wanSummary(mapped,cfg) + rackLegend(cfg) +
         (outside || hint ? `<div class="tg-placement">${[outside,hint].filter(Boolean).join(" ")}</div>` : "") +
         `<div class="tg-summary">${summary}</div>`
       : "";
