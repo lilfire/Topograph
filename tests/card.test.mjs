@@ -18,7 +18,7 @@ const cardPath = path.join(
 const src = readFileSync(cardPath, "utf8");
 const patched =
   src +
-  "\n;globalThis.__tg = { renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails, guestDetails, filterGuests, visibleTree, hiddenReservations, editorFields, suggestedType, deviceType, typePicker, iconPicker, driveLayout, entityChoices, entityOptions, bindEntity, TopographCard, DEFAULTS };";
+  "\n;globalThis.__tg = { mapSummary, renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails, guestDetails, filterGuests, visibleTree, hiddenReservations, editorFields, suggestedType, deviceType, typePicker, iconPicker, driveLayout, entityChoices, entityOptions, bindEntity, TopographCard, DEFAULTS };";
 
 const sandbox = {
   HTMLElement: class {},
@@ -1142,6 +1142,26 @@ check("only manual physical links have editable ports and VMs have no rack contr
   }
   assert.ok(!T.editorFields({}, {mounted:true,vm:"yes"}).canMount);
   assert.ok(T.editorFields({is_vm:true}, {mounted:true,vm:"no"}).inRack);
+});
+
+check("rack summary counts current wired links separately from past links and hidden guests", () => {
+  const summary = T.mapSummary([
+    {status:"up", link_type:"fiber", port:"1"},
+    {status:"up", link_type:"wifi", port:"AP"},
+    {discovery:"stale", link_type:"eth", port:"2"},
+  ], {nb:true, docker:3, vms:1, unlocated:2, canEdit:true, edit:true, suggested:true});
+  for (const part of ["3</b> på kartet","2</b> aktive","1</b> med port","2</b> uten kjent tilkobling",
+    "3</b> Docker","1</b> VM","tg-proposal","Dra for å flytte","Ferdig"]) assert.ok(summary.includes(part), part);
+});
+
+check("rack edit controls and hints follow permissions, mode and placement warnings", () => {
+  const view = T.mapSummary([], {canEdit:true});
+  assert.match(view, /Edit rack/);
+  assert.doesNotMatch(view, /Drag to move|tg-proposal|Hidden/);
+  const conflict = T.mapSummary([], {canEdit:true, edit:true, placementHint:"Conflict"});
+  assert.match(conflict, /Done/);
+  assert.doesNotMatch(conflict, /Drag to move/);
+  assert.doesNotMatch(T.mapSummary([], {edit:true, canEdit:false}), /data-toggle|Drag to move/);
 });
 
 console.log(`card.test.mjs: ${tests} checks passed`);

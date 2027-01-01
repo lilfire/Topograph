@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.41";
+const CARD_VERSION = "0.8.42";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -1867,6 +1867,33 @@ function renderGraph(tree, opts) {
   return opts.layout === "rack" ? renderRack(view, opts) : renderTopology(view, opts);
 }
 
+function mapSummary(mapped, {unlocated, docker, vms, suggested, canEdit, edit, nb, placementHint}) {
+  const t = (no, en) => nb ? no : en;
+  const online = mapped.filter(n => n.status === "up").length;
+  const wired = mapped.filter(n => n.port && ["eth","fiber"].includes(n.link_type) && n.discovery !== "stale").length;
+  const hidden = [
+    docker && `<span title="${t("Mulige Docker-containere", "Likely Docker containers")}"><b>${docker}</b> Docker</span>`,
+    vms && `<span><b>${vms}</b> ${vms === 1 ? "VM" : t("VM-er", "VMs")}</span>`,
+  ].filter(Boolean).join(" · ");
+  const tips = [
+    suggested && `<span class="tg-proposal">${t("Foreslått", "Suggested")}<span> ${t("plassering", "placement")}</span></span>`,
+    edit && canEdit && !placementHint && `<span>${t("Dra for å flytte · Trykk for å redigere", "Drag to move · Tap to edit")}</span>`,
+  ].filter(Boolean).join("");
+  const action = edit ? t("Ferdig", "Done") : t("Rediger rack", "Edit rack");
+  return `<div class="tg-counts">
+      <span><b>${mapped.length}</b> ${t("på kartet", "on map")}</span>
+      <span class="tg-online"><b>${online}</b> ${t("aktive", "online")}</span>
+      <span><b>${wired}</b> ${t("med port", "with port")}</span>
+      ${unlocated ? `<span><b>${unlocated}</b> ${t("uten kjent tilkobling", "connection unknown")}</span>` : ""}
+      ${hidden ? `<span class="tg-hidden-count">${t("Skjult", "Hidden")} ${hidden}</span>` : ""}
+    </div>
+    ${tips ? `<div class="tg-tips">${tips}</div>` : ""}
+    ${canEdit ? `<button type="button" data-toggle>
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+        <path d="${edit ? "M4 12l5 5L20 6" : "M4 16 16 4l4 4L8 20H4z M13 7l4 4"}"/>
+      </svg>${action}</button>` : ""}`;
+}
+
 const STYLES = `
   :host { display: block; }
   ha-card { padding: 8px 8px 4px; overflow: hidden; }
@@ -1893,8 +1920,15 @@ const STYLES = `
   .tg-wrap.rack { background: #191c20; color: #c1d0dc; border-radius: 9px; }
   .tg-edit [data-id] { touch-action: none; user-select: none; -webkit-user-select: none; }
   .tg-cables { pointer-events:none; }
-  .tg-key { display:flex; gap:14px; flex-wrap:wrap; justify-content:center; margin:10px 0; font-size:12px; }
-  .tg-key span { border-left: 4px solid; padding-left:5px; }
+  .tg-key:not(:empty) { display:flex; gap:5px 14px; flex-wrap:wrap; justify-content:center; margin:4px 0 8px;
+    font-size:12px; line-height:1.3; color:var(--secondary-text-color,#a6b5c4); }
+  .tg-key span { display:inline-flex; align-items:center; gap:5px; }
+  .tg-key i { width:7px; height:7px; border-radius:50%; background:currentColor; }
+  .tg-key .tg-line { width:16px; height:0; border-top:2px solid; border-radius:0; background:transparent; }
+  .tg-key .tg-dash { border-top-style:dashed; }
+  .tg-key .tg-fiber { border-top-width:4px; }
+  .tg-key .tg-manual { border:1px solid; background:transparent; }
+  .tg-key .tg-eth { width:16px; height:2px; border-radius:0; background:linear-gradient(to right,#38d6ff 50%,#ff6ab0 50%); }
   .tg-status, .tg-loading, .tg-hint, .tg-access details, .tg-access .tg-port-info { font-size:13px; padding:6px 10px; line-height:1.6; }
   .tg-status:empty, .tg-loading:empty {display:none;}
   .tg-access summary { cursor:pointer; }
@@ -2054,8 +2088,39 @@ const STYLES = `
   .tg-node, .tg-bundle { cursor: pointer; }
   .tg-node:hover rect { filter: brightness(1.25); }
   .tg-empty { padding: 24px; text-align: center; color: var(--secondary-text-color,#9aa0a6); }
-  .tg-head { display:flex; justify-content:space-between; align-items:center;
-             padding: 4px 6px; font-size: 13px; color: var(--secondary-text-color,#9aa0a6); }`;
+  .tg-summary:not(:empty) { display:grid; grid-template-columns:1fr auto auto; align-items:center;
+    gap:6px 16px; padding:6px; font-size:13px; line-height:1.45; color:var(--secondary-text-color,#a6b5c4); }
+  .tg-counts, .tg-tips { display:flex; flex-wrap:wrap; align-items:center; gap:3px 16px; }
+  .tg-counts b { color:var(--primary-text-color,#edf3fa); font-weight:600; font-variant-numeric:tabular-nums; }
+  .tg-online::before, .tg-proposal::before { content:""; display:inline-block; vertical-align:middle;
+    width:7px; height:7px; margin:0 6px 2px 0; border-radius:50%; background:#2ed573; }
+  .tg-proposal::before { width:14px; height:9px; border:1px dashed currentColor; border-radius:3px; background:none; }
+  .tg-hidden-count { border-left:1px solid var(--divider-color,#455262); padding-left:14px; }
+  .tg-tips { font-size:12px; }
+  .tg-summary button { grid-column:3; grid-row:1; display:flex; gap:6px; align-items:center;
+    white-space:nowrap; padding:7px 12px; border-radius:8px; font-weight:500; --accent:var(--primary-color,#22b3da);
+    border-color:color-mix(in srgb,var(--accent) 42%,transparent); background:color-mix(in srgb,var(--accent) 10%,transparent); }
+  .tg-summary button svg { color:var(--accent); }
+  .tg-summary button:hover { background:color-mix(in srgb,var(--accent) 20%,transparent); }
+  .tg-summary button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .tg-placement { font-size:13px; padding:6px 10px; border-left:3px solid #e9a72b; }
+  .tg-footer { container-type:inline-size; }
+  @container (max-width:1080px) {
+    .tg-summary:not(:empty) { grid-template-columns:1fr auto; gap:4px 10px; }
+    .tg-summary button { grid-column:2; }
+    .tg-tips { grid-column:1 / -1; }
+  }
+  @container (max-width:650px) {
+    .tg-counts { font-size:12px; gap:2px 10px; }
+    .tg-hidden-count { flex-basis:100%; border:0; padding:0; }
+    .tg-summary button { padding:9px; }
+    .tg-tips { column-gap:12px; }
+    .tg-proposal span { display:none; }
+  }
+  @container (max-width:390px) {
+    .tg-summary button svg { display:none; }
+    .tg-summary button { padding:9px 7px; font-size:12px; }
+  }`;
 
 const EDITOR_STYLES = `
   :host { display: block; }
@@ -2174,13 +2239,14 @@ class TopographCard extends HTMLElement {
   _ensureShell() {
     if (this._built) return;
     this.shadowRoot.innerHTML = `<style>${STYLES}</style><ha-card>
-      <div class="tg-head"></div><div class="tg-loading" role="status"></div><div class="tg-access"></div>
+      <div class="tg-summary"></div><div class="tg-loading" role="status"></div><div class="tg-access"></div>
       <div class="tg-editbar"></div><div role="status" class="tg-status"></div>
-      <div class="tg-wrap"></div><div class="tg-key"></div></ha-card>
+      <div class="tg-wrap"></div><div class="tg-footer"></div><div class="tg-key"></div></ha-card>
       <dialog aria-labelledby="tg-switch-title"></dialog>
       <dialog class="tg-release" aria-labelledby="tg-release-title"></dialog>`;
     const root = this.shadowRoot;
-    this._head = root.querySelector(".tg-head");
+    this._summaryBar = root.querySelector(".tg-summary");
+    this._footer = root.querySelector(".tg-footer");
     this._wrap = root.querySelector(".tg-wrap");
     this._bar = root.querySelector(".tg-editbar");
     this._notice = root.querySelector(".tg-status");
@@ -2962,10 +3028,6 @@ class TopographCard extends HTMLElement {
     this._layout = rack ? computeRack(tree, cfg) : null;
     const unlocated = this._layout?.unlocated ?? tree.children.filter(n => n.link_type === "unknown" && !n.children.length);
     const mapped = all.filter(n => !unlocated.includes(n));
-    this._head.innerHTML = `<span>${mapped.length} ${t("på kartet", "on map")} · ${mapped.filter((n) => n.status === "up").length} ${t("aktive", "online")} · ${mapped.filter((n) => n.port && ["eth","fiber"].includes(n.link_type) && n.discovery !== "stale").length} ${t("med port", "with port")}${unlocated.length ? ` · ${unlocated.length} ${t("uten kjent tilkobling", "connection unknown")}` : ""}${docker ? ` · ${docker} ${docker === 1 ? t("mulig Docker-container skjult", "likely Docker container hidden") : t("mulige Docker-containere skjult", "likely Docker containers hidden")}` : ""}</span>
-      ${rack && this._hass?.user?.is_admin !== false ? `<button data-toggle>${cfg.edit ? t("Ferdig", "Done") : t("Rediger rack", "Edit rack")}</button>` : ""}`;
-    if (vms) this._head.querySelector("span").append(" · " + vms + " " +
-      (vms === 1 ? t("VM skjult", "VM hidden") : t("VM-er skjult", "VMs hidden")));
     const access = this.shadowRoot.querySelector(".tg-access");
     if (this._hass?.user?.is_admin !== false && pending.length) {
       const open = access.querySelector("details")?.open;
@@ -2992,39 +3054,35 @@ class TopographCard extends HTMLElement {
         )
       : this._reserved.length
         ? t("Trykk på en gul rad for å frigjøre den, eller dra en enhet dit.", "Select an amber row to release it, or drag a device onto it.")
-      : cfg.edit
-        ? t(
-            "Dra til en ledig rad. Trykk på en enhet for å endre navn, ikon eller kabling.",
-            "Drag to a free row. Select a device to edit its name, icon or cabling.",
-          )
         : "";
     this._wrap.classList.toggle("rack", rack);
-    const suggested = this._layout?.rackBoxes.some((b) => b.suggested);
-    const extra = suggested
-      ? t("Stiplet ramme viser foreslått plassering.", "Dashed borders indicate suggested positions.")
+    this._wrap.innerHTML = rack ? renderRack(tree, cfg, this._layout) : renderTopology(tree, cfg);
+    const summary = mapSummary(mapped, {
+      unlocated:unlocated.length, docker, vms, nb:cfg.nb, edit:cfg.edit, placementHint:hint,
+      suggested:this._layout?.rackBoxes.some(b => b.suggested),
+      canEdit:rack && this._hass?.user?.is_admin !== false,
+    });
+    this._summaryBar.innerHTML = rack ? "" : summary;
+    this._footer.innerHTML = rack
+      ? (outside || hint ? `<div class="tg-placement">${[outside,hint].filter(Boolean).join(" ")}</div>` : "") +
+        `<div class="tg-summary">${summary}</div>`
       : "";
-    this._wrap.innerHTML =
-      (outside ? '<div class="tg-hint">' + outside + "</div>" : "") +
-      (extra ? '<div class="tg-hint">' + extra + "</div>" : "") +
-      (hint ? `<div class="tg-hint">${hint}</div>` : "") +
-      (rack ? renderRack(tree, cfg, this._layout) : renderTopology(tree, cfg));
     this.shadowRoot.querySelector(".tg-key").innerHTML =
       rack && cfg.show_legend
         ? [
-            ["#2ed573", t("Aktiv", "Online")],
-            ["#ff4757", t("Frakoblet", "Offline")],
+            [STATUS_COLOR.up, t("Aktiv", "Online")],
+            [STATUS_COLOR.down, t("Frakoblet", "Offline")],
             [STATUS_COLOR.warn, t("Sist sett", "Last seen")],
-            [STATUS_COLOR.stale, t("┄ Siste kjente port", "┄ Last known port")],
+            [STATUS_COLOR.stale, t("Siste kjente port", "Last known port"), "tg-line tg-dash"],
             ["#8394a8", t("Ukjent", "Unknown")],
-            ["#90b6ca", t("┄ Antatt, ukjent port", "┄ Inferred, unknown port")],
-            ["#ff9f43", "Fiber"],
-            ["#5ac8fa", "Wi-Fi"],
-            ["#a55eea", "VM"],
-            ["#38d6ff", "Ethernet"],
-            ["#ff6ab0", "Ethernet"],
-            ["#fff", "○ " + t("Manuell", "Manual")],
+            ["#90b6ca", t("Antatt, ukjent port", "Inferred, unknown port"), "tg-line tg-dash"],
+            [LINK_STYLE.fiber.color, "Fiber", "tg-line tg-fiber"],
+            [LINK_STYLE.wifi.color, "Wi-Fi", "tg-line tg-dash"],
+            [LINK_STYLE.virt.color, "VM", "tg-line tg-dash"],
+            ["currentColor", "Ethernet", "tg-eth"],
+            ["currentColor", t("Manuell", "Manual"), "tg-manual"],
           ]
-            .map(([color, title]) => `<span style="border-color:${color}">${title}</span>`)
+            .map(([color, title, style = ""]) => `<span><i class="${style}" style="color:${color}"></i>${title}</span>`)
             .join("")
         : "";
   }
