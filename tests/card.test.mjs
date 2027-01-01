@@ -889,6 +889,42 @@ check("assigned guests use separate visibility filters and keep measured data in
   assert.equal(T.visibleTree(tree,OPTS).tree.children[0].children[1].port,"4");
 });
 
+check("rack host lists assigned and detected guests even with both filters off", () => {
+  const host={id:"lab",device_type:"server",vm_host:true,docker_host:true,rack_unit:1,size_u:4,
+    children:[{id:"detected",name:"Compute",link_type:"virt"}]};
+  const tree={id:"wan",children:[host,
+    {id:"vm",name:"Lab <VM>",ip:"192.0.2.40"},{id:"app",name:"Gallery",ip:"192.0.2.41"}]};
+  const before=JSON.stringify(tree);
+  const opts={...OPTS,rack_units:4,show_virtual:false,show_docker:false,guestLinks:{lab:{vm:"vm",app:"docker"}}};
+  const view=T.visibleTree(tree,opts);
+  assert.equal(view.vms,2);
+  assert.equal(view.docker,1);
+  assert.equal(view.tree.children[0].children.length,0);
+  const svg=T.renderRack(view.tree,opts);
+  assert.ok(svg.includes("VM host · 2") && svg.includes("Docker host · 1"));
+  assert.ok(svg.includes("Gallery") && svg.includes("Compute") && svg.includes("Lab &lt;VM&gt;"));
+  assert.ok(svg.includes("192.0.2.40") && svg.includes("192.0.2.41"));
+  assert.ok(!svg.includes('data-id="vm"') && !svg.includes('data-id="app"') && !svg.includes("<VM>"));
+  assert.ok(svg.includes('data-host-list=""') && tagsBalanced(svg,"svg"));
+  assert.ok(!T.renderRack(view.tree,{...opts,tap_action:"none"}).includes('aria-haspopup="dialog"'));
+  assert.equal(JSON.stringify(tree),before);
+});
+
+check("compact hosts show counters and dense lists fit the chassis", () => {
+  const host={id:"lab",device_type:"server",vm_host:true,rack_unit:1,
+    children:Array.from({length:25},(_,i)=>({id:"g"+i,link_type:"virt",name:"Lab "+i}))};
+  for (const size_u of [1,2,4]) {
+    const cfg={...OPTS,rack_units:4,show_virtual:false};
+    const view=T.visibleTree({id:"wan",children:[{...host,size_u}]},cfg);
+    const svg=T.renderRack(view.tree,cfg);
+    assert.ok(svg.includes("VM host · 25") && svg.includes('aria-haspopup="dialog"'));
+    assert.equal(svg.includes("data-host-list"),size_u>1);
+    assert.equal(svg.includes("Lab 0"),size_u>1);
+    assert.ok(!svg.includes("Lab 24") && !svg.includes("NaN"));
+    if (size_u===4) assert.ok(svg.includes("+ 18 more"));
+  }
+});
+
 check("automatic VM ownership and manual wiring take priority over old assignments", () => {
   const tree={id:"wan",children:[
     {id:"auto",children:[{id:"vm",link_type:"virt"}]},

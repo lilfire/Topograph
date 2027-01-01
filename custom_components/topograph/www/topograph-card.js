@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.31";
+const CARD_VERSION = "0.8.32";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -881,8 +881,8 @@ function deviceType(n) {
 
 // A server may host both workloads.
 const HOST_ROLES = [
-  {key:"vm_host", nb:"VM-vert", en:"VM host", color:"#cbb5ff"},
-  {key:"docker_host", nb:"Docker-vert", en:"Docker host", color:"#75dafa"},
+  {key:"vm_host", kind:"vm", nb:"VM-vert", en:"VM host", color:"#cbb5ff"},
+  {key:"docker_host", kind:"docker", nb:"Docker-vert", en:"Docker host", color:"#75dafa"},
 ];
 
 function hostRoles(n) {
@@ -1193,35 +1193,96 @@ function driveTray({x,y,w,h,number}, opts, serverId) {
   </g>`;
 }
 
+function hostInventory(node) {
+  const guests = node.hostGuests ?? (node.children || []).filter(c => c.link_type === "virt");
+  return HOST_ROLES.filter(role => node[role.key] ||
+    (role.kind === "vm" && node.autoHost && node.vm_host == null)).map(role => {
+    const items = guests.filter(g => (g.guestKind || "vm") === role.kind)
+      .map(g => ({...g, label:g.name || g.ip || g.last_ip || g.mac || g.id}))
+      .sort((a,b) => a.label.localeCompare(b.label,undefined,{numeric:true}));
+    return {...role,items};
+  });
+}
+
+function guestDetails(node, key, nb) {
+  const t = (no,en) => nb ? no : en;
+  const fields = [t("Navn","Name"),"Type","IP","MAC","Status"];
+  const states = {up:t("Aktiv","Online"),down:t("Frakoblet","Offline"),warn:t("Sist sett","Last seen")};
+  const rows = hostInventory(node).filter(r => !key || r.key === key).flatMap(r => r.items.map(g => {
+    const status = g.missing ? t("Ikke sett","Not seen") : seenLabel(g,nb) || states[g.status];
+    return "<tr>" + [g.label,r.kind === "vm" ? "VM" : "Docker",addressLabel(g,nb),g.mac,status]
+      .map(v => "<td>" + esc(v || "—") + "</td>").join("") + "</tr>";
+  }));
+  return `<form method="dialog"><button>${t("Lukk","Close")}</button></form>
+    <h3 id="tg-switch-title">${esc(node.name || node.ip || node.id)} · ${rows.length}
+      ${rows.length === 1 ? t("gjest","guest") : t("gjester","guests")}</h3>
+    <div><table><thead><tr>${fields.map(f=>`<th>${f}</th>`).join("")}</tr></thead>
+    <tbody>${rows.join("")}</tbody></table></div>`;
+}
+
+// The identity, counters and guest list share the space to the left of the trays.
+function hostPanel(node, h, opts) {
+  const roles = hostInventory(node);
+  const compact = (node.size_u || 1) === 1 && roles.length > 0;
+  const guests = roles.flatMap(r => r.items.map(g => ({...g,color:r.color})));
+  const capacity = compact ? 0 : Math.max(0,Math.floor((h-130)/26));
+  const rows = Math.min(capacity,guests.length);
+  const mid = (h - rows*26)/2;
+  const action = opts.edit || opts.tap_action === "none" ? "" : ' role="button" tabindex="0" aria-haspopup="dialog"';
+  const badges = roles.map((r,i) => {
+    const x = compact ? 215 : 49 + i * 140;
+    const y = compact ? mid - 10 + (i - (roles.length-1)/2) * 24 : mid - 60;
+    const width = compact ? 106 : 131;
+    const label = opts.nb ? r.nb : r.en;
+    return `<g data-host="${r.key}" transform="translate(${x} ${y})"${r.items.length ? action : ""}>
+      <title>${label} · ${r.items.length}</title>
+      <rect width="${width}" height="21" rx="5" fill="#131b26" stroke="${r.color}" stroke-opacity=".65"/>
+      <g font-family="Arial,sans-serif" font-size="${compact ? 11 : 13}" font-weight="600" fill="${r.color}">
+        <text x="8" y="15">${label}</text><text x="${width-8}" y="15" text-anchor="end">${r.items.length}</text>
+      </g></g>`;
+  }).join("");
+  const shown = guests.length > rows && rows > 1 ? rows-1 : rows;
+  const more = guests.length-shown;
+  const list = rows ? `<g data-host-list="" transform="translate(49 ${mid+59})"${action}>
+    ${guests.slice(0,shown).map((g,i) => {
+      const ip = g.missing ? (opts.nb ? "Ikke sett" : "Not seen") : g.ip || "";
+      const right = more && rows === 1 ? "+" + more : ip === g.label ? "" : ip;
+      return `<g transform="translate(0 ${i*26})">
+        <title>${esc([g.label,ip,g.mac].filter(Boolean).join(" · "))}</title>
+        <rect width="271" height="24" rx="4" fill="#151d27"/>
+        <rect x="6" y="5" width="3" height="14" rx="1.5" fill="${g.color}"/>
+        <svg x="16" width="${right ? 134 : 246}" height="24" overflow="hidden">
+          <text y="16.5" font-family="Arial,sans-serif" font-size="13" font-weight="600"
+            fill="${g.color}">${clipped(g.label,right ? 18 : 28)}</text>
+        </svg>
+        <text x="263" y="16.5" text-anchor="end" font-family="monospace" font-size="12"
+          fill="#c1cfdd">${clipped(right,15)}</text>
+      </g>`;
+    }).join("")}
+    ${more && rows>1 ? `<text x="16" y="${shown*26+17}" font-size="13" font-family="Arial,sans-serif"
+       fill="${faceInk(faceColor(node,opts)) || "#c1cfdd"}">+ ${more} ${opts.nb ? "til" : "more"}</text>` : ""}
+  </g>` : "";
+  return {mid,compact,html:badges+list};
+}
+
 function serverFace(box, opts, detail, color) {
   // Work in chassis coordinates. The extra space in a rack row belongs to cables.
   const {node, w, inset} = box;
   const finish = faceColor(node, opts);
-  const h = box.h - 2 * inset, mid = h / 2;
+  const h = box.h - 2 * inset;
+  const {mid,compact,html} = hostPanel(node,h,opts);
   const grilleX = 334, grilleW = w - grilleX - 54;
   const units = node.size_u || 1;
   const bays = Number.isInteger(node.drive_bays) && node.drive_bays >= 0 && node.drive_bays <= 16
     ? node.drive_bays : 8;
   const trays = driveLayout(bays,units,grilleW,h-20).map(slot => driveTray(slot,opts,node.id)).join("");
   const caption = opts.nb ? (bays === 1 ? "diskplass" : "diskplasser") : (bays === 1 ? "drive bay" : "drive bays");
-  const roles = hostRoles(node);
-  const compact = units === 1 && roles.length > 0;
-  const badges = roles.map((role,i) => {
-    const x = compact ? grilleX - 98 : 85 + i * 102;
-    const y = compact ? mid - 10 + (i - (roles.length-1)/2) * 24 : mid - 60;
-    const width = compact ? 84 : 94;
-    return `<g data-host="${role.key}" transform="translate(${x} ${y})">
-      <rect width="${width}" height="20" rx="5" fill="#131b26" stroke="${role.color}" stroke-opacity=".65"/>
-      <text x="${width/2}" y="14" text-anchor="middle" font-family="Arial,sans-serif"
-        font-size="${compact ? 12 : 13}" font-weight="600" fill="${role.color}">${opts.nb ? role.nb : role.en}</text>
-    </g>`;
-  }).join("");
   const ears = [0,1].map(side => {
     const x = side ? w - 18 : 18;
     return `<g transform="translate(${x} 0)">
       <rect x="-15" y="3" width="30" height="${h - 6}" rx="3" fill="#1d242d" stroke="#11171e"/>
       ${[12,h-12].map(y => `<circle cy="${y}" r="4" fill="#0d1117" stroke="#505966"/><path d="M-2 ${y}h4" stroke="#838c95"/>`).join("")}
-      ${box.cableSides?.has(side) ? `<rect x="-9" y="${mid-8}" width="18" height="16" rx="2" stroke="${color}" stroke-width="2" fill="#0a1017"/>` : ""}
+      ${box.cableSides?.has(side) ? `<rect x="-9" y="${h/2-8}" width="18" height="16" rx="2" stroke="${color}" stroke-width="2" fill="#0a1017"/>` : ""}
     </g>`;
   }).join("");
   return `<svg class="tg-server" y="${box.y + inset}" width="${w}" height="${h}" overflow="hidden">
@@ -1232,8 +1293,8 @@ function serverFace(box, opts, detail, color) {
     ${units > 1 ? `<text x="85" y="${mid+49}" font-family="Arial,sans-serif" font-size="13"
        fill="${faceInk(finish) || "#aec1d3"}">${units}U${bays ? ` · ${bays} ${caption}` : ""}</text>` : ""}
     ${rackIcon(node, 49, mid - 12, faceInk(finish), opts)}
-    ${rackLabels(node, 84, mid, compact ? 146 : grilleX-94, opts, false, detail, true)}
-    ${badges}
+    ${rackLabels(node, 84, mid, compact ? 126 : grilleX-94, opts, false, detail, true)}
+    ${html}
   </svg>`;
 }
 
@@ -1464,7 +1525,7 @@ function guestChoices(tree, hostId, links) {
   return [...choices.values()].sort((a,b) => Number(!!b.shared)-Number(!!a.shared) || a.name.localeCompare(b.name));
 }
 
-function guestEditor(form, tree, hostId, links, nb) {
+function guestEditor(form, tree, hostId, links, nb, refresh) {
   const t = (no,en) => nb ? no : en;
   const saved = links?.[hostId] || {};
   const draft = new Map(Object.entries(saved));
@@ -1504,12 +1565,14 @@ function guestEditor(form, tree, hostId, links, nb) {
       if (!id) { if (ev.target.hasAttribute("data-all")) paint(section); return; }
       if (ev.target.checked) draft.set(id,section.dataset.guests);
       else draft.delete(id);
+      refresh();
       for (const s of sections) if (!s.hidden) paint(s);
       const next = [...section.querySelectorAll("[data-guest]")].find(el => el.dataset.guest === id);
       (next || search).focus({preventScroll:true});
     };
   }
   return {
+    get assignments() { return Object.fromEntries(draft); },
     update(enabled) {
       for (const section of sections) {
         const active = enabled && !!links && form.elements[section.dataset.guests+"_host"].checked;
@@ -1535,7 +1598,7 @@ function guestEditor(form, tree, hostId, links, nb) {
 
 // Reparent on a display copy. The source tree keeps the measured port for
 // editing, unplugged hosts and removal of an assignment.
-function withGuests(tree, links) {
+function withGuests(tree, links, preview) {
   if (!links || !Object.keys(links).length) return tree;
   const index = new Map();
   function clone(node, parent) {
@@ -1547,9 +1610,14 @@ function withGuests(tree, links) {
   const root = clone(tree);
   for (const [hostId,guests] of Object.entries(links)) {
     const host = index.get(hostId)?.node;
+    if (host && preview?.id === hostId) Object.assign(host,preview);
     if (!host || deviceType(host) !== "server") continue;
     for (const [id,kind] of Object.entries(guests)) {
       const entry = index.get(id);
+      if (!entry && host[kind+"_host"]) {
+        (host.missingGuests ??= []).push({id,guestKind:kind,missing:true});
+        continue;
+      }
       if (!host[kind+"_host"] || !entry?.parent || !assignableGuest(entry.node,hostId)) continue;
       const {node,parent} = entry;
       parent.children = parent.children.filter(n => n !== node);
@@ -1586,12 +1654,15 @@ function visibleTree(tree, opts) {
       children.push(item);
     }
     const copy = { ...node, children };
+    // Keep host inventory separate from independently filtered map nodes.
+    const guests = (node.children || []).filter(c => c.link_type === "virt");
+    if (guests.length || node.missingGuests) copy.hostGuests = guests.concat(node.missingGuests || []);
     if (node.children?.some(c => c.link_type === "virt" && !c.manual_link && !c.guestKind)) {
       copy.autoHost = true;
     }
     return copy;
   }
-  return { tree: visit(withGuests(tree,opts.guestLinks)), docker, vms };
+  return { tree: visit(withGuests(tree,opts.guestLinks,opts.hostPreview)), docker, vms };
 }
 
 function renderGraph(tree, opts) {
@@ -1752,6 +1823,7 @@ const STYLES = `
   .tg-reservation { cursor:pointer; }
   .tg-reservation:hover rect, .tg-reservation:focus-visible rect { stroke:#ffe1a1; stroke-width:2; }
   .tg-rackdev:hover rect:first-of-type { filter: brightness(1.2); }
+  :is([data-host],[data-host-list])[role=button]:is(:hover,:focus-visible) rect { stroke:#95cfff; }
   .tg-edit .tg-node, .tg-edit .tg-rackdev { cursor: grab; }
   .tg-edit .tg-node:active, .tg-edit .tg-rackdev:active { cursor: grabbing; }
   .tg-node, .tg-bundle { cursor: pointer; }
@@ -1961,7 +2033,12 @@ class TopographCard extends HTMLElement {
     if (this._config.tap_action !== "none") {
       const item = flatten(this._visibleTree, true).find(e => e.node.id === id);
       const entityId = slot ? this._bayLinks?.[id]?.[slot] : item?.node.linkedEntity;
-      if (item?.node.role === "Switch") {
+      const host = ev.target.closest("[data-host][role=button],[data-host-list][role=button]");
+      if (host && item) {
+        const dialog = this.shadowRoot.querySelector("dialog");
+        dialog.innerHTML = guestDetails(item.node, host.dataset.host, this._nb());
+        dialog.showModal();
+      } else if (item?.node.role === "Switch") {
         const dialog = this.shadowRoot.querySelector("dialog");
         dialog.innerHTML = switchDetails(item.node, item.parent, this._nb(), this._hass?.user?.is_admin !== false);
         dialog.showModal();
@@ -2119,7 +2196,7 @@ class TopographCard extends HTMLElement {
     const form = this._bar.querySelector("form");
     const {finish, paint, vm, kind, unit, count, port, device_type: type} = form.elements;
     const {drive_bays: bays, location: room} = form.elements;
-    form.guests = guestEditor(form,this._tree,id,this._guestLinks,this._nb());
+    form.guests = guestEditor(form,this._tree,id,this._guestLinks,this._nb(),() => this._render(true));
     form.bayEditor = bayEditor(form.querySelector("[data-bay-picker]"), this._bayLinks?.[id] || {},
       this._hass?.states || {},this._nb(),() => this._render(true));
     const entityField = form.elements.linked_entity.closest("fieldset");
@@ -2480,6 +2557,11 @@ class TopographCard extends HTMLElement {
     this._stamp = stamp;
     if (rack && cfg.edit && fields?.icon) {
       cfg.iconPreview = {id:this._item.id, key:this._bar.querySelector(".tg-icons").dataset.preview};
+      if (this._guestLinks && !fields.vm_host.matches(":disabled")) {
+        cfg.guestLinks = {...this._guestLinks,[this._item.id]:form.guests.assignments};
+        cfg.hostPreview = {id:this._item.id,device_type:"server",
+          vm_host:fields.vm_host.checked,docker_host:fields.docker_host.checked};
+      }
     }
     if (rack && cfg.edit && fields?.finish && !fields.finish.matches(":disabled")) {
       cfg.preview = {id:this._item.id, color:fields.finish.value ? fields.paint.value : null};

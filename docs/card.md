@@ -82,6 +82,8 @@ Guests reported by a configured Proxmox source appear automatically under their 
 
 To move a manual assignment, uncheck it on the old host and save before selecting the new host. Disabling a role suspends its assignments and keeps them for later. The measured port stays intact. Enable **Show virtual machines (VMs)** or **Show likely Docker containers** to see the corresponding virtual links. Assignments require the Topograph WebSocket subscription.
 
+The rack face shows counts and a compact list of guest names and IP addresses. Purple marks VMs and blue marks Docker containers. These stay visible when their separate cards are hidden. A 1U host shows counters only. Outside edit mode, select a counter for the full list of that type or tap the list on the faceplate for all guests.
+
 ### Link entities to drive bays
 
 The port and drive counts control the drawing only. Rack position and height appear once a device is placed in the rack.
