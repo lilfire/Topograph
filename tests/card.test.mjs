@@ -385,6 +385,25 @@ check("zero front bays keeps the server face while clearing restores eight trays
   }
 });
 
+check("editing is temporary even on dashboards that saved edit: true", () => {
+  const config = Object.freeze({layout:"rack",edit:true});
+  const card = Object.assign(Object.create(T.TopographCard.prototype), {
+    _render(){}, _bar:{open:false}, _notice:{},
+  });
+  const toggle = () => card._onClick({target:{closest:s=>s === "[data-toggle]" ? {} : null}});
+  card.setConfig(config);
+  assert.equal(card._editing(),false);
+  toggle();
+  assert.equal(card._editing(),true);
+  toggle();
+  assert.equal(card._editing(),false);
+  toggle();
+  card.setConfig(config);
+  assert.equal(card._editing(),false);
+  card.setConfig({layout:"rack"});
+  assert.equal(card._editing(),false);
+});
+
 check("rack and side devices can open the editor by keyboard even with tap actions off", () => {
   const tree = {id:"wan",children:[{id:"rack",rack_unit:1,children:[{id:"client",port:"1"}]}]};
   const svg = T.renderRack(tree,{...OPTS,edit:true,tap_action:"none"});

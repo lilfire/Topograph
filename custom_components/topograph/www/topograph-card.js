@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.47";
+const CARD_VERSION = "0.8.48";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -2311,7 +2311,8 @@ class TopographCard extends HTMLElement {
       throw new Error(`topograph-card: unknown layout "${layout}"`);
     }
     this._config = { ...DEFAULTS, ...config, layout };
-    this._edit = undefined;
+    // Editing is local to this view, even on dashboards saved with edit: true.
+    this._edit = false;
     if (this._built) this._render(true);
   }
 
@@ -2446,7 +2447,7 @@ class TopographCard extends HTMLElement {
     return this._nb() ? no : en;
   }
   _editing() {
-    return this._config?.layout === "rack" && (this._edit ?? this._config.edit);
+    return this._config?.layout === "rack" && this._edit === true;
   }
 
   _onClick(ev) {
@@ -3353,10 +3354,9 @@ class TopographCard extends HTMLElement {
   }
 }
 
-// Visual config editor (layout + options + edit toggle).
+// Visual config editor (layout + options).
 // ---------------------------------------------------------------------------
 const BOOL_OPTS = [
-  ["edit", "Edit mode (drag devices onto the rack)", "Redigeringsmodus (dra enheter inn i racket)"],
   ["auto_rack", "Suggest rack positions for network equipment and servers", "Foreslå plassering for nettverksutstyr og servere"],
   ["show_legend", "Show legend", "Vis tegnforklaring"],
   ["show_ports", "Show port grid (rack)", "Vis porter i racket"],
@@ -3375,6 +3375,7 @@ class TopographCardEditor extends HTMLElement {
 
   setConfig(config) {
     this._config = { ...config };
+    delete this._config.edit;
     this._render();
   }
 

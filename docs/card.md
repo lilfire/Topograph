@@ -169,6 +169,8 @@ Keeping *status* and *identity* on different visual channels is what makes a den
 
 ## Editor
 
+The rack opens in view mode on every page load. **Edit rack** enables editing until you choose **Done** or reload the dashboard. Older cards with `edit: true` also open in view mode. Saved device settings and rack positions persist.
+
 In **Edit rack**, select a device to open its settings over the map. On phones the editor fills the screen. Mounted devices have a live preview under **Rack position**. The action buttons stay visible as you scroll. **Save** returns you to the map. If saving fails, the editor keeps your changes so you can correct them and retry. **Cancel**, the close button or **Escape** discards unsaved changes.
 
 **Rack height (U)** sets the exact number of rows on this card. A device must fit completely inside the rack. Reducing the height leaves saved positions intact and shows out-of-range devices at the sides. Increasing it restores those positions. Side columns can extend above or below the rack.
