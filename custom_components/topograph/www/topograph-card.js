@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.19";
+const CARD_VERSION = "0.8.20";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -1067,6 +1067,23 @@ function vmMatch(node) {
   return /^[0-9a-f]{12}$/.test(mac) && VM_PREFIXES.has(mac.slice(0, 6));
 }
 
+function editorFields(node, {mounted, vm, manual, kind}) {
+  const virtual = vmMatch({
+    ...node,
+    is_vm: vm === undefined ? node.is_vm : vm ? vm === "yes" : null,
+    link_type: manual ? kind : node.link_type,
+  });
+  const network = ["Switch", "Router", "Access point"].includes(node.role) ||
+    !!node.port_count || !!node.children?.some(c => c.port && ["eth","fiber"].includes(c.link_type));
+  const inRack = mounted && !virtual;
+  return {
+    inRack, canMount: !virtual,
+    color: !virtual && (inRack || network || !!node.face_color),
+    count: inRack && network,
+    wired: manual && ["eth","fiber"].includes(kind),
+  };
+}
+
 function visibleTree(tree, opts) {
   let docker = 0, vms = 0;
   function visit(node) {
@@ -1140,11 +1157,54 @@ const STYLES = `
   dialog table { width:100%; border-spacing:0; font-size:14px; text-align:left; }
   dialog th { position:sticky; top:0; background:var(--secondary-background-color,#262e35); }
   dialog td, dialog th { white-space:nowrap; padding:9px; border-bottom:1px solid var(--divider-color,#455262); }
-  .tg-editbar form { display:flex; flex-wrap:wrap; gap:8px; padding:10px; align-items:end; }
-  .tg-editbar label { display:grid; gap:4px; font-size:12px; }
-  .tg-editbar strong { width:100%; }
-  .tg-finish { display:flex; align-items:end; gap:4px; }
-  .tg-finish input[type=color] { width:38px; height:34px; padding:2px; cursor:pointer; }
+  .tg-editbar { container-type:inline-size; --accent:var(--primary-color,#03a9d6);
+    --edge:var(--divider-color,#52606c); --muted:var(--secondary-text-color,#a6b5c4); }
+  .tg-editbar [hidden] { display:none !important; }
+  .tg-editbar form { max-width:1150px; margin:8px auto 14px; font-size:14px;
+    color:var(--primary-text-color,#eef3f8); background:var(--card-background-color,#191f26);
+    border:1px solid var(--edge); border-radius:14px; overflow:hidden; }
+  .tg-editbar header,.tg-actions,.tg-identity,.tg-group-title,.tg-finish { display:flex; align-items:center; gap:10px; }
+  .tg-editbar header { padding:14px 18px; justify-content:space-between; border-bottom:1px solid var(--edge);
+    background:color-mix(in srgb,var(--accent) 5%,transparent); }
+  .tg-identity { min-width:0; }
+  .tg-identity svg { flex:none; padding:8px; border-radius:10px; background:color-mix(in srgb,var(--accent) 13%,transparent); }
+  .tg-identity div { min-width:0; overflow-wrap:anywhere; }
+  .tg-identity strong { font-size:16px; font-weight:600; }
+  .tg-editbar small { display:block; font-size:13px; color:var(--muted); line-height:1.5; overflow-wrap:anywhere; }
+  .tg-editbar .tg-sections { display:grid; grid-template-columns:repeat(auto-fit,minmax(265px,1fr)); padding:18px 0; }
+  .tg-editbar section { min-width:0; padding:0 20px; display:grid; gap:13px; align-content:start; }
+  .tg-editbar section+section { border-left:1px solid var(--edge); }
+  .tg-group-title { min-height:24px; justify-content:space-between; font-weight:600; }
+  .tg-editbar label { display:grid; min-width:0; gap:6px; font-size:12px; color:var(--muted); }
+  .tg-editbar input,.tg-editbar select { width:100%; max-width:none; min-width:0; height:38px;
+    box-sizing:border-box; padding:7px 10px; font-size:14px; border-radius:8px; }
+  .tg-editbar :is(input,select,button):focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .tg-editbar fieldset,.tg-pair { border:0; padding:0; margin:0; display:grid; min-width:0; gap:12px; }
+  .tg-pair { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .tg-editbar .tg-finish { display:flex; align-items:end; gap:6px; }
+  .tg-editbar .tg-pin { display:flex; gap:8px; align-items:center; }
+  .tg-editbar .tg-pin input { width:16px; height:16px; margin:0; accent-color:var(--accent); }
+  .tg-finish label { flex:1; }
+  .tg-finish input[type=color] { width:42px; padding:3px; cursor:pointer; }
+  .tg-editbar button { padding:9px 15px; border-radius:8px; font-weight:500; white-space:nowrap; }
+  .tg-editbar button[type=submit] { color:var(--text-primary-color,#fff); background:var(--accent); border-color:transparent; }
+  .tg-editbar .tg-link { border:none; background:transparent; padding:4px 0; font-size:13px; color:var(--accent); }
+  .tg-editbar .tg-link:hover { text-decoration:underline; }
+  .tg-modes { display:flex; padding:3px; gap:4px; border:1px solid var(--edge); border-radius:10px; }
+  .tg-modes button { flex:1; max-width:none; border:none; background:transparent; padding:7px; color:var(--muted); }
+  .tg-modes button[aria-pressed=true] { background:color-mix(in srgb,var(--accent) 17%,transparent); color:var(--primary-text-color,#fff); }
+  .tg-route { border-left:2px solid var(--accent); padding:1px 10px; overflow-wrap:anywhere; }
+  @container (max-width: 835px) {
+    .tg-editbar .tg-sections { grid-template-columns:1fr; padding:0 16px; }
+    .tg-editbar section { padding:14px 0; }
+    .tg-editbar section+section { border-left:0; border-top:1px solid var(--edge); }
+    .tg-editbar header { padding:12px 16px; flex-wrap:wrap; }
+  }
+  @container (max-width: 490px) {
+    .tg-actions { width:100%; }
+    .tg-actions button { flex:1; }
+    .tg-editbar .tg-pair { gap:8px; }
+  }
   input, select, button { background:var(--secondary-background-color,#262e35); border:1px solid var(--divider-color,#7a889a); color:var(--primary-text-color,#eff4fb); font:inherit; max-width:240px; border-radius:6px; padding:7px; }
   button { cursor:pointer; }
   button:hover {border-color:var(--primary-color,#2a98c0);}
@@ -1377,7 +1437,7 @@ class TopographCard extends HTMLElement {
         .map((e) => e.node.id)
         .concat(id),
     );
-    const parent = n.manual_link ? item.parent.id : "";
+    const parent = item.parent !== this._visibleTree ? item.parent.id : "";
     const targets = entries
       .map((e) => e.node)
       .filter((v) => !exclude.has(v.id))
@@ -1394,43 +1454,120 @@ class TopographCard extends HTMLElement {
     const rackBox = this._layout.rackBoxes.find(b => b.node.id === id);
     const defaultColor = faceColor({...n, face_color:null}) ||
       (rackBox && !isServerBox(rackBox) ? "#d8dee5" : "#232a32");
+    const total = this._layout.rack.totalU;
+    const shownUnit = rackBox ? Math.round(rackBox.y / this._layout.rack.pitch) + 1 : null;
+    const address = [n.ip, n.model, n.mac].find(v=>v && v!==(n.name || n.ip || n.id));
+    const kindNames = [["eth","Ethernet"],["fiber","Fiber"],["wifi","Wi-Fi"],["virt","VM"]];
+    const wired = parent && ["eth", "fiber"].includes(n.link_type);
+    const detected = !n.manual_link && parent ? label(item.parent) : null;
+    const signal = [kindNames.find(([k])=>k===n.link_type)?.[1],
+      n.link_type === "wifi" ? (n.band && n.band + " GHz") : n.port && "Port " + n.port,
+      n.speed, seenLabel(n,this._nb())].filter(Boolean).join(" · ");
     this._bar.innerHTML = `<form>
-      <strong>${esc(label(n))}</strong>
+      <header>
+        <div class="tg-identity"><svg width="24" height="24" aria-hidden="true">${rackIcon(n,0,0)}</svg>
+          <div><strong>${esc(n.name || n.ip || n.id)}</strong>${address ? `<small>${esc(address)}</small>` : ""}</div>
+        </div>
+        <div class="tg-actions">
+          <button type="button" data-close>${t("Avbryt","Cancel")}</button>
+          <button type="submit">${t("Lagre","Save")}</button>
+        </div>
+      </header>
+      <div class="tg-sections">
+      <section>
+      <div class="tg-group-title">${t("Enhet","Device")}
+        <button type="button" class="tg-link" data-mount>+ ${t("Plasser i rack","Place in rack")}</button>
+      </div>
       <label>${t("Navn", "Name")}<input name="name" maxlength="96" value="${esc(n.name)}"/></label>
-      <div class="tg-finish">
+      <fieldset class="tg-finish">
         <label>${t("Frontfarge","Faceplate color")}<select name="finish">
           ${presets.map(([v,title])=>`<option value="${v}" ${v===preset ? "selected" : ""}>${title}</option>`).join("")}
         </select></label>
         <input type="color" name="paint" aria-label="${t("Egen frontfarge","Custom faceplate color")}" value="${savedColor || defaultColor}"/>
-      </div>
+      </fieldset>
       ${!n.children?.length && n.link_type !== "virt" && !n.access_driver && !n.pending && !["Switch", "Router", "Access point"].includes(n.role) ?
         `<label>${t("Enhetstype", "Device type")}<select name="vm">
           <option value="">${t("Automatisk", "Automatic")}${vmMatch({...n,is_vm:null}) ? " (VM)" : ""}</option>
           <option value="yes" ${n.is_vm === true ? "selected" : ""}>${t("Virtuell maskin (VM)", "Virtual machine (VM)")}</option>
           <option value="no" ${n.is_vm === false ? "selected" : ""}>${t("Fysisk enhet", "Physical device")}</option>
         </select></label>` : ""}
-      <label>${t("Plass (U)", "Rack U")}<input name="unit" type="number" min="1" max="${Math.max(this._layout.rack.totalU, n.rack_unit || 0)}" placeholder="—" value="${n.rack_unit || ""}"/></label>
-      <label>${t("Høyde (U)", "Height (U)")}<input name="size" type="number" min="1" max="60" value="${n.size_u || 1}"/></label>
+      </section>
+      <section data-rack>
+      <div class="tg-group-title">${t("Rackplassering","Rack position")}
+        <button type="button" class="tg-link" data-unmount>${t("Ta ut av rack","Remove from rack")}</button>
+      </div>
+      <fieldset class="tg-pair">
+        <label>${t("Plass (U)", "Rack U")}<input name="unit" type="number" required min="1" max="${total}" value="${shownUnit || ""}"/></label>
+        <label>${t("Høyde (U)", "Height (U)")}<input name="size" type="number" required min="1" max="60" value="${n.size_u || 1}"/></label>
+      </fieldset>
       <label>${t("Antall porter", "Port count")}<input name="count" type="number" min="1" max="96" placeholder="Auto" value="${n.port_count || ""}"/></label>
-      <label>${t("Koblet til", "Connected to")}<select name="parent">
-        <option value="">${t("Automatisk", "Automatic")}</option>
-        ${targets.map((v) => `<option value="${esc(v.id)}" ${v.id === parent ? "selected" : ""}>${esc(label(v))}</option>`).join("")}
-      </select></label>
-      <label>${t("Port på valgt enhet", "Port on selected device")}<input name="port" maxlength="40" value="${esc(parent ? n.port : "")}" placeholder="ether1"/></label>
-      <label>${t("Egen port", "Local port")}<input name="peer" maxlength="40" value="${esc(parent ? n.peer_port : "")}"/></label>
-      <label>${t("Type", "Type")}<select name="kind">${[
-        ["eth", "Ethernet"],
-        ["fiber", "Fiber"],
-        ["wifi", "Wi-Fi"],
-        ["virt", "VM"],
-      ]
-        .map(([k, v]) => `<option value="${k}" ${n.link_type === k ? "selected" : ""}>${v}</option>`)
-        .join("")}</select></label>
-      <button type="submit">${t("Lagre", "Save")}</button>
-      <button type="button" data-close>${t("Avbryt", "Cancel")}</button>
+      ${rackBox?.suggested ? `<label class="tg-pin"><input type="checkbox" name="pin"/>${t("Fest foreslått plassering","Pin suggested position")}</label>` : ""}
+      </section>
+      <section>
+      <div class="tg-group-title">${t("Tilkobling","Connection")}</div>
+      <div class="tg-modes" role="group" ${targets.length ? "" : "hidden"} aria-label="${t("Tilkobling","Connection")}">
+        <button type="button" data-mode="auto">${t("Automatisk","Automatic")}</button>
+        <button type="button" data-mode="manual">${t("Manuell","Manual")}</button>
+      </div>
+      <div class="tg-route">${detected ? `${esc(detected)}<small>${esc(signal)}</small>` :
+        `<small>${n.manual_link ? t("Lagre for å bruke automatisk kartlegging.","Save to restore automatic mapping.") :
+          t("Ingen kjent tilkobling ennå.","No known connection yet.")}</small>`}</div>
+      <fieldset data-manual>
+        <label>${t("Koblet til", "Connected to")}<select name="parent" required>
+          <option value="">${t("Velg enhet","Select device")}</option>
+          ${targets.map((v) => `<option value="${esc(v.id)}" ${v.id === parent ? "selected" : ""}>${esc(label(v))}</option>`).join("")}
+        </select></label>
+        <label>${t("Type","Type")}<select name="kind">${kindNames.map(([k,v])=>
+          `<option value="${k}" ${n.link_type === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+        <fieldset class="tg-pair" data-ports>
+          <label>${t("Port på valgt enhet", "Upstream port")}<input name="port" required maxlength="40" value="${esc(wired ? n.port : "")}" placeholder="ether1"/></label>
+          <label>${t("Egen port", "Local port")}<input name="peer" maxlength="40" value="${esc(wired ? n.peer_port : "")}"/></label>
+        </fieldset>
+      </fieldset>
+      </section>
+      </div>
     </form>`;
     this._item = n;
-    const {finish, paint} = this._bar.querySelector("form").elements;
+    this._notice.textContent = "";
+    const form = this._bar.querySelector("form");
+    const {finish, paint, vm, kind, unit, count, port} = form.elements;
+    let mounted = !!rackBox, manual = !!n.manual_link;
+    const update = () => {
+      const fields = editorFields(n,{mounted,manual,vm:vm?.value,kind:kind.value});
+      const show = (el, active) => {
+        el.hidden = !active;
+        if ("disabled" in el) el.disabled = !active;
+      };
+      show(form.querySelector("[data-mount]"), fields.canMount && !mounted);
+      show(form.querySelector("[data-rack]"), fields.inRack);
+      show(unit.closest("fieldset"), fields.inRack);
+      show(count.parentElement, fields.count);
+      count.disabled = !fields.count;
+      show(form.querySelector(".tg-finish"), fields.color);
+      show(form.querySelector(".tg-route"), !manual);
+      show(form.querySelector("[data-manual]"), manual);
+      show(form.querySelector("[data-ports]"), fields.wired && !!form.elements.parent.value);
+      for (const btn of form.querySelectorAll("[data-mode]")) {
+        btn.setAttribute("aria-pressed",String((btn.dataset.mode==="manual") === manual));
+      }
+      form.dataset.placed = mounted ? "yes" : "no";
+      this._render(true);
+    };
+    form.querySelector("[data-mount]").onclick = () => {
+      mounted = true;
+      update();
+      unit.focus();
+    };
+    form.querySelector("[data-unmount]").onclick = () => { mounted = false; update(); };
+    for (const btn of form.querySelectorAll("[data-mode]")) {
+      btn.onclick = () => { manual = btn.dataset.mode === "manual"; update(); };
+    }
+    if (vm) vm.onchange = update;
+    kind.onchange = update;
+    form.elements.parent.onchange = () => {
+      port.value = wired && form.elements.parent.value === parent ? n.port || "" : "";
+      update();
+    };
     finish.onchange = () => {
       if (finish.value !== "custom") paint.value = finish.value || defaultColor;
       this._render(true);
@@ -1439,7 +1576,8 @@ class TopographCard extends HTMLElement {
       finish.value = "custom";
       this._render(true);
     };
-    this._render(true);
+    this._initialRackUnit = shownUnit;
+    update();
     this._bar.scrollIntoView({ block: "nearest" });
   }
 
@@ -1450,9 +1588,13 @@ class TopographCard extends HTMLElement {
     const patch = {};
     const unit = +f.unit || null, size = +f.size, count = +f.count || null;
     const finish = f.finish ? f.paint : null;
-    if (finish !== validFaceColor(n.face_color)) patch.face_color = finish;
-    if (count !== (n.port_count || null)) patch.port_count = count;
-    if (unit !== (n.rack_unit || null) || size !== (n.size_u || 1)) {
+    if (f.finish !== undefined && finish !== validFaceColor(n.face_color)) patch.face_color = finish;
+    if (f.count !== undefined && count !== (n.port_count || null)) patch.port_count = count;
+    if (ev.target.dataset.placed === "no" && this._initialRackUnit) {
+      patch.rack_unit = null;
+      patch.rack_hidden = true;
+    } else if (f.unit !== undefined &&
+        (f.pin || unit !== this._initialRackUnit || size !== (n.size_u || 1))) {
       if (unit && unit + size - 1 > this._layout.rack.totalU) {
         this._notice.textContent = this._t("Enheten får ikke plass i racket.", "The device extends beyond the rack.");
         return;
@@ -1467,7 +1609,9 @@ class TopographCard extends HTMLElement {
     }
     if (f.name.trim() !== (n.name || "")) patch.name = f.name.trim() || null;
     if (f.parent) {
-      if (!f.port.trim() && ["eth", "fiber"].includes(f.kind)) {
+      const wired = ["eth", "fiber"].includes(f.kind);
+      const port = wired ? f.port?.trim() : "", peer = wired ? f.peer?.trim() : "";
+      if (!port && wired) {
         this._notice.textContent = this._t(
           "Oppgi port på valgt enhet.",
           "Enter a port on the selected device.",
@@ -1475,10 +1619,10 @@ class TopographCard extends HTMLElement {
         return;
       }
       if (!n.manual_link || f.parent !== n.parent || f.kind !== n.link_type ||
-          f.port.trim() !== (n.port || "") || f.peer.trim() !== (n.peer_port || "")) {
+          (wired && (port !== (n.port || "") || peer !== (n.peer_port || "")))) {
         patch.link = { parent: f.parent, type: f.kind };
-        if (f.port.trim()) patch.link.port = f.port.trim();
-        if (f.peer.trim()) patch.link.peer_port = f.peer.trim();
+        if (port) patch.link.port = port;
+        if (peer) patch.link.peer_port = peer;
       }
     } else if (n.manual_link) patch.link = null;
     if (!Object.keys(patch).length) {
@@ -1634,7 +1778,7 @@ class TopographCard extends HTMLElement {
     this._stamp = stamp;
     const rack = cfg.layout === "rack";
     const fields = this._bar.querySelector("form")?.elements;
-    if (rack && cfg.edit && fields?.finish) {
+    if (rack && cfg.edit && fields?.finish && !fields.finish.matches(":disabled")) {
       cfg.preview = {id:this._item.id, color:fields.finish.value ? fields.paint.value : null};
     }
     const t = (no, en) => this._t(no, en);

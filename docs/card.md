@@ -85,4 +85,8 @@ Keeping *status* and *identity* on different visual channels is what makes a den
 
 In edit mode, amber rows mark saved positions for filtered or missing devices. Select an amber row and confirm **Release position** to free it without moving another device. To reuse the space immediately, drop a device on the row or enter its number in the editor. Review the listed positions and select **Release and move**. Cancelling preserves every assignment. The devices keep their names, heights and wiring.
 
-In **Rack**, select **Edit rack** as an administrator. Dashed borders mark suggested positions. Drag a device to a free slot to save its position, or outside the rack to remove it. Conflicting saved positions appear at the sides. Select a device to change its height, port count, name, or upstream connection. A white ring indicates a manual connection. Choose **Automatic** to restore discovery. Local announcements alone cannot determine switch ports.
+In **Rack**, select **Edit rack** as an administrator. Drag a device to a free slot or select **Place in rack** to enter a position and height. Devices outside the rack and virtual machines have no rack dimensions in the editor. **Remove from rack** returns a device to the side when you save. Conflicting or out-of-range positions also appear at the sides.
+
+Dashed borders mark suggested positions. Select **Pin suggested position** to keep the displayed row. Editing a name or colour leaves a suggestion unpinned. The port count appears for rack equipment with network ports.
+
+**Automatic** shows the discovered connection. Select **Manual**, choose the upstream device and select a connection type. Ethernet and fibre links require an upstream port and can include a local port. Wi-Fi and VM links omit both port fields. A white ring marks a manual connection. Select **Automatic** and save to restore discovery.

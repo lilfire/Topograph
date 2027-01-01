@@ -18,7 +18,7 @@ const cardPath = path.join(
 const src = readFileSync(cardPath, "utf8");
 const patched =
   src +
-  "\n;globalThis.__tg = { renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails, visibleTree, hiddenReservations, TopographCard, DEFAULTS };";
+  "\n;globalThis.__tg = { renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails, visibleTree, hiddenReservations, editorFields, TopographCard, DEFAULTS };";
 
 const sandbox = {
   HTMLElement: class {},
@@ -643,5 +643,27 @@ check("last measured port is visibly historical", () => {
     }
   });
 }
+
+check("rack controls reflect the displayed position, including suggestions and overflow", () => {
+  const hidden = T.editorFields({rack_unit:14,role:"Switch"},{mounted:false});
+  assert.ok(!hidden.inRack && !hidden.count && hidden.color && hidden.canMount);
+  const suggested = T.editorFields({role:"Router"},{mounted:true});
+  assert.ok(suggested.inRack && suggested.count && suggested.color);
+  const client = T.editorFields({role:"Printer"},{mounted:false});
+  assert.ok(!client.inRack && !client.count && !client.color && client.canMount);
+  const server = T.editorFields({role:"File server"},{mounted:true});
+  assert.ok(server.inRack && !server.count && server.color);
+});
+
+check("only manual physical links have editable ports and VMs have no rack controls", () => {
+  for (const kind of ["eth","fiber","wifi","virt"]) {
+    assert.ok(!T.editorFields({}, {manual:false,kind}).wired);
+    const fields = T.editorFields({}, {mounted:true,manual:true,kind});
+    assert.equal(fields.wired,["eth","fiber"].includes(kind));
+    assert.equal(fields.inRack,kind!=="virt");
+  }
+  assert.ok(!T.editorFields({}, {mounted:true,vm:"yes"}).canMount);
+  assert.ok(T.editorFields({is_vm:true}, {mounted:true,vm:"no"}).inRack);
+});
 
 console.log(`card.test.mjs: ${tests} checks passed`);
