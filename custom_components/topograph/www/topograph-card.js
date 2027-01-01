@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.57";
+const CARD_VERSION = "0.8.58";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -1323,15 +1323,46 @@ function driveLayout(count, units, width, height, requested) {
   });
 }
 
+// Use the unit reported by HA. Decimal MB and binary MiB are different scales.
+function bayReading(state, id, nb) {
+  const raw = state?.state;
+  if (!state) return {value:id ? (nb ? "Mangler" : "Missing") : ""};
+  if (raw === "unknown") return {value:nb ? "Ukjent" : "Unknown"};
+  if (raw === "unavailable") return {value:nb ? "Ingen data" : "No data"};
+  const {unit_of_measurement:unit, friendly_name:name} = state.attributes || {};
+  const original = [raw,unit].filter(Boolean).join(" ");
+  if (!String(raw).trim() || !Number.isFinite(Number(raw))) return {value:original};
+  const binary = typeof unit === "string" && unit.endsWith("iB");
+  const units = binary ? ["B","KiB","MiB","GiB","TiB","PiB","EiB"] : ["B","kB","MB","GB","TB","PB","EB"];
+  let index = units.indexOf(unit === "KB" ? "kB" : unit);
+  if (index < 0 && !["°C","°F","%"].includes(unit)) return {value:original};
+  const base = binary ? 1024 : 1000;
+  let amount = Number(raw), caption;
+  if (index >= 0) {
+    while (index > 0 && amount && Math.abs(amount) < 1) { amount *= base; index--; }
+    while (index < units.length-1 && Math.abs(amount) >= base - .05) { amount /= base; index++; }
+    const label = `${name || ""} ${id}`.toLowerCase().replace(/[_-]+/g," ");
+    if (/\b(?:free|available|ledig|tilgjengelig)\b/.test(label)) caption = nb ? "Ledig" : "Free";
+    else if (/\b(?:used|brukt)\b/.test(label)) caption = nb ? "Brukt" : "Used";
+    else if (/\b(?:total|capacity|kapasitet)\b/.test(label)) caption = nb ? "Kapasitet" : "Capacity";
+  }
+  const number = amount.toLocaleString(nb ? "nb-NO" : "en", {maximumFractionDigits:1,useGrouping:false});
+  const value = number + " " + (units[index] || unit);
+  const time = Date.parse(state.last_updated);
+  const updated = Number.isFinite(time) && (nb ? "Oppdatert " : "Updated ") +
+    new Date(time).toLocaleString(nb ? "nb-NO" : "en",{dateStyle:"short",timeStyle:"short"});
+  return {value, caption, updated, original:original !== value && original};
+}
+
 function driveTray({x,y,w,h,number}, opts, serverId) {
   const {nb, bayLinks, bayStates, edit} = opts;
   const id = bayLinks?.[serverId]?.[number];
   const state = id && bayStates?.[id];
   const selected = opts.bayFocus?.id === serverId && opts.bayFocus.slot === number;
   const interactive = edit ? !!bayLinks : state && opts.tap_action !== "none";
-  const value = state ? [state.state,state.attributes?.unit_of_measurement].filter(Boolean).join(" ")
-    : id ? (nb ? "Mangler" : "Missing") : "";
-  const title = [(nb ? "Diskplass " : "Drive bay ") + number,state?.attributes?.friendly_name,id,value]
+  const {value,caption,updated,original} = bayReading(state,id,nb);
+  const title = [(nb ? "Diskplass " : "Drive bay ") + number,state?.attributes?.friendly_name,id,
+    [value,caption?.toLowerCase()].filter(Boolean).join(" "),original,updated]
     .filter(Boolean).join(" · ");
   const compact = w < 80;
   const tag = String(number).padStart(2,"0");
@@ -1339,11 +1370,16 @@ function driveTray({x,y,w,h,number}, opts, serverId) {
   const font = w >= 140 ? 15 : 12;
   const ventX = compact ? 4 : w >= 140 ? 43 : 32, ventY = compact ? 21 : h<34 ? 4 : 7;
   const ink = state && !["unknown","unavailable"].includes(state.state) ? "#6ce4ff" : "#abb5bd";
-  const valueFont = w >= 180 ? 15 : 12;
+  const readout = w-ventX-latch-4;
+  const labelled = caption && h >= 66 && readout >= 82;
+  const valueFont = Math.min(labelled ? 17 : w >= 180 ? 15 : 12,
+    Math.max(10,Math.floor((readout-4)/(Math.max(1,value.length)*.64))));
   const showValue = id && !compact && h >= 24 && w-ventX-latch >= 54;
   const valueWidth = w-94;
-  const face = h>=112 && w>=120 ? `
+  const tall = h>=112 && w>=120 && (!id || valueWidth>=Math.min(10,value.length)*8);
+  const face = tall ? `
     <rect x="9" y="9" width="${w-18}" height="${h-59}" rx="4" fill="url(#tg-vent)" stroke="#0b1015" stroke-width="2"/>
+    ${caption ? `<text x="${w/2}" y="${(h-41)/2+4}" text-anchor="middle" font-size="14" fill="#cedbe7">${caption}</text>` : ""}
     <path d="M13 ${h-49}H${w-13}" stroke="#49545e"/>
     <rect x="8" y="${h-41}" width="${w-16}" height="32" rx="4" fill="#131a22" stroke="#45505c"/>
     <text x="28" y="${h-19}" font-family="monospace" font-weight="600" font-size="16" text-anchor="middle" fill="${id ? ink : "#d7e2ec"}">${tag}</text>
@@ -1356,9 +1392,10 @@ function driveTray({x,y,w,h,number}, opts, serverId) {
       rx="3" fill="url(#tg-vent)" stroke="#0c1015"/>`}
     <text x="${compact ? w/2 : ventX/2}" y="${compact ? 15 : h/2+font*.35}" text-anchor="middle"
       font-family="monospace" font-size="${font}" font-weight="600" fill="${id ? ink : "#d7e2ec"}">${tag}</text>
-    ${showValue ? `<rect x="${ventX}" y="${h/2-11}" width="${w-ventX-latch-4}" height="22" rx="3" fill="#101a22"/>
-      <text x="${(ventX+w-latch-4)/2}" y="${h/2+5}" text-anchor="middle" font-size="${valueFont}" font-family="monospace"
-        fill="${ink}">${clipped(value,Math.floor((w-ventX-latch-8)/(valueFont*.64)))}</text>` :
+    ${showValue ? `<rect x="${ventX}" y="${h/2-(labelled ? 23 : 11)}" width="${readout}" height="${labelled ? 46 : 22}" rx="3" fill="#101a22"/>
+      ${labelled ? `<text x="${ventX+readout/2}" y="${h/2-6}" text-anchor="middle" fill="#b9cad8" font-size="12">${caption}</text>` : ""}
+      <text x="${ventX+readout/2}" y="${h/2+(labelled ? 14 : 5)}" text-anchor="middle" font-size="${valueFont}" font-family="monospace"
+        fill="${ink}">${clipped(value,Math.floor((readout-4)/(valueFont*.64)))}</text>` :
       id ? `<circle cx="${w-7}" cy="7" r="3" fill="${ink}"/>` : ""}
     ${compact ? "" : `<rect x="${w-latch}" y="4" width="${latch-4}" height="${h-8}" rx="3" fill="#151c24" stroke="#47525c"/>
       <path d="M${w-latch+4} ${h/2-4}h${latch-12}m0 4h-${latch-12}m0 4h${latch-12}" stroke="#485765" stroke-width="2"/>

@@ -141,6 +141,8 @@ In **Edit rack**, tap a tray or select its number in the server editor. Choose a
 
 In normal view, a linked tray shows its entity value where space allows or a small indicator on narrow trays. Tap the tray to open the entity details. Each user sees only links they can read.
 
+Storage readings are scaled automatically using decimal units (1000 MB = 1 GB) or binary units (1024 MiB = 1 GiB). The card rounds sizes, temperatures and percentages to one decimal place. Where space permits, it labels free space, used space or capacity based on the sensor name or entity ID. Hover for the original reading and update time. An unavailable sensor shows **No data**. Formatting happens in the card, so the linked sensor and its history stay intact.
+
 ### Link a Home Assistant entity
 
 In **Edit rack**, select a device, choose **Home Assistant entity** and save. The picker shows compatible entities and offers search by name or ID for lists longer than ten. Choose **No link** to remove the association. After editing, tap the device in either layout to open the entity's details. The card uses the entity's friendly name when the device has only an address or ID for a name.

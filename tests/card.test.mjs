@@ -515,6 +515,33 @@ check("disk entity values stay on the right server and slot, with escaped labels
   assert.ok(!T.renderRack(tree,opts).includes("sensor.temp"));
 });
 
+check("bay readings use the reported unit, a localized label and the original sensor details", () => {
+  const tree={id:"wan",children:[{id:"lab",device_type:"server",rack_unit:1,size_u:4,drive_bays:16}]};
+  const read = (value,unit,name,nb=true) => {
+    const state = {state:value,attributes:{friendly_name:name,unit_of_measurement:unit},
+      last_updated:"2026-05-12T08:00:00Z"};
+    const svg=T.renderRack(tree,{...OPTS,nb,rack_units:4,bayLinks:{lab:{1:"sensor.drive"}},
+      bayStates:{"sensor.drive":state}});
+    return svg.match(/<g data-bay="1"[\s\S]*?<\/g>/)[0];
+  };
+  const tray=read("123456.789123","MB","Ledig diskplass /mnt/disk1");
+  assert.match(tray,/>Ledig<\/text>/);
+  assert.match(tray,/>123,5 GB<\/text>/);
+  assert.match(tray,/<title>[^<]*123456.789123 MB · Oppdatert /);
+  assert.doesNotMatch(tray,/…/);
+  assert.match(read("1536","MiB","Free space",false),/>1.5 GiB<\/text>/);
+  assert.match(read("3500000000000","B","Disk used",false),/3.5 TB used/);
+  assert.match(read("0.125","GB","Ledig plass"),/>125 MB<\/text>/);
+  assert.match(read("0","GB","Free space"),/>0 GB<\/text>/);
+  assert.match(read("999.99","GB","Kapasitet"),/>1 TB<\/text>/);
+  assert.match(read("29.554","°C","Temperature"),/>29,6 °C<\/text>/);
+  assert.match(read("72.11","%","Usage"),/>72,1 %<\/text>/);
+  assert.match(read("1200","MB/s","Rate"),/>1200 MB\/s<\/text>/);
+  assert.match(read("unavailable","MB","Free space"),/>Ingen data<\/text>/);
+  assert.match(read("unknown","MB","Free space",false),/>Unknown<\/text>/);
+  assert.doesNotMatch(read("360","GB","Disk"),/Ledig|Brukt|Kapasitet/);
+});
+
 check("server panels stay inside the faceplate even with wide cable lanes", () => {
   for (const size of [1, 2, 4]) {
     const storage = {id:"storage", name:"Example storage server", ip:"192.0.2.4",
