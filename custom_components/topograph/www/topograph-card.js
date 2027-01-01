@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.14";
+const CARD_VERSION = "0.8.15";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -409,6 +409,22 @@ function rackUnits(value) {
   return Number.isFinite(n) ? Math.max(1, Math.min(60, n)) : DEFAULTS.rack_units;
 }
 
+function hiddenReservations(tree, visible, reservations, nb) {
+  const shown = new Set(flatten(visible, true).map(e => e.node.id));
+  const nodes = new Map(flatten(tree, true).map(e => [e.node.id, e.node]));
+  return Object.entries(reservations || {}).filter(([id]) => !shown.has(id)).map(([id, slot]) => {
+    const node = nodes.get(id);
+    const label = node?.name || node?.ip || (/^ip_\d+_\d+_\d+_\d+$/.test(id)
+      ? id.slice(3).replaceAll("_", ".") : id);
+    const reason = !node ? (nb ? "Tidligere plassering" : "Previous placement") :
+      vmMatch(node) ? (nb ? "Skjult VM" : "Hidden VM") :
+      dockerMatch(node) ? (nb ? "Skjult Docker-container" : "Hidden Docker container") :
+      (nb ? "Skjult enhet" : "Hidden device");
+    const range = "U" + slot.unit + (slot.height > 1 ? "–U" + (slot.unit + slot.height - 1) : "");
+    return { id, slot, label: [range, reason, label].join(" · ") };
+  });
+}
+
 function computeRack(tree, opts) {
   const unlocated = [];
   const entries = flatten(tree, opts.show_virtual).filter(({node, parent}) => {
@@ -456,6 +472,9 @@ function computeRack(tree, opts) {
   }
   // A suggested row is only a preview. Never persist a guessed physical position.
   if (opts.auto_rack) {
+    for (const {slot} of opts.reserved || []) {
+      for (let j = 0; j < slot.height; j++) occupied.add(slot.unit + j);
+    }
     const rank = (n) =>
       n.role === "Access point" ? 3 :
       n.role === "Switch" && n.port && (n.access_driver === "snmp" || n.model === "HP 1810-48G") ? 1.5 :
@@ -782,7 +801,7 @@ function rackBoxMarkup(box, opts) {
   const vents = Array.from(
     { length: 9 },
     (_, i) =>
-      `<rect x="${215 + i * 48}" y="${y + 18}" width="43" height="${h - 36}" stroke="#48525d" fill="url(#tg-vent)"/>`,
+      `<rect x="${215 + i * 48}" y="${y + box.inset + 8}" width="43" height="${h - 2 * box.inset - 16}" stroke="#48525d" fill="url(#tg-vent)"/>`,
   ).join("");
   const clickable = n.role === "Switch" && !opts.edit && opts.tap_action !== "none";
   const total = n.children?.length || 0;
@@ -823,6 +842,12 @@ function renderRack(tree, opts, layout = computeRack(tree, opts)) {
     <text x="-16" y="${(i + .5) * r.pitch + 4}" fill="#98a9bb" text-anchor="middle" font-size="13">${i + 1}</text>
     <rect x="${r.w + 11}" y="${(i + .5) * r.pitch - 5}" width="9" height="12" rx="2" fill="#0a0e13"/></g>`,
   ).join("");
+  const reserved = (opts.reserved || []).filter(({slot}) => slot.unit <= r.totalU)
+    .map(({slot,label}) => `<g pointer-events="none" transform="translate(0 ${(slot.unit - 1) * r.pitch})">
+      <rect x="8" y="12" width="${r.w - 16}" height="${Math.min(slot.height, r.totalU - slot.unit + 1) * r.pitch - 24}"
+        rx="6" fill="#27251e" stroke="#b79a61" stroke-dasharray="3 5"/>
+      <text x="${r.w / 2}" y="${r.pitch / 2 + 5}" text-anchor="middle" font-size="16" fill="#f4cd88">${clipped(label, 74)}</text>
+    </g>`).join("");
   const wires = cables
     .map(({ node, parent, lane, points, linkIds = [], branches = [] }) => {
       const s = edgeStyle(node, lane, opts);
@@ -850,6 +875,7 @@ function renderRack(tree, opts, layout = computeRack(tree, opts)) {
       <rect class="tg-rail" x="-32" y="-12" width="${r.w + 64}" height="${r.h + 24}" rx="6" fill="#1b222b" stroke="#46505d"/>
       <rect width="${r.w}" height="${r.h}" fill="#0e1217"/>
       ${rows}
+      ${reserved}
     </g>
     ${rackBoxes.map((b) => rackBoxMarkup(b, opts)).join("")}
     <g class="tg-cables">${wires}</g>
@@ -976,6 +1002,9 @@ const STYLES = `
   dialog::backdrop { background:#0009; }
   dialog h3 { margin:4px 0 14px; overflow-wrap:anywhere; }
   dialog form { float:right; margin-left:12px; }
+  dialog.tg-release { width:min(430px,80vw); overflow-wrap:anywhere; }
+  .tg-release form { display:flex; gap:8px; }
+  .tg-release button[value="move"] { background:var(--primary-color,#007da5); color:var(--text-primary-color,#fff); }
   dialog div { overflow:auto; margin-top:10px; max-height:50vh; }
   dialog table { width:100%; border-spacing:0; font-size:14px; text-align:left; }
   dialog th { position:sticky; top:0; background:var(--secondary-background-color,#262e35); }
@@ -1074,6 +1103,7 @@ class TopographCard extends HTMLElement {
     try {
       this._unsub = await this._hass.connection.subscribeMessage((payload) => {
         this._tree = payload.tree;
+        this._reservations = payload.reservations;
         this._summary = payload.summary;
         this._render();
       }, msg);
@@ -1110,7 +1140,8 @@ class TopographCard extends HTMLElement {
       <div class="tg-head"></div><div class="tg-loading" role="status"></div><div class="tg-access"></div>
       <div class="tg-editbar"></div><div role="status" class="tg-status"></div>
       <div class="tg-wrap"></div><div class="tg-key"></div></ha-card>
-      <dialog aria-labelledby="tg-switch-title"></dialog>`;
+      <dialog aria-labelledby="tg-switch-title"></dialog>
+      <dialog class="tg-release" aria-labelledby="tg-release-title"></dialog>`;
     const root = this.shadowRoot;
     this._head = root.querySelector(".tg-head");
     this._wrap = root.querySelector(".tg-wrap");
@@ -1352,16 +1383,48 @@ class TopographCard extends HTMLElement {
       this._sendPlacement(d.id, { rack_unit: d.unit, rack_hidden: d.unit ? null : true });
   }
 
+  async _confirmRelease(node, unit, conflicts) {
+    const dialog = this.shadowRoot.querySelector(".tg-release");
+    if (dialog.open) return false;
+    const t = (no, en) => this._t(no, en);
+    dialog.returnValue = "";
+    dialog.innerHTML = `<h3 id="tg-release-title">${t("Flytt", "Move")} ${esc(node.name || node.ip || node.id)} ${t("til", "to")} U${unit}?</h3>
+      <ul>${conflicts.map(c => `<li>${esc(c.label)}</li>`).join("")}</ul>
+      <p>${t("Bare rackplasseringen ovenfor fjernes. Enheter, kabling og andre innstillinger beholdes.",
+        "Only the listed rack positions will be cleared. Devices, cabling and other settings are kept.")}</p>
+      <form method="dialog"><button autofocus value="cancel">${t("Avbryt", "Cancel")}</button>
+        <button value="move">${t("Frigjør og flytt", "Release and move")}</button></form>`;
+    const closed = new Promise(resolve => dialog.addEventListener("close", resolve, {once:true}));
+    dialog.showModal();
+    await closed;
+    return dialog.returnValue === "move";
+  }
+
   async _sendPlacement(id, patch) {
     const msg = { type: "topograph/set_placement", node_id: id, ...patch };
     if (this._config.entry_id) msg.entry_id = this._config.entry_id;
+    if (patch.rack_unit && this._reserved?.length) {
+      const node = this._boxes.find(b => b.node.id === id)?.node;
+      if (!node) return;
+      const end = patch.rack_unit + (patch.size_u || node.size_u || 1);
+      const conflicts = this._reserved.filter(({slot}) =>
+        slot.unit < end && patch.rack_unit < slot.unit + slot.height);
+      if (conflicts.length) {
+        if (!await this._confirmRelease(node, patch.rack_unit, conflicts)) return;
+        msg.release = Object.fromEntries(conflicts.map(c => [c.id, c.slot]));
+      }
+    }
     this._notice.textContent = this._t("Lagrer…", "Saving…");
     try {
       await this._hass.connection.sendMessagePromise(msg);
       this._notice.textContent = this._t("Lagret", "Saved");
       this._bar.replaceChildren();
     } catch (e) {
-      this._notice.textContent = this._t("Kunne ikke lagre. ", "Save failed. ") + (e.message || e.code || "");
+      const occupied = /^U(\d+) is occupied$/.exec(e.message);
+      const reason = occupied ? this._t(`U${occupied[1]} er opptatt.`, e.message) :
+        e.message === "Rack positions changed" ? this._t("Rackplasseringene er endret. Prøv igjen.", e.message) :
+          e.message || e.code || "";
+      this._notice.textContent = this._t("Kunne ikke lagre. ", "Save failed. ") + reason;
     }
   }
 
@@ -1380,6 +1443,8 @@ class TopographCard extends HTMLElement {
     const rack = cfg.layout === "rack";
     const t = (no, en) => this._t(no, en);
     const { tree, docker, vms } = visibleTree(this._tree, cfg);
+    this._reserved = cfg.reserved = rack && cfg.edit
+      ? hiddenReservations(this._tree, tree, this._reservations, cfg.nb) : [];
     this._visibleTree = tree;
     const all = flatten(tree, true).map((e) => e.node);
     const waiting = all.filter(n => n.pending).map(n => n.model || n.name || n.ip || n.id);
@@ -1418,6 +1483,8 @@ class TopographCard extends HTMLElement {
           "Flere enheter har samme plass. Flytt de gule kortene til ledige rader.",
           "Conflicting placements. Move the amber cards to free rows.",
         )
+      : this._reserved.length
+        ? t("Dra til en gul rad for å frigjøre plassen og flytte enheten.", "Drop onto an amber row to release its saved position and move the device.")
       : cfg.edit
         ? t(
             "Dra til en ledig rad. Trykk på en enhet for høyde og kabling.",

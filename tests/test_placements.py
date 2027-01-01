@@ -1,0 +1,76 @@
+"""Rack moves use the same saved positions as the admin editor."""
+
+from copy import deepcopy
+
+import pytest
+
+
+@pytest.fixture
+def rack(tg):
+    from topograph import placements
+
+    node = tg.models.Node
+    index = {
+        "box": node(id="box", rack_unit=4, size_u=3),
+        "container": node(id="container", rack_unit=7),
+        "nas": node(id="nas", rack_unit=8),
+    }
+    saved = {
+        "container": {"rack_unit": 7, "name": "Lab", "link": {"parent": "box", "port": "1", "type": "eth"}},
+        "nas": {"rack_unit": 8, "name": "Storage"},
+        "old": {"rack_unit": 9},
+    }
+    return placements, index, saved
+
+
+@pytest.mark.parametrize(("unit", "key"), [(7, "container"), (9, "old")])
+def test_move_to_hidden_or_missing_device(rack, unit, key):
+    api, index, saved = rack
+    before = deepcopy(saved)
+    msg = {"node_id": "nas", "rack_unit": unit}
+    with pytest.raises(ValueError, match=f"U{unit} is occupied"):
+        api.update_placements(saved, index, msg)
+    assert saved == before
+    slots = api.rack_reservations(saved, index)
+    assert slots[key] == {"unit": unit, "height": 1, "present": unit == 7}
+    result = api.update_placements(saved, index, {**msg, "release": {key: slots[key]}})
+    before["nas"]["rack_unit"] = unit
+    del before[key]["rack_unit"]
+    if not before[key]:
+        del before[key]
+    assert result == before
+    assert api.rack_reservations(result, index)["nas"]["unit"] == unit
+
+
+def test_release_checks_all_overlaps_and_preserves_visible_devices(rack):
+    api, index, saved = rack
+    before = deepcopy(saved)
+    slots = api.rack_reservations(saved, index)
+    msg = {"node_id": "nas", "rack_unit": 7, "size_u": 3}
+    with pytest.raises(ValueError, match="U9 is occupied"):
+        api.update_placements(saved, index, {**msg, "release": {"container": slots["container"]}})
+    with pytest.raises(ValueError, match="U6 is occupied"):
+        api.update_placements(saved, index, {"node_id": "nas", "rack_unit": 6})
+    assert saved == before
+    release = {key: slots[key] for key in ("container", "old")}
+    api.update_placements(saved, index, {**msg, "release": release})
+    assert saved["nas"]["size_u"] == 3 and "old" not in saved
+    assert saved["container"]["name"] == "Lab" and "rack_unit" not in saved["container"]
+
+
+@pytest.mark.parametrize("change", ["reappeared", "moved", "resized", "another"])
+def test_stale_confirmation_cannot_clear_another_placement(rack, change):
+    api, index, saved = rack
+    release = {"old": api.rack_reservations(saved, index)["old"]}
+    if change == "reappeared":
+        index["old"] = type(index["nas"])(id="old", rack_unit=9)
+    elif change == "moved":
+        saved["old"]["rack_unit"] = 10
+    elif change == "resized":
+        saved["old"]["size_u"] = 2
+    else:
+        saved["other"] = {"rack_unit": 9}
+    before = deepcopy(saved)
+    with pytest.raises(ValueError):
+        api.update_placements(saved, index, {"node_id": "nas", "rack_unit": 9, "release": release})
+    assert saved == before

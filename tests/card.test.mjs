@@ -18,7 +18,7 @@ const cardPath = path.join(
 const src = readFileSync(cardPath, "utf8");
 const patched =
   src +
-  "\n;globalThis.__tg = { renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails, visibleTree, DEFAULTS };";
+  "\n;globalThis.__tg = { renderTopology, computeLayout, edgeStyle, renderRack, computeRack, renderGraph, switchDetails, visibleTree, hiddenReservations, TopographCard, DEFAULTS };";
 
 const sandbox = {
   HTMLElement: class {},
@@ -493,5 +493,45 @@ check("last measured port is visibly historical", () => {
   const html=T.renderRack(tree,{...OPTS,nb:true});
   assert.ok(html.includes("Sist sett") && html.includes('stroke-dasharray="3 5"'));
 });
+
+{
+  const nas = {id:"nas", name:"Storage", rack_unit:8};
+  const tree = {id:"wan", children:[
+    {id:"guest", name:"<test>", ip:"192.0.2.3", mac:"02:42:c0:00:02:03", rack_unit:7},
+    {id:"vm", is_vm:true, rack_unit:2}, nas,
+  ]};
+  const opts = {...T.DEFAULTS, rack_units:9, nb:true, edit:true, show_virtual:false, show_docker:false};
+  const slots = {guest:{unit:7,height:1,present:true}, ip_192_0_2_1:{unit:9,height:1,present:false},
+    vm:{unit:2,height:1,present:true}, nas:{unit:8,height:1,present:true}};
+  const view = T.visibleTree(tree,opts).tree;
+  const reserved = T.hiddenReservations(tree,view,slots,true);
+  check("edit view identifies saved positions omitted from the filtered tree", () => {
+    assert.equal(reserved.length,3);
+    const html = T.renderRack(view,{...opts,reserved});
+    assert.ok(html.includes("U7 · Skjult Docker-container · &lt;test&gt;"));
+    assert.ok(html.includes("U9 · Tidligere plassering · 192.0.2.1"));
+    assert.ok(html.includes("U2 · Skjult VM"));
+    assert.ok(!T.renderRack(view,opts).includes("Tidligere plassering"));
+    assert.equal(T.hiddenReservations(tree,tree,slots,true).length,1);
+  });
+  const sent = [];
+  const card = Object.assign(Object.create(T.TopographCard.prototype), {
+    _reserved:reserved, _boxes:[{node:nas}], _config:opts, _notice:{}, _bar:{replaceChildren(){}},
+    _hass:{language:"nb", connection:{async sendMessagePromise(msg) { sent.push(msg); }}},
+    _confirmRelease:async()=>false,
+  });
+  await card._sendPlacement("nas",{rack_unit:7});
+  assert.equal(sent.length,0);
+  card._confirmRelease = async()=>true;
+  await card._sendPlacement("nas",{rack_unit:7});
+  await card._sendPlacement("nas",{rack_unit:9});
+  await card._sendPlacement("nas",{rack_unit:6});
+  check("cancel does not save and confirmation releases only overlapping rows", () => {
+    assert.equal(sent.length,3);
+    assert.deepEqual(Object.keys(sent[0].release),["guest"]);
+    assert.deepEqual(Object.keys(sent[1].release),["ip_192_0_2_1"]);
+    assert.ok(!sent[2].release);
+  });
+}
 
 console.log(`card.test.mjs: ${tests} checks passed`);

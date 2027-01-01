@@ -16,6 +16,7 @@ from homeassistant.core import HomeAssistant, callback
 
 from .const import CONF_PLACEMENTS, DOMAIN, WAN_ID, WS_SET_PLACEMENT, WS_SUBSCRIBE
 from .coordinator import TopographCoordinator
+from .placements import rack_reservations, update_placements
 
 _REGISTERED_KEY = f"{DOMAIN}_ws_registered"
 
@@ -64,8 +65,13 @@ def _handle_subscribe(
 
     @callback
     def _forward() -> None:
+        payload = _payload(coordinator)
+        if connection.user.is_admin and coordinator.data:
+            payload["reservations"] = rack_reservations(
+                coordinator.placements, coordinator.data["index"]
+            )
         connection.send_message(
-            websocket_api.event_message(msg["id"], _payload(coordinator))
+            websocket_api.event_message(msg["id"], payload)
         )
 
     connection.subscriptions[msg["id"]] = coordinator.async_add_listener(_forward)
@@ -94,6 +100,13 @@ def _resolve_coordinator(
         vol.Required("type"): WS_SET_PLACEMENT,
         vol.Optional("entry_id"): str,
         vol.Required("node_id"): str,
+        vol.Optional("release"): {
+            str: {
+                vol.Required("unit"): int,
+                vol.Required("height"): int,
+                vol.Required("present"): bool,
+            }
+        },
         vol.Optional("rack_unit"): vol.Any(
             None, vol.All(int, vol.Range(min=1, max=60))
         ),
@@ -135,7 +148,7 @@ def _handle_set_placement(
         return
     placements = dict(entry.options.get(CONF_PLACEMENTS, {}))
     try:
-        placements = _update_placements(placements, index, msg)
+        placements = update_placements(placements, index, msg)
     except ValueError as exc:
         connection.send_error(msg["id"], "invalid_placement", str(exc))
         return
@@ -143,58 +156,6 @@ def _handle_set_placement(
         entry, options={**entry.options, CONF_PLACEMENTS: placements}
     )
     connection.send_result(msg["id"], {"placements": placements})
-
-
-def _update_placements(placements, index, msg):
-    """Validate against saved positions even when a refresh is still pending."""
-    node_id = msg["node_id"]
-    current = dict(placements.get(node_id, {}))
-    fields = {
-        "rack_hidden",
-        "is_vm",
-        "rack_unit",
-        "size_u",
-        "port_count",
-        "image",
-        "name",
-        "link",
-    }
-    if not fields.intersection(msg):  # Legacy cards sent an empty patch to unplace.
-        current.pop("rack_unit", None)
-    for key in fields.intersection(msg):
-        if msg[key] is None:
-            current.pop(key, None)
-        else:
-            current[key] = msg[key]
-
-    if link := msg.get("link"):
-        parent = link["parent"]
-        if parent not in index or parent == WAN_ID:
-            raise ValueError("Endpoint unavailable")
-        if parent in {child.id for child in index[node_id].walk()}:
-            raise ValueError("A device cannot connect to itself or its descendants")
-        if link["type"] in ("eth", "fiber") and not link.get("port"):
-            raise ValueError("Choose the port on the upstream device")
-
-    start = current.get("rack_unit")
-    if start and ("rack_unit" in msg or "size_u" in msg):
-        end = start + (current.get("size_u") or index[node_id].size_u or 1)
-        if end > 61:
-            raise ValueError("The device extends beyond U60")
-        for other in (set(index) | set(placements)) - {node_id, WAN_ID}:
-            saved = placements.get(other, {})
-            unit = saved.get("rack_unit", getattr(index.get(other), "rack_unit", None))
-            height = (
-                saved.get("size_u") or getattr(index.get(other), "size_u", None) or 1
-            )
-            if unit and start < unit + height and unit < end:
-                raise ValueError(f"U{max(start, unit)} is occupied")
-
-    if current:
-        placements[node_id] = current
-    else:
-        placements.pop(node_id, None)
-    return placements
 
 
 def _resolve_entry(hass: HomeAssistant, entry_id: str | None) -> ConfigEntry | None:
