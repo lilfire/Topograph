@@ -1456,6 +1456,36 @@ check("WAN and live jacks are map annotations, not extra discovered devices", ()
   assert.doesNotMatch(T.switchDetails(node,tree,true,true),/Ukjent enhet|Backup/);
 });
 
+check("An AP reports a spare live jack on its own card without adding a client or cable", () => {
+  const opts = {...OPTS,layout:"rack",editCables:true,nb:true,rack_units:3};
+  const ap = {id:"ap",name:"Lab AP",role:"Access point",port:"ether6",peer_port:"ether1",link_type:"eth",
+    ports:{uplink:{slot:"ether1",up:true},ether2:{up:true,speed:"10Mbps"},ether3:{up:false},ether4:{up:true,learned:true}},
+    children:[{id:"phone",name:"Phone",port:"wlan",link_type:"wifi"}]};
+  const raw = {id:"wan",children:[{id:"sw",role:"Switch",rack_unit:1,port_count:8,children:[ap]}]};
+  const render = () => T.visibleTree(raw,opts).tree;
+  const tree = render(), node = tree.children[0].children[0];
+  assert.equal(node.children.length,1);
+  assert.equal(node.children[0].id,"phone");
+  assert.equal(ap.portHints,undefined);
+  assert.deepEqual([...node.portHints],["ether2"]);
+  const svg = T.renderRack(tree,opts);
+  assert.doesNotMatch(svg,/Ukjent enhet|:port:ap/);
+  assert.doesNotMatch(T.renderTopology(tree,opts),/Ukjent enhet|:port:ap/);
+  assert.match(svg,/data-jack="ether2" data-owner="ap"/);
+  assert.match(svg,/ether2 · 10M<\/text>/);
+  assert.match(svg,/Ingen MAC/);
+  assert.doesNotMatch(T.renderRack(tree,{...opts,editCables:false}),/data-jack="ether2"/);
+  ap.children.push({id:"pc",name:"PC",port:"ether2",link_type:"eth"});
+  const wired = T.renderRack(render(),opts);
+  assert.match(wired,/data-id="pc"/);
+  assert.doesNotMatch(wired,/Ingen MAC|Ukjent enhet/);
+  ap.children.pop();
+  ap.peer_port = null;
+  assert.doesNotMatch(T.renderRack(render(),opts),/Ingen MAC|Ukjent enhet/);
+  ap.ports.ether2.wan = "manual";
+  assert.match(T.renderRack(render(),opts),/class="tg-wan-end"/);
+});
+
 check("WAN ends use a standalone cloud with a port action in the rack and no device actions", () => {
   const router = {id:"r",name:"Router",role:"Router",rack_unit:1,port_count:8,
     ports:{ether1:{up:true,wan:"route",speed:"1Gbps"},8:{up:false,wan:"manual",name:"DSL <B>"}},

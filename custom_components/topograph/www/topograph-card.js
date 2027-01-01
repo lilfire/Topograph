@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.55";
+const CARD_VERSION = "0.8.56";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -639,7 +639,8 @@ function computeRack(tree, opts) {
       .filter((n) => !pos.has(n.id))
       .sort((a,b) => a.id.localeCompare(b.id))
       .map((n) => family(n, depth + 1));
-    const h = depth && !kids.length ? 38 : FLANK_H;
+    const h = node.portHints?.length ? FLANK_H + node.portHints.length * PORT_HINT_H :
+      depth && !kids.length ? 38 : FLANK_H;
     return { node, kids, h, height: h + 5 };
   }
   for (const e of roots.sort((a,b) => a.node.id.localeCompare(b.node.id))) {
@@ -662,7 +663,7 @@ function computeRack(tree, opts) {
     heights[side] += group.height;
   }
   for (const [cell, {groups, source}] of [...socketGroups].sort(([a],[b]) => a.exitY - b.exitY || a.x - b.x)) {
-    if (!cell.inferred && groups.length >= 5 && groups.every(g => !g.kids.length && !g.node.manual_link && !g.node.rack_unit)) {
+    if (!cell.inferred && groups.length >= 5 && groups.every(g => !g.kids.length && !g.node.portHints?.length && !g.node.manual_link && !g.node.rack_unit)) {
       const key = groups[0].node.parent + "/" + cell.label;
       const openByDefault = groups.length <= 8 && groups.every(g => g.node.discovery === "resolved");
       const expanded = openByDefault !== Boolean(opts.expanded?.has(key));
@@ -672,7 +673,7 @@ function computeRack(tree, opts) {
       if (!expanded) continue;
     }
     for (const group of groups) {
-      if (groups.length > 1 && !group.kids.length && !group.node.rack_unit && !group.node.last_seen) {
+      if (groups.length > 1 && !group.kids.length && !group.node.portHints?.length && !group.node.rack_unit && !group.node.last_seen) {
         group.h = 40;
         group.height = 45;
       }
@@ -1660,6 +1661,23 @@ function rackBoxMarkup(box, opts, preview = false) {
   return `<g class="tg-rackdev"${attrs}>${deviceTitle(n,opts)}${face}</g>`;
 }
 
+const PORT_HINT_H = 22;
+
+function apPortRow(b, port, index, opts) {
+  const n = b.node, info = n.ports[port];
+  const label = opts.nb ? "Ingen MAC" : "No MAC";
+  const title = [n.name,port,portStatus(info,opts.nb),info.speed,label].filter(Boolean).join(" · ");
+  const action = opts.editCables ? portAction(n.id,port,title) : "";
+  const speed = String(info.speed || "").replace(/bps$/i,"");
+  const line = [port,speed || portStatus(info,opts.nb)].join(" · ");
+  const y = b.y + FLANK_H + index * PORT_HINT_H;
+  return `<g transform="translate(${b.x+4} ${y})"${action}><title>${esc(title)}</title>
+    <rect width="${b.w-8}" height="19" rx="4" fill="#112a36"/>
+    <path d="M10 5h12v7h-3v2h-6v-2h-3zM13 5v3m3-3v3m3-3v3" stroke="#55d6ef" fill="none"/>
+    <text x="29" y="14" fill="#b9e6f2" font-size="12">${clipped(line,Math.floor((b.w-105)/7))}</text>
+    <text x="${b.w-15}" y="14" text-anchor="end" fill="#a4bcc9" font-size="11">${label}</text></g>`;
+}
+
 function flankCardMarkup(b, opts) {
   if (isWanEnd(b.node)) {
     return wanEndpoint(b.node,opts,b.side ? b.x+25 : b.x+b.w-25,b.cy,b.side,b.w);
@@ -1673,10 +1691,12 @@ function flankCardMarkup(b, opts) {
     n.wanLabel ? [n.wanLabel,n.port].join(" · ") : "";
   const action = n.portMarker ? (opts.editCables ? portAction(n.parent,n.port,n.name) : "") :
     ` data-id="${esc(n.id)}"${linkAction(n,opts)}`;
+  const cy = n.portHints?.length ? b.y + FLANK_H / 2 : b.cy;
   return `<g class="tg-node"${action}>${deviceTitle(n,opts)}
     <rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="8" fill="${finish || "#191d23"}" stroke="${stroke}" stroke-width="1.6"/>
-    ${rackIcon(n.wanLabel && !n.icon && !n.device_type ? {...n,icon:"cloud"} : n, b.x + 10, b.cy - 12, faceInk(finish), opts)}
-    ${rackLabels(b.h < 50 ? {...n, port:null, speed:null, band:null, link_type:null, location:null} : n, b.x + 43, b.cy, b.w - 48, opts, false, detail)}</g>`;
+    ${rackIcon(n.wanLabel && !n.icon && !n.device_type ? {...n,icon:"cloud"} : n, b.x + 10, cy - 12, faceInk(finish), opts)}
+    ${rackLabels(b.h < 50 ? {...n, port:null, speed:null, band:null, link_type:null, location:null} : n, b.x + 43, cy, b.w - 48, opts, false, detail)}
+    ${(n.portHints || []).map((port,i)=>apPortRow(b,port,i,opts)).join("")}</g>`;
 }
 
 function editableCable({node}) {
@@ -2112,11 +2132,18 @@ function portStatus(info,nb) {
   return info?.route ? (nb ? "Aktiv rute" : "Active route") : "";
 }
 
-function portMarkers(node,nb) {
+function portMarkers(node,nb,portHints) {
   const markers = [];
+  const ap = node.role === "Access point" || deviceType(node) === "ap";
   for (const [port,info] of Object.entries(node.ports || {})) {
-    if (info.logical || (!info.wan && (!info.up || info.learned)) || node.peer_port === port ||
-        node.children?.some(c=>c.port === port && c.link_type !== "wifi" && c.link_type !== "virt")) continue;
+    const matches = p => p === port || (info.slot && p === info.slot);
+    if (info.logical || (!info.wan && (!info.up || info.learned)) || matches(node.peer_port) ||
+        node.children?.some(c=>matches(c.port) && c.link_type !== "wifi" && c.link_type !== "virt")) continue;
+    // A live AP jack may be the uplink itself. Only annotate distinct ports.
+    if (ap && !info.wan) {
+      if (node.peer_port || node.link_type === "wifi") portHints.push(port);
+      continue;
+    }
     const label = info.wan ? info.name || (nb ? "Internett" : "Internet") : (nb ? "Ukjent enhet" : "Unknown device");
     const speed = String(info.speed || "").replace(/bps$/i,"");
     markers.push({id:`:port:${node.id}/${port}`, parent:node.id,port,portMarker:true,
@@ -2152,6 +2179,7 @@ function visibleTree(tree, opts) {
           (item.link_type === "unknown" || item.discovery === "stale")) continue;
       children.push(item);
     }
+    const copy = { ...node, children };
     if (node.ports) {
       for (const c of children) {
         const info = node.ports[c.port];
@@ -2159,9 +2187,10 @@ function visibleTree(tree, opts) {
           c.wanLabel = info.name || "WAN";
         }
       }
-      children.push(...portMarkers(node,opts.nb));
+      const portHints = [];
+      children.push(...portMarkers(node,opts.nb,portHints));
+      if (portHints.length) copy.portHints = portHints;
     }
-    const copy = { ...node, children };
     // Localize only the rendering copy. Preserve the discovered name for
     // diagnostics and never save the translation as a manual override.
     if (node.product === "verisure-cu2" && node.name_from_vendor && deviceType(node) === "alarm") {

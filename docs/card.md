@@ -40,6 +40,8 @@ The cable ends at a standalone cloud when a WAN port has no mapped peer. A conne
 
 **Link up** and **Link down** describe the physical port. **Active route** is routing evidence when link state is unavailable. These indicators do not test internet access or guarantee failover. A live jack with no identified device can show **Unknown device**. These markers are excluded from device counts and history.
 
+For an access point beside the rack, a live secondary port with no learned MAC appears on the access point itself. Select the port row to see its status and speed. If the wired uplink port is unknown, the card omits ambiguous port rows. Identified clients and WAN links still appear separately.
+
 ## Connection status
 
 **Connection unknown** lists active announcements without a known attachment. Passive addresses without a remembered port are hidden by default. Enable **Show unconfirmed devices without a port** to inspect them or assign a manual cable in rack edit mode. Explicit rack positions and manual cables remain visible.
