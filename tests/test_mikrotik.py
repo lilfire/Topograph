@@ -315,3 +315,75 @@ def test_cancelled_login_closes_socket(tg):
             await asyncio.wait_for(closed.wait(), 2)
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize(("row", "watts"), [
+    ({"poe-out-power": "5.1W", "poe-out-voltage": "23.2V"}, 5.1),
+    ({"poe-out-power": "6W", "poe-out-voltage": "53V"}, 6),
+    ({"poe-out-power": "5.1", "poe-out-voltage": "23.2"}, 5.1),
+    ({"poe-out-power": "60", "poe-out-voltage": "265"}, 6),  # raw tenths
+    ({"poe-out-power": "6", "poe-out-voltage": "53"}, 6),
+    ({"poe-out-power": "60"}, None),  # the scale cannot be known
+    ({}, None),
+])
+def test_poe_watts_scale(tg, row, watts):
+    assert tg.mikrotik._poe_watts(row) == watts
+
+
+@pytest.mark.parametrize("failure", [None, "trap", "timeout", "monitor"])
+def test_poe_is_optional_and_last(tg, monkeypatch, failure):
+    mt = tg.mikrotik
+    monkeypatch.setattr(mt, "_SYSTEM_TIMEOUT", 0.1)
+    statuses = {
+        "ether1": {"poe-out-status": "powered-on", "poe-out-power": "6.2W", "poe-out-voltage": "53.1V"},
+        "ether2": {"poe-out-status": "waiting-for-load"},
+        "ether3": {"poe-out-status": "short-circuit"},
+        "ether4": {"poe-out-status": "controller-error"},
+        "ether5": {"poe-out-status": "powered-on"},  # no measurement on this board
+    }
+    calls = []
+
+    async def rows(path, params):
+        calls.append(path)
+        if path == ("interface", "ethernet"):
+            for name in (*statuses, "ether6"):
+                yield {"name": name, "default-name": name, "running": "true"}
+        elif path == ("interface", "ethernet", "poe"):
+            if failure == "trap":
+                raise mt.TrapError("no such command")
+            if failure == "timeout":
+                await asyncio.sleep(5)
+            for index, name in enumerate(statuses):
+                yield {".id": f"*{index}", "name": name, "poe-out": "auto-on"}
+        elif path == ("interface", "ethernet", "poe", "monitor"):
+            assert params == {"numbers": "*0,*1,*2,*3,*4", "once": ""}
+            if failure == "monitor":
+                raise mt.TrapError("not enough permissions")
+            for name, status in statuses.items():
+                yield {"name": name, **status}
+
+    class Api:
+        close = AsyncMock()
+
+        def path(self, *path):
+            return rows(path, {})
+
+        def __call__(self, command, **params):
+            return rows(tuple(command.strip("/").split("/")), params)
+
+        def rawCmd(self, command, *words):
+            return rows(("raw", command), {})
+
+    monkeypatch.setattr(mt, "async_connect", AsyncMock(return_value=Api()))
+    driver = mt.MikroTikDriver(None, {"host": "192.0.2.1", "username": "test"})
+    result = asyncio.run(driver.async_fetch())
+    assert result.reachable and len(result.ports) == 6
+    poe = {n: (f.get("poe"), f.get("poe_watts")) for n, f in result.ports.items() if "poe" in f}
+    if failure:
+        assert poe == {}
+        assert calls[-1][:3] == ("interface", "ethernet", "poe")
+    else:
+        assert poe == {
+            "ether1": (True, 6.2), "ether2": (False, None),
+            "ether3": (False, None), "ether5": (True, None),
+        }

@@ -1,5 +1,10 @@
 """Pure-parser tests for the controller, SSH and hypervisor drivers."""
 
+import asyncio
+from unittest.mock import AsyncMock
+
+import pytest
+
 
 def test_unifi_parse(tg):
     devices = [
@@ -183,3 +188,34 @@ def test_hypervisor_parse_marks_virtual_only(tg):
     assert len(result.virtual) == 2
     assert result.virtual[0].host_id == "server"
     assert result.virtual[0].mac == "de:ad:be:ef:00:01"
+
+
+def test_unifi_poe_uses_measured_power(tg):
+    (switch,) = tg.unifi.parse_unifi([{
+        "mac": "aa:aa:aa:00:00:01",
+        "port_table": [
+            {"port_idx": 1, "port_poe": True, "poe_power": "5.96"},
+            {"port_idx": 2, "port_poe": True, "poe_power": "0.00"},
+            {"port_idx": 3, "port_poe": False, "poe_power": "0.00"},
+            {"port_idx": 4, "up": True},
+            {"port_idx": 5, "port_poe": True, "poe_power": "nan"},
+        ],
+    }], [])
+    assert switch.ports["Port 1"] == {"poe": True, "poe_watts": 6.0}
+    assert switch.ports["Port 2"] == {"poe": False}
+    assert all("poe" not in switch.ports[f"Port {n}"] for n in (3, 4, 5) if f"Port {n}" in switch.ports)
+
+
+@pytest.mark.parametrize(("name", "cls", "table"), [
+    ("cisco", "CiscoDriver", "Gi1/0/5  auto  on  15.4\nGi1/0/6  auto  off  0.0"),
+    ("arubaoscx", "ArubaOsCxDriver", "1/1/5  15.4  3  delivering\n1/1/6  0.0  0  searching"),
+])
+def test_ssh_poe_is_stored_on_ports_without_clients(tg, monkeypatch, name, cls, table):
+    module = getattr(tg, name)
+    monkeypatch.setattr(module, "run_commands", AsyncMock(return_value={module.CMD_POE: table}))
+    driver = getattr(module, cls)(None, {"host": "192.0.2.2", "username": "test"})
+    result = asyncio.run(driver.async_fetch())
+    assert not result.hosts
+    assert [f["poe"] for f in result.ports.values()] == [True, False]
+    # The table does not say whether its watts are measured.
+    assert all("poe_watts" not in f for f in result.ports.values())

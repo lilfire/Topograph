@@ -78,12 +78,6 @@ def parse_poe(text: str) -> dict[str, bool]:
     return poe
 
 
-def _merge_poe(hosts: list[HostEntry], poe: dict[str, bool]) -> None:
-    for host in hosts:
-        if host.port in poe:
-            host.poe = poe[host.port]
-
-
 class CiscoDriver(TopographDriver):
     """Discovery driver for Cisco IOS/NX-OS over SSH."""
 
@@ -114,14 +108,14 @@ class CiscoDriver(TopographDriver):
             return DriverResult(
                 device_id=self._device_id, device_ip=self._host, reachable=False
             )
-        hosts = parse_mac_table(out.get(CMD_MAC, ""))
-        _merge_poe(hosts, parse_poe(out.get(CMD_POE, "")))
         result = DriverResult(
             device_id=self._device_id,
             device_name=self._host,
             device_ip=self._host,
-            hosts=hosts,
+            hosts=parse_mac_table(out.get(CMD_MAC, "")),
             neighbors=parse_lldp(out.get(CMD_LLDP, "")),
             reachable=True,
         )
+        for port, delivering in parse_poe(out.get(CMD_POE, "")).items():
+            result.port(port, poe=delivering)
         return switch_ports(result, out, CMD_STATUS, CMD_ROUTE)

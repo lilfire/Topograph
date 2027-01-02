@@ -16,7 +16,8 @@ def test_advertised_hp_switch_and_forwarding_table(tg):
     uplink = "sfp-sfpplus3"
     core = m.DriverResult(
         "core", device_model="CRS-test", port_count=49,
-        hosts=[m.HostEntry(hp, uplink), m.HostEntry(endpoint, uplink, "1G", True)],
+        hosts=[m.HostEntry(hp, uplink), m.HostEntry(endpoint, uplink, "1G")],
+        ports={uplink: {"poe": True}},
         leases=[m.LeaseEntry(endpoint, "192.0.2.5", "Office")],
         neighbor_hints=[m.Observation("192.0.2.4", "Neighbor", mac=hp, name="J9660A", vendor="HP")],
         neighbors=[m.NeighborEntry(uplink, "J9660A", shared_segment=True)],

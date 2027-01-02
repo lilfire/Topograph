@@ -106,3 +106,9 @@ def attach_ports(root: Node, results: list[DriverResult], placements: dict) -> N
                 facts.pop("up", None)
                 facts.pop("route", None)
                 facts.pop("speed", None)
+                facts.pop("poe", None)
+                facts.pop("poe_watts", None)
+
+    for node in nodes.values():
+        if node.parent in drivers and node.port and node.link_type in ("eth", "fiber"):
+            node.poe = nodes[node.parent].ports.get(node.port, {}).get("poe")

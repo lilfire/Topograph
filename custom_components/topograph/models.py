@@ -33,7 +33,6 @@ class HostEntry:
     mac: str
     port: str
     speed: str | None = None
-    poe: bool | None = None
 
 
 @dataclass(slots=True)
@@ -115,6 +114,7 @@ class DriverResult:
     gateway_macs: dict[str, str] = field(default_factory=dict)
 
     def port(self, name: str, **facts: Any) -> None:
+        # ``poe`` is omitted when unknown, so a missing reading never means off.
         if name and len(name) <= 255:
             self.ports.setdefault(name, {}).update({k:v for k,v in facts.items() if v is not None})
 

@@ -157,6 +157,32 @@ check("rack placement + port cells + PoE", () => {
   assert.ok(tagsBalanced(svg, "svg") && tagsBalanced(svg, "g"));
 });
 
+check("PoE follows the port, with watts only when reported", () => {
+  const opts = {...OPTS,layout:"rack",rack_units:3,nb:true};
+  const render = (ports,children=[],extra={}) => {
+    const raw = {id:"wan",children:[{id:"sw",name:"Switch",role:"Switch",rack_unit:1,port_count:8,ports,children}]};
+    return T.renderRack(T.visibleTree(raw,{...opts,...extra}).tree,{...opts,...extra});
+  };
+  const dot = /<circle[^>]*#ffd32a/;
+  const bare = render({"1":{up:false,poe:true,poe_watts:6.2}});
+  assert.match(bare,dot); // no client on the port
+  assert.match(bare,/PoE 6,2 W/);
+  assert.match(render({"1":{poe:true,poe_watts:6.2}},[],{nb:false}),/PoE 6\.2 W/);
+  const plain = render({"1":{poe:true}});
+  assert.match(plain,dot);
+  assert.match(plain,/PoE/);
+  assert.doesNotMatch(plain,/PoE \d/);
+  for (const facts of [{up:true,learned:true},{up:true,learned:true,poe:false}]) {
+    assert.doesNotMatch(render({"1":facts}),dot);
+    assert.doesNotMatch(render({"1":facts}),/PoE/);
+  }
+  const client = id => ({id,name:id,port:"1",link_type:"eth",status:"up",poe:true});
+  const label = children => T.visibleTree({id:"wan",children:[{id:"sw",children,
+    ports:{"1":{up:true,poe:true,poe_watts:6.2}}}]},opts).tree.children[0].children[0].poeLabel;
+  assert.equal(label([client("a")]),"PoE 6,2 W");
+  assert.equal(label([client("a"),client("b")]),undefined); // shared port
+});
+
 check("icons use equipment roles and descriptive hints without guessing from a port", () => {
   for (const [node, expected] of [
     [{role:"Switch",name:"Camera network"},"switch"], [{role:"Access point"},"ap"],

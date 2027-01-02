@@ -9,7 +9,7 @@
 ### `layout: rack`
 - Rack-mount gear drawn **to scale**: 1U switches, multi-U servers (`size_u`).
 - Full-width 19" devices span the rails.
-- Ports shown as a **live grid**, coloured by status/PoE.
+- Ports shown as a **live grid**, coloured by status. A yellow dot marks a port delivering PoE, even when no client is known. Hover to see the watts when the source reports them.
 - Non-rack devices sit as **cards flanking the rack**, cabled to their port.
 - Below the rack, the status bar shows device and port counts, hidden Docker and VM totals, and a dashed outline when the map suggests a placement. Administrators can use **Edit rack** and **Done** here. Turning off the legend keeps these controls visible.
 - The rack starts at the top of the map. Each side groups clients near their router or switch, with Wi-Fi clients in a separate column beside their access point. When space is tight, groups move down in port order with a gap between sources. Empty rack rows below the equipment do not shift these groups.
