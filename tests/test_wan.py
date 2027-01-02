@@ -170,3 +170,25 @@ def test_controller_wan_flags_do_not_promote_every_uplink(tg):
         ports = topology(tg, source)[source.device_id].ports
         assert ports["Port 5"]["wan"] == "explicit"
         assert ports["Port 2"] == {"up": True}
+
+
+def test_poe_belongs_to_the_port_and_reaches_its_client(tg):
+    m = tg.models
+    mac = "00:00:5e:00:53:10"
+    sw = m.DriverResult("edge", hosts=[m.HostEntry(mac, "1")], ports={
+        "1": {"up": True, "poe": True, "poe_watts": 6.2},
+        "2": {"up": False, "poe": True},
+        "3": {"up": True},
+    })
+    nodes = topology(tg, sw)
+    client = next(n for n in nodes.values() if n.mac == mac)
+    assert client.poe is True
+    assert nodes["edge"].ports["2"]["poe"] is True  # no client needed
+    assert "poe" not in nodes["edge"].ports["3"]
+    sw.ports["1"] = {"up": True, "poe": False}
+    assert next(n for n in topology(tg, sw).values() if n.mac == mac).poe is False
+    sw.ports["1"] = {"up": True, "poe": True, "poe_watts": 6.2}
+    sw.reachable = False
+    nodes = topology(tg, sw)
+    assert not {"poe", "poe_watts"} & set(nodes["edge"].ports["1"])
+    assert all(n.poe is None for n in nodes.values())

@@ -20,10 +20,10 @@ A next-hop MAC can locate the provider connection on another managed switch when
 
 | Vendor / OS | Transport | Port map | Wi-Fi clients | Uplinks (LLDP) | PoE status | Status |
 |-------------|-----------|:--------:|:-------------:|:--------------:|:--------:|--------|
-| MikroTik RouterOS | API (8728/8729) | ✅ | ✅ | ✅ | — | Implemented 🧪 |
+| MikroTik RouterOS | API (8728/8729) | ✅ | ✅ | ✅ | ✅ | Implemented 🧪 |
 | HP/Aruba 1810/1820 | SNMP v2c/v3 | ✅ | — | ✅ | — | Implemented 🧪 |
-| Generic SNMP (BRIDGE-MIB) | SNMP v2c/v3 | ✅ | — | ✅ | — | Implemented 🧪 |
-| UniFi (UDM/controller) | Controller API | ✅ | ✅ | ✅ | — | Implemented 🧪 |
+| Generic SNMP (BRIDGE-MIB) | SNMP v2c/v3 | ✅ | — | ✅ | ✅ | Implemented 🧪 |
+| UniFi (UDM/controller) | Controller API | ✅ | ✅ | ✅ | ✅ | Implemented 🧪 |
 | Ubiquiti EdgeOS (ER/ES) | SSH | ✅ | — | ✅ | — | Implemented 🧪 |
 | TP-Link Omada | Controller API | ✅ | ✅ | ✅ | — | Implemented 🧪 |
 | Cisco IOS / NX-OS | SSH CLI | ✅ | — | ✅ | ✅ | Implemented 🧪 |
@@ -38,6 +38,19 @@ A next-hop MAC can locate the provider connection on another managed switch when
 
 > Can't scan a device fully? You never have to. Mix auto-discovered sources with [manual overrides](configuration.md) so partial data still produces a complete diagram.
 
+## PoE status
+
+Topograph only reads PoE. It never switches it on or off. A port without a reading is unknown and shows no PoE mark.
+
+| Source | Power delivered | Watts |
+|---|---|---|
+| RouterOS | `/interface/ethernet/poe/monitor` | On boards that report them |
+| UniFi | `poe_power` above zero | Yes |
+| SNMP | `pethPsePortDetectionStatus` (RFC 3621) | No, the standard table has no value per port |
+| Cisco and ArubaOS-CX | PoE table over SSH | No |
+
+RFC 3621 leaves port numbering to the vendor. Topograph joins the SNMP table only when the interface or bridge numbering clearly matches, so stacks and some switches show no PoE. If RouterOS rejects the command, the rest of the map still loads.
+
 ## Driver interface
 
 A driver is a Python class returning normalised tables. The builder consumes only this contract, so drivers stay independent.
@@ -50,7 +63,6 @@ class HostEntry:        # one MAC seen on one port
     mac: str
     port: str
     speed: str | None = None
-    poe: bool | None = None
 
 @dataclass
 class LeaseEntry:       # DHCP lease

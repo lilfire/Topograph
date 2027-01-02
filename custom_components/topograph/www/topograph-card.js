@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.59";
+const CARD_VERSION = "0.8.60";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -1218,7 +1218,7 @@ function deviceTitle(n, opts) {
   const previous = !n.ip && n.last_ip_seen && new Date(n.last_ip_seen * 1000).toLocaleString(opts.nb ? "nb-NO" : "en");
   const source = n.ip && n.observed_via?.includes("ARP broadcast") && (opts.nb ? "ARP fra enheten" : "ARP broadcast");
   const type = typeLabel(n,opts.nb);
-  return `<title>${esc([...new Set([n.entityName || n.name, n.hostname, type, n.linkedEntity, n.vendor, n.model, addressLabel(n,opts.nb), previous, source, n.mac, n.port, n.speed, seenLabel(n,opts.nb)].filter(Boolean))].join(" · "))}</title>`;
+  return `<title>${esc([...new Set([n.entityName || n.name, n.hostname, type, n.linkedEntity, n.vendor, n.model, addressLabel(n,opts.nb), previous, source, n.mac, n.port, n.speed, n.poeLabel, seenLabel(n,opts.nb)].filter(Boolean))].join(" · "))}</title>`;
 }
 
 // Both inventories use the same header, status vocabulary and search controls.
@@ -1691,13 +1691,13 @@ function rackBoxMarkup(box, opts, preview = false) {
       const active = info?.up ?? c.links.some(n => n.status === "up");
       const stroke = info?.wan ? "#40d7ff" : active ? STATUS_COLOR.up : lit ? STATUS_COLOR[c.links[0]?.status] || STATUS_FALLBACK :
         ink === "#ffffff" ? "#8493a3" : "#52606d";
-      const title = [c.label,info?.wan && (info.name || "WAN"),portStatus(info,opts.nb),...c.links.map(n=>n.name || n.ip)].filter(Boolean).join(" · ");
+      const title = [c.label,info?.wan && (info.name || "WAN"),portStatus(info,opts.nb),poeLabel(info,opts.nb),...c.links.map(n=>n.name || n.ip)].filter(Boolean).join(" · ");
       const action = opts.editCables && !preview ? portAction(n.id,c.label,title) : "";
       return `<g data-socket="${esc(c.links.map(n => n.id).join(" "))}"${action}><title>${esc(title)}</title>
       <rect x="${c.x - c.width / 2}" y="${c.y - 8}" width="${c.width}" height="16" rx="1" fill="#17202b" stroke="${stroke}" stroke-width="${lit ? 2 : 1}"/>
       <path d="M${c.x - 4} ${c.y - 5}h8" stroke="${active ? "#63ee8a" : "#525c64"}" stroke-width="2"/>
       <text x="${c.x}" y="${c.y + (c.bottom ? 17 : -10)}" fill="${ink || "#162632"}" font-size="9" text-anchor="middle">${esc(label)}</text>
-      ${c.links.some((n) => n.poe) ? `<circle cx="${c.x + 6}" cy="${c.y - 6}" r="2.5" fill="#ffd32a"/>` : ""}</g>`;
+      ${info?.poe ?? c.links.some((n) => n.poe) ? `<circle cx="${c.x + 6}" cy="${c.y - 6}" r="2.5" fill="#ffd32a"/>` : ""}</g>`;
     })
     .join("");
   const clickable = n.role === "Switch" && !opts.edit && opts.tap_action !== "none";
@@ -1722,10 +1722,10 @@ const PORT_HINT_H = 22;
 function apPortRow(b, port, index, opts) {
   const n = b.node, info = n.ports[port];
   const label = opts.nb ? "Ingen MAC" : "No MAC";
-  const title = [n.name,port,portStatus(info,opts.nb),info.speed,label].filter(Boolean).join(" · ");
+  const title = [n.name,port,portStatus(info,opts.nb),info.speed,poeLabel(info,opts.nb),label].filter(Boolean).join(" · ");
   const action = opts.editCables ? portAction(n.id,port,title) : "";
   const speed = String(info.speed || "").replace(/bps$/i,"");
-  const line = [port,speed || portStatus(info,opts.nb)].join(" · ");
+  const line = [port,speed || portStatus(info,opts.nb),poeLabel(info,opts.nb)].filter(Boolean).join(" · ");
   const y = b.y + FLANK_H + index * PORT_HINT_H;
   return `<g transform="translate(${b.x+4} ${y})"${action}><title>${esc(title)}</title>
     <rect width="${b.w-8}" height="19" rx="4" fill="#112a36"/>
@@ -2188,6 +2188,12 @@ function portStatus(info,nb) {
   return info?.route ? (nb ? "Aktiv rute" : "Active route") : "";
 }
 
+function poeLabel(info,nb) {
+  if (info?.poe !== true) return "";
+  const watts = info.poe_watts;
+  return Number.isFinite(watts) ? "PoE " + watts.toLocaleString(nb ? "nb-NO" : "en",{maximumFractionDigits:1}) + " W" : "PoE";
+}
+
 function portMarkers(node,nb,portHints) {
   const markers = [];
   const ap = node.role === "Access point" || deviceType(node) === "ap";
@@ -2204,7 +2210,7 @@ function portMarkers(node,nb,portHints) {
     const speed = String(info.speed || "").replace(/bps$/i,"");
     markers.push({id:`:port:${node.id}/${port}`, parent:node.id,port,portMarker:true,
       name:label,device_type:info.wan ? "cloud" : "unknown",icon:info.wan ? "cloud" : "unknown",
-      model:[info.wan && "WAN",info.vlan && "VLAN "+info.vlan,portStatus(info,nb)].filter(Boolean).join(" · "),
+      model:[info.wan && "WAN",info.vlan && "VLAN "+info.vlan,portStatus(info,nb),poeLabel(info,nb)].filter(Boolean).join(" · "),
       link_type:"eth",medium:info.medium,medium_override:info.medium_override,speed,
       status:info.up === false ? "down" : info.up || info.route ? "up" : null,children:[]});
   }
@@ -2241,6 +2247,11 @@ function visibleTree(tree, opts) {
         const info = node.ports[c.port];
         if (info?.wan && ["eth","fiber"].includes(c.link_type) && c.discovery !== "stale") {
           c.wanLabel = info.name || "WAN";
+        }
+        // A shared port does not show which of its devices draws the power.
+        if (info?.poe && ["eth","fiber"].includes(c.link_type) && c.discovery !== "stale" &&
+            node.children.filter(d => d.port === c.port).length === 1) {
+          c.poeLabel = poeLabel(info,opts.nb);
         }
       }
       const portHints = [];
@@ -3081,7 +3092,7 @@ class TopographCard extends HTMLElement {
         facts.wan_role || facts.wan_list ? t("WAN meldt av utstyret","Device reports WAN") :
         facts.route ? t("Standardrute","Default route") : "";
       form.querySelector(".tg-port-readout").textContent = [
-        portStatus(facts,nb),facts.speed,source,via && name(via),facts.vlan && "VLAN "+facts.vlan,
+        portStatus(facts,nb),facts.speed,poeLabel(facts,nb),source,via && name(via),facts.vlan && "VLAN "+facts.vlan,
         peers.length===1 ? name(peers[0]) : peers.length ? peers.length+t(" enheter"," devices") : ""
       ].filter(Boolean).join(" · ") || t("Ingen portstatus rapportert","No link status reported");
       f.mode.value = facts.mode || (owner || facts.wan ? "auto" : "wan");

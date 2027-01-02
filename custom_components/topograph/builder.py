@@ -169,7 +169,6 @@ def build_topology(
                     parent=source_node.id,
                     port=host.port,
                     speed=host.speed,
-                    poe=host.poe,
                     link_type="eth",
                 )
             )
@@ -823,7 +822,6 @@ def _device_node(
     port: str | None,
     link_type: str,
     speed: str | None = None,
-    poe: bool | None = None,
     band: str | None = None,
 ) -> Node:
     """Build a leaf/device node from a MAC plus any lease and OUI data."""
@@ -838,7 +836,6 @@ def _device_node(
         parent=parent,
         port=port,
         speed=speed,
-        poe=poe,
         link_type=link_type,  # type: ignore[arg-type]
         band=band,
         status="up",

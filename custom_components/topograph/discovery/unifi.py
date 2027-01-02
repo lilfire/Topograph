@@ -12,6 +12,7 @@ transport (classic controller + UDM login) is isolated and fail-soft.
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -45,6 +46,19 @@ def _band(radio: str | None) -> str | None:
     return None
 
 
+def _poe(row: dict) -> dict[str, bool | float]:
+    """Use measured watts. ``poe_enable`` and ``poe_good`` are undocumented."""
+    if row.get("port_poe") is False:
+        return {}
+    try:
+        watts = float(row["poe_power"])
+    except (KeyError, TypeError, ValueError):
+        return {}
+    if not math.isfinite(watts) or watts < 0:
+        return {}
+    return {"poe": True, "poe_watts": round(watts, 1)} if watts else {"poe": False}
+
+
 def parse_unifi(
     devices: list[dict], clients: list[dict]
 ) -> list[DriverResult]:
@@ -74,7 +88,7 @@ def parse_unifi(
             port = "Port " + str(row["port_idx"])
             is_wan = row.get("ifname") in wan_names or row.get("is_wan") is True
             result.port(port, up=row.get("up") if isinstance(row.get("up"), bool) else None,
-                        wan_role=True if is_wan else None)
+                        wan_role=True if is_wan else None, **_poe(row))
         for name in wan_names:
             if not any(isinstance(r,dict) and r.get("ifname")==name for r in dev.get("port_table") or []):
                 result.port(name, wan_role=True)

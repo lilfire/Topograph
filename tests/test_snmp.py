@@ -75,3 +75,35 @@ def test_mau_types_are_joined_by_interface_not_mau_index(tg):
         ("10.1","30"), ("20.1","26"), ("30.1","71"), ("40.1","22"), ("50.1","26"), ("50.2","30"),
     ]}
     assert s._mau_media(data,names) == {"A":"copper","B":"fiber","C":"dac","E":"unknown"}
+
+
+def _poe_data(s, rows, bridge=None, types=None):
+    data = {f"{s.OID_POE_STATUS}.{key}": value for key, value in rows.items()}
+    data.update({f"{s.OID_BASEPORT_IFINDEX}.{k}": v for k, v in (bridge or {}).items()})
+    data.update({f"{s.OID_IFTYPE}.{k}": v for k, v in (types or {}).items()})
+    return data
+
+
+def test_poe_numbering_must_be_unambiguous(tg):
+    s = tg.snmp
+    status = {"1.1": 3, "1.2": 2}
+    ether = {1: 6, 2: 6, 3: 6}
+    # ifIndex and bridge port agree, and the names confirm them.
+    assert s._poe_ports(_poe_data(s, status, {1: 1, 2: 2}, ether), {1: "1", 2: "2"}) == {"1": True, "2": False}
+    # Only the bridge table leads to the named ports.
+    high = {10101: 6, 10102: 6}
+    names = {10101: "Gi1/0/1", 10102: "Gi1/0/2"}
+    assert s._poe_ports(_poe_data(s, status, {1: 10101, 2: 10102}, high), names) == {"Gi1/0/1": True, "Gi1/0/2": False}
+    # High numbers can only be interface indexes.
+    assert s._poe_ports(_poe_data(s, {"1.10101": 3, "1.10102": 4}, {}, high), names) == {"Gi1/0/1": True, "Gi1/0/2": False}
+    # A management interface shifts the indexes by one.
+    assert s._poe_ports(_poe_data(s, status, {}, ether), {1: "mgmt", 2: "port1", 3: "port2"}) == {}
+    # The two numberings name different ports.
+    clash = {1: "Te1", 2: "Te2", 11: "Gi1", 12: "Gi2"}
+    assert s._poe_ports(_poe_data(s, status, {1: 11, 2: 12}, dict.fromkeys(clash, 6)), clash) == {}
+    # Stacks repeat port numbers, and a row without an interface breaks the join.
+    assert s._poe_ports(_poe_data(s, {"1.1": 3, "2.1": 3}, {}, ether), {1: "1"}) == {}
+    assert s._poe_ports(_poe_data(s, {"1.1": 3, "1.9": 3}, {}, ether), {1: "1"}) == {}
+    # A port in test mode is unknown.
+    assert s._poe_ports(_poe_data(s, {"1.1": 5, "1.2": 3}, {}, ether), {1: "1", 2: "2"}) == {"2": True}
+    assert s._poe_ports({}, {1: "1"}) == {}

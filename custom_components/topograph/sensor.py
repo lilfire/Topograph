@@ -59,6 +59,19 @@ async def async_setup_entry(
     entry.async_on_unload(coordinator.async_add_listener(_sync))
 
 
+def _without_watts(node: dict[str, Any]) -> dict[str, Any]:
+    """Keep a live reading out of recorder history. The card gets it by WebSocket."""
+    copy = dict(node)
+    if "ports" in node:
+        copy["ports"] = {
+            port: {k: v for k, v in facts.items() if k != "poe_watts"}
+            for port, facts in node["ports"].items()
+        }
+    if "children" in node:
+        copy["children"] = [_without_watts(child) for child in node["children"]]
+    return copy
+
+
 class TopographTopologySensor(CoordinatorEntity[TopographCoordinator], SensorEntity):
     """Exposes the discovered topology tree."""
 
@@ -93,7 +106,7 @@ class TopographTopologySensor(CoordinatorEntity[TopographCoordinator], SensorEnt
         if not data:
             return {}
         return {
-            "tree": data["tree"],
+            "tree": _without_watts(data["tree"]),
             "summary": data["summary"],
             "changes": data["changes"],
         }

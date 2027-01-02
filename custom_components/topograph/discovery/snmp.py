@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -61,6 +62,7 @@ OID_DEFAULT_IF = "1.3.6.1.2.1.4.21.1.2.0.0.0.0"  # ipRouteIfIndex, default route
 OID_DEFAULT_HOP = "1.3.6.1.2.1.4.21.1.7.0.0.0.0"  # ipRouteNextHop
 OID_IF_MAU_TYPE = "1.3.6.1.2.1.26.2.1.1.3"  # ifMauType.<ifIndex>.<MAU index>
 OID_MAU_TYPES = "1.3.6.1.2.1.26.4"
+OID_POE_STATUS = "1.3.6.1.2.1.105.1.1.1.6"  # pethPsePortDetectionStatus.<group>.<port>
 OID_ARP_PHYS = "1.3.6.1.2.1.4.22.1.2"  # ipNetToMediaPhysAddress
 OID_LLDP_REM_SYSNAME = "1.0.8802.1.1.2.1.4.1.1.9"  # lldpRemSysName
 OID_LLDP_LOC_PORTID = "1.0.8802.1.1.2.1.3.7.1.3"  # lldpLocPortId
@@ -93,6 +95,49 @@ def _mau_media(data: dict[str, Any], names: dict[int, str]) -> dict[str, CableMe
             continue  # Generic BASE-X and BASE-R do not identify the medium.
         readings.setdefault(name, set()).add(medium)
     return {name: next(iter(kinds)) if len(kinds) == 1 else "unknown" for name, kinds in readings.items()}
+
+
+def _poe_ports(data: dict[str, Any], names: dict[int, str]) -> dict[str, bool]:
+    """Join RFC 3621 status to interfaces when the numbering is unambiguous.
+
+    The RFC leaves port numbering to the vendor. Accept an ifIndex or a bridge
+    port only if it fits every row, and is backed by the interface names or by
+    numbers too high to be a plain 1..n port count.
+    """
+    rows = {}
+    for oid, value in data.items():
+        index = _suffix(oid, OID_POE_STATUS)
+        if index and len(index) == 2:
+            try:
+                rows[index] = int(value)
+            except (TypeError, ValueError):
+                return {}
+    if not rows or len({group for group, _ in rows}) != 1:
+        return {}  # Port numbers repeat between stack members.
+    status = {port: value for (_, port), value in rows.items()}
+    types = _suffix_last_int(data, OID_IFTYPE)
+    bridge = _suffix_last_int(data, OID_BASEPORT_IFINDEX)
+    matches = []
+    for table, direct in (({port: port for port in status}, True), (bridge, False)):
+        joined = {
+            port: names[table[port]] for port in status
+            if table.get(port) in names and types.get(table[port]) == 6
+        }
+        if len(joined) != len(status) or len(set(joined.values())) != len(status):
+            continue
+        named = all(
+            (number := re.search(r"(\d+)$", name)) and int(number[1]) == port
+            for port, name in joined.items()
+        )
+        if named or (direct and min(status) > len(status)):
+            matches.append(joined)
+    if not matches or any(match != matches[0] for match in matches):
+        return {}
+    # 1 disabled, 2 searching, 3 deliveringPower, 4 fault, 5 test, 6 otherFault
+    return {
+        name: status[port] == 3 for port, name in matches[0].items()
+        if status[port] in (1, 2, 3, 4, 6)
+    }
 
 
 def _mac_from_octets(octets: list[int]) -> str | None:
@@ -284,6 +329,8 @@ class SnmpDriver(TopographDriver):
                 mac = _phys_to_mac(data.get(f"{OID_ARP_PHYS}.{idx}.{address}"))
                 if mac:
                     result.gateway_macs[names[idx]] = mac
+        for name, delivering in _poe_ports(data, names).items():
+            result.port(name, poe=delivering)
         return result
 
     async def _read(self, *, validate_only: bool = False) -> dict[str, Any]:
@@ -330,6 +377,11 @@ class SnmpDriver(TopographDriver):
                             data[OID_DEFAULT_HOP] = bindings[1][1].prettyPrint()
             except (OSError, PySnmpError, PyAsn1Error, ValueError):
                 _LOGGER.debug("Optional SNMP interface data unavailable")
+            try:
+                async with asyncio.timeout(2):
+                    data.update(await _walk(args, OID_POE_STATUS))
+            except (OSError, PySnmpError, PyAsn1Error, ValueError):
+                _LOGGER.debug("Optional SNMP PoE table unavailable")
             return data
         except (OSError, PySnmpError, PyAsn1Error, ValueError) as err:
             # Never propagate the library message, which can contain credentials.

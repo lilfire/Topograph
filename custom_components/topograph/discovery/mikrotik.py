@@ -7,6 +7,7 @@ tables onto the Topograph driver contract:
 * ``/ip/dhcp-server/lease``           -> :class:`LeaseEntry` (MAC -> IP/host)
 * ``/interface/wifi|wireless/...``    -> :class:`WifiEntry`  (client -> AP)
 * ``/ip/neighbor``                    -> :class:`NeighborEntry` (uplinks)
+* ``/interface/ethernet/poe``         -> power delivered on each port
 
 Each read has its own deadline. A timed-out connection is never reused.
 The bridge table is read first and optional system information is read last.
@@ -63,6 +64,19 @@ _WIFI_PATHS: tuple[tuple[str, ...], ...] = (
     ("interface", "wireless", "registration-table"),
     ("caps-man", "registration-table"),
 )
+
+
+# Controller faults and unlisted states say nothing about delivery, so they stay unknown.
+_POE_STATUS = {
+    "powered-on": True,
+    "power-on": True,  # RouterOS 6
+    **dict.fromkeys((
+        "disabled", "waiting-for-load", "overload", "short-circuit", "voltage-too-low",
+        "current-too-low", "power-cycle", "voltage-too-high", "voltage-on-poe-in",
+        "no-valid-psu", "no-valid-PSU", "low-voltage-too-low", "lldp-power-off",
+        "low-voltage-pd-detected",
+    ), False),
+}
 
 
 def _device_id(host: str) -> str:
@@ -300,6 +314,9 @@ class MikroTikDriver(TopographDriver):
                             result.port_media[name] = _module_medium(row)
                         if row.get("status") in ("link-ok", "no-link"):
                             result.port(name, up=row["status"] == "link-ok", speed=row.get("rate"))
+            # Last, so an unsupported or slow PoE table cannot cost other data.
+            if ethernet and poll.api is not None:
+                await _read_poe(poll, result)
         except (DriverAuthError, DriverConnectionError) as exc:
             # A failed login is a session failure. Do not retry credentials for
             # each remaining command. Preserve anything already read.
@@ -407,6 +424,49 @@ class MikroTikDriver(TopographDriver):
                 )
             )
         return neighbors
+
+
+async def _read_poe(poll: _Poll, result: DriverResult) -> None:
+    """Read PoE output once. Boards without PoE reject the menu."""
+    ports = {
+        str(row.get(".id") or row["name"]): str(row["name"])
+        for row in await poll.read("interface", "ethernet", "poe", timeout=_SYSTEM_TIMEOUT)
+        if row.get("name") in result.ports and "poe-out" in row
+    }
+    if not ports or poll.api is None:
+        return
+    rows = await poll.read(
+        "interface", "ethernet", "poe", "monitor",
+        numbers=",".join(ports), once="", timeout=_SYSTEM_TIMEOUT,
+    )
+    for row in rows:
+        name = row.get("name") or ports.get(str(row.get(".id")))
+        if not name and len(ports) == 1 and len(rows) == 1:
+            name = next(iter(ports.values()))
+        if name in ports.values():
+            delivering = _POE_STATUS.get(str(row.get("poe-out-status")))
+            result.port(name, poe=delivering, poe_watts=_poe_watts(row) if delivering else None)
+
+
+def _poe_watts(row: dict) -> float | None:
+    """Return watts from either formatted values or raw tenths.
+
+    The terminal prints ``26.5V`` and ``6.0W`` where scripts can see ``265``
+    and ``60``. PoE never exceeds 57 V, so the voltage reveals the scale.
+    """
+    power, volts = (
+        re.fullmatch(r"(\d+(?:\.\d+)?)\s*([VW]?)", str(row.get(key, "")))
+        for key in ("poe-out-power", "poe-out-voltage")
+    )
+    if not power:
+        return None
+    watts = float(power[1])
+    if not power[2] and "." not in power[1]:
+        if not volts:
+            return None
+        if float(volts[1]) >= 100:
+            watts /= 10
+    return round(watts, 1)
 
 
 async def _read_routes(poll: _Poll, result: DriverResult, arp: list[dict]) -> None:

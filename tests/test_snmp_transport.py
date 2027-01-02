@@ -29,6 +29,7 @@ class _Switch:
                 driver.OID_IFHIGH_SPEED + ".10": Integer(1000),
                 driver.OID_IFOPER + ".10": Integer(1),
                 driver.OID_IFTYPE + ".10": Integer(6),
+                driver.OID_POE_STATUS + ".1.4": Integer(3),
                 driver.OID_DEFAULT_IF: Integer(10),
                 driver.OID_DEFAULT_HOP: IpAddress("192.0.2.50"),
                 driver.OID_IFNAME + ".10": OctetString("eth4"),
@@ -107,7 +108,7 @@ def test_snmp_loopback(tg, version):
             assert result.device_name == "lab-switch"
             assert result.device_model == "Lab Model"
             assert result.hosts[0].speed == "1G"
-            assert result.ports["eth4"] == {"speed": "1G", "up": True, "route": True}
+            assert result.ports["eth4"] == {"speed": "1G", "up": True, "route": True, "poe": True}
             assert result.gateway_macs["eth4"] == "00:00:5e:00:53:ab"
             assert result.port_media == {"eth4": "fiber"}
             assert [(h.mac, h.port) for h in result.hosts] == [

@@ -29,7 +29,9 @@ The administrator command `topograph/set_placement` accepts `wan_port` with `por
 | `link_type` | builder | `eth` \| `fiber` (legacy) \| `wifi` \| `virt` \| `unknown`. |
 | `medium` | wired ports | Detected `copper`, `fiber`, `dac` or `unknown`. Omitted when neither end reports a medium. |
 | `medium_override` | placement | Cable medium set for the upstream jack in `cable_media`, falling back to a legacy device override. Leaves port discovery intact. |
-| `poe` | driver | PoE delivered on this port (bool / watts). |
+| `poe` | parent port | Whether the parent port delivers PoE. Omitted when unknown. |
+| `ports.<name>.poe` | driver | Whether this port delivers PoE. Omitted when unknown, so a missing value never means off. |
+| `ports.<name>.poe_watts` | driver | Power drawn in watts, when the source measures it. Sent to the card but left out of the sensor attribute. |
 | `status` | driver | `up` \| `down` \| `warn`. |
 | `discovery` | builder | `resolved` \| `inferred` \| `manual` \| `stale`. |
 | `last_seen` | local history | Unix time in seconds of the last port or Wi-Fi measurement, shown on historical links. |
