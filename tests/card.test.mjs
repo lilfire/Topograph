@@ -153,7 +153,7 @@ check("rack placement + port cells + PoE", () => {
   assert.ok(core.ports["ap"]);
   assert.equal(L.rack.totalU, 11);
   const svg = T.renderRack(rackTree, opts);
-  assert.ok(/<circle[^>]*#ffd32a/.test(svg)); // PoE dot
+  assert.ok(/class="tg-poe"/.test(svg)); // PoE frame
   assert.ok(tagsBalanced(svg, "svg") && tagsBalanced(svg, "g"));
 });
 
@@ -163,10 +163,11 @@ check("PoE follows the port, with watts only when reported", () => {
     const raw = {id:"wan",children:[{id:"sw",name:"Switch",role:"Switch",rack_unit:1,port_count:8,ports,children}]};
     return T.renderRack(T.visibleTree(raw,{...opts,...extra}).tree,{...opts,...extra});
   };
-  const dot = /<circle[^>]*#ffd32a/;
+  const dot = /class="tg-poe"/;
   const bare = render({"1":{up:false,poe:true,poe_watts:6.2}});
   assert.match(bare,dot); // no client on the port
   assert.match(bare,/PoE 6,2 W/);
+  assert.doesNotMatch(render({"1":{poe:true}},[],{show_ports:false}),dot);
   assert.match(render({"1":{poe:true,poe_watts:6.2}},[],{nb:false}),/PoE 6\.2 W/);
   const plain = render({"1":{poe:true}});
   assert.match(plain,dot);
@@ -181,6 +182,14 @@ check("PoE follows the port, with watts only when reported", () => {
     ports:{"1":{up:true,poe:true,poe_watts:6.2}}}]},opts).tree.children[0].children[0].poeLabel;
   assert.equal(label([client("a")]),"PoE 6,2 W");
   assert.equal(label([client("a"),client("b")]),undefined); // shared port
+  const wired = render({"1":{up:true,poe:true,poe_watts:6.2}},[client("a")]);
+  assert.ok(wired.indexOf('class="tg-poe"') > wired.indexOf('class="tg-wire"')); // above the cable
+  assert.match(wired,/>6,2 W<\/text>/); // on the device
+  assert.doesNotMatch(render({"1":{up:true,poe:true,poe_watts:6.2}},[client("a"),client("b")]),/>6,2 W<\/text>/);
+  const details = T.switchDetails({id:"sw",children:[client("a")],
+    ports:{"1":{poe:true,poe_watts:6.2},"2":{poe:true,poe_watts:2.3},"3":{poe:false}}},null,true,false);
+  assert.match(details,/PoE totalt 8,5 W/);
+  assert.match(details,/<small>[^<]*PoE 6,2 W<\/small>/);
 });
 
 check("icons use equipment roles and descriptive hints without guessing from a port", () => {
