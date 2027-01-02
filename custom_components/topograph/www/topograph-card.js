@@ -12,7 +12,7 @@
  * may port it to LitElement + TypeScript without changing that contract.
  */
 
-const CARD_VERSION = "0.8.60";
+const CARD_VERSION = "0.8.61";
 
 const DEFAULTS = Object.freeze({
   layout: "topology",
@@ -1167,17 +1167,24 @@ function iconPicker(n, nb) {
   </div>`;
 }
 
+const POE_COLOR = "#ffb800";
+const POE_BOLT = "M1.5 -6L-4 1h3.4l-1.2 5 5.6 -7h-3.4z";
+
 function rackLabels(node, x, y, width, opts, light = false, detail = "", server = false) {
   const ink = faceInk(faceColor(node, opts));
   const name = node.entityName || (light && node.model && /^(switch|router)$/i.test(node.name) ? node.model : node.name) || node.ip || node.id;
   const sub = [addressLabel(node, opts.nb), node.model, node.mac, node.vendor].find((t) => t && t !== name);
   const port = server && /^\d+$/.test(node.port) ? "Port " + node.port : node.port;
+  // Side boxes show the power in their lower right corner.
+  const power = !light && !server && opts.multiline_labels && node.port && node.poeLabel;
+  const watts = power ? node.poeLabel.slice(4) : "";
+  const powerW = power ? 14 + Array.from(watts).reduce((w,c) => w + (/\d/.test(c) ? 6.7 : c === "W" ? 11.4 : 3.4),0) : 0;
   const text = detail || (node.guestKind === "docker" ? "Docker" : node.link_type === "virt" ? "VM" : node.last_seen ?
     [port, seenLabel(node, opts.nb, true)].filter(Boolean).join(" · ") :
     node.discovery === "stale" && node.status === "warn" ?
     [opts.nb ? "Sist sett" : "Last seen", port].filter(Boolean).join(" · ") :
     node.link_type === "wifi" ? [node.band ? node.band + " GHz" : "Wi-Fi",deviceLocation(node)].filter(Boolean).join(" · ") :
-    [port, node.speed, deviceLocation(node)].filter(Boolean).join(" · "));
+    [port, !power && node.poeLabel, node.speed, deviceLocation(node)].filter(Boolean).join(" · "));
   const wide = server && width > 240;
   const lines = !opts.multiline_labels ? [name] : wide
     ? [name, [sub, text].filter(Boolean).join("   ·   ")].filter(Boolean)
@@ -1186,13 +1193,19 @@ function rackLabels(node, x, y, width, opts, light = false, detail = "", server 
     `<svg x="${x}" y="${y - 26}" width="${width}" height="52" overflow="hidden">` +
     lines
       .map((line, i) => {
-        const limit = Math.floor(width / (i ? 7 : server ? 9 : 8));
+        const room = power && i && i === lines.length-1 ? width-powerW-8 : width;
+        const limit = Math.floor(room / (i ? 7 : server ? 9 : 8));
         const product = i === 0 && node.hostname && !node.entityName;
         const fit = (light || product) && String(line).length >= limit ? `textLength="${width-4}" lengthAdjust="spacingAndGlyphs"` : "";
         return `<text x="1" y="${31 + (i - (lines.length - 1) / 2) * (wide?20:15)}" font-family="Arial,sans-serif" ${fit}
       font-size="${wide ? (i ? 14 : 18) : server ? (i ? 13 : 16) : (i ? 12 : 14)}" font-weight="${i ? 400 : 700}" fill="${ink || (light ? "#152332" : i ? "#aec1d3" : "#f4f7fc")}">${clipped(line, product ? 22 : limit + (light ? 4 : 0))}</text>`;
       })
       .join("") +
+    (power ? (() => {
+      const base = 31 + (lines.length - 1) * 7.5, color = ink && ink !== "#ffffff" ? ink : POE_COLOR;
+      return `<path transform="translate(${width-powerW+3} ${base-4}) scale(.85)" d="${POE_BOLT}" fill="${color}"/>` +
+        (watts ? `<text x="${width-2}" y="${base}" text-anchor="end" font-family="Arial,sans-serif" font-size="12" font-weight="700" fill="${color}">${esc(watts)}</text>` : "");
+    })() : "") +
     "</svg>"
   );
 }
@@ -1279,9 +1292,11 @@ function switchDetails(node, parent, nb, admin) {
     (a.port || "~").localeCompare(b.port || "~", "en", { numeric:true }) ||
     (a.name || a.ip || a.id).localeCompare(b.name || b.ip || b.id, "en", { numeric:true }));
   const cable = d => [mediumLabel(cableMedium(d),nb), cableMedium(d) && d.medium_override && t("valgt","override")].filter(Boolean).join(" · ");
+  const watts = Object.values(node.ports || {}).filter(p => p.poe).map(p => p.poe_watts).filter(Number.isFinite);
   const uplink = node.port && [parent?.name, node.port, node.peer_port].filter(Boolean).join(" → ");
   const subtitle = [node.name && node.model!==node.name && node.model,node.ip!==node.name && node.ip,
-    uplink && t("Fra ","From ")+uplink, uplink && cable(node)].filter(Boolean).join(" · ");
+    uplink && t("Fra ","From ")+uplink, uplink && cable(node),
+    watts.length && t("PoE totalt ","PoE total ")+poeNumber(watts.reduce((a,b) => a+b,0),nb)+" W"].filter(Boolean).join(" · ");
   const uncertain = devices.some(d => d.link_type === "unknown" && !d.port);
   const hint = [uncertain && t("Stiplet linje betyr at plasseringen er antatt. Porten er ukjent.",
     "Dashed lines indicate inferred connections with unknown ports."),
@@ -1291,7 +1306,8 @@ function switchDetails(node, parent, nb, admin) {
   const rows = devices.map(d => {
     const name = d.entityName || d.name || d.model || d.ip || d.id;
     const port = d.port ? d.port + (d.manual_link ? t(" (manuell)"," (manual)") : "") : t("Ukjent","Unknown");
-    const link = [cable(d),d.speed].filter(Boolean).join(" · ");
+    const wired = ["eth","fiber"].includes(d.link_type) && d.discovery !== "stale";
+    const link = [cable(d),d.speed,wired && poeLabel(node.ports?.[d.port],nb)].filter(Boolean).join(" · ");
     return `<tr>${inventoryName(rackIcon(d,0,0,"currentColor"),name,typeLabel(d,nb))}
       <td class="tg-port"><b>${esc(port)}</b>${link ? `<small>${esc(link)}</small>` : ""}</td>
       <td class="tg-address">${esc(addressLabel(d,nb) || "—")}<small>${esc(d.mac || "—")}</small></td>
@@ -1697,7 +1713,7 @@ function rackBoxMarkup(box, opts, preview = false) {
       <rect x="${c.x - c.width / 2}" y="${c.y - 8}" width="${c.width}" height="16" rx="1" fill="#17202b" stroke="${stroke}" stroke-width="${lit ? 2 : 1}"/>
       <path d="M${c.x - 4} ${c.y - 5}h8" stroke="${active ? "#63ee8a" : "#525c64"}" stroke-width="2"/>
       <text x="${c.x}" y="${c.y + (c.bottom ? 17 : -10)}" fill="${ink || "#162632"}" font-size="9" text-anchor="middle">${esc(label)}</text>
-      ${info?.poe ?? c.links.some((n) => n.poe) ? `<circle cx="${c.x + 6}" cy="${c.y - 6}" r="2.5" fill="#ffd32a"/>` : ""}</g>`;
+      ${preview ? poeFrame(n,c) : ""}</g>`;
     })
     .join("");
   const clickable = n.role === "Switch" && !opts.edit && opts.tap_action !== "none";
@@ -1715,6 +1731,12 @@ function rackBoxMarkup(box, opts, preview = false) {
   const action = clickable ? ' role="button" tabindex="0" aria-haspopup="dialog"' : linkAction(n,opts);
   const attrs = preview ? "" : ` data-id="${esc(n.id)}"${action}`;
   return `<g class="tg-rackdev"${attrs}>${deviceTitle(n,opts)}${face}</g>`;
+}
+
+// Drawn after the cables so the frame stays whole on an occupied socket.
+function poeFrame(node, cell) {
+  if (!(node.ports?.[cell.label]?.poe ?? cell.links.some(n => n.poe))) return "";
+  return `<rect class="tg-poe" x="${cell.x-cell.width/2}" y="${cell.y-8}" width="${cell.width}" height="16" rx="1.5" fill="none" stroke="${POE_COLOR}" stroke-width="2.4" pointer-events="none"/>`;
 }
 
 const PORT_HINT_H = 22;
@@ -1826,7 +1848,7 @@ function renderRack(tree, opts, layout = computeRack(tree, opts)) {
       const plugs = isWanEnd(node) ? [points[0]] : [points[0], points.at(-1)];
       return `<g class="tg-wire" data-from="${esc(parent.id)}" data-to="${esc(node.id)}" data-members="${esc(linkIds.join(" "))}"${action}>
       ${fan}
-      <title>${esc([parent.name, node.port, label, mediumLabel(cableMedium(node),opts.nb), node.manual_link && !linkIds.length ? "Manual" : ""].filter(Boolean).join(" · "))}</title>
+      <title>${esc([parent.name, node.port, poeLabel(parent.ports?.[node.port],opts.nb), label, mediumLabel(cableMedium(node),opts.nb), node.manual_link && !linkIds.length ? "Manual" : ""].filter(Boolean).join(" · "))}</title>
       <polyline points="${line}" stroke="#11151b" stroke-width="${s.width+2}" fill="none"/>
       <polyline points="${line}" stroke="${esc(s.color)}" stroke-width="${Math.max(2.2,s.width)}" fill="none" stroke-linejoin="round" stroke-dasharray="${s.dash || "none"}"/>
       ${plugs.map(([x, y]) => `<rect x="${x - 4}" y="${y - 4}" width="8" height="8" fill="${esc(s.color)}" stroke="#11151b"/>`).join("")}
@@ -1850,6 +1872,7 @@ function renderRack(tree, opts, layout = computeRack(tree, opts)) {
     </g>
     ${rackBoxes.map((b) => rackBoxMarkup(b, opts)).join("")}
     <g class="tg-cables">${wires}</g>
+    ${opts.show_ports ? rackBoxes.map(b => b.cells.map(c => poeFrame(b.node,c)).join("")).join("") : ""}
     ${bundles.map(({x,cy,w,cell,groups,key,expanded}) => `
       <g class="tg-bundle" data-bundle="${esc(key)}" data-socket="${esc(groups.map(g => g.node.id).join(" "))}" role="button" tabindex="0" aria-expanded="${expanded ? "true" : "false"}">
         <title>${esc(groups.map(({node:n}) => [n.name || n.mac, n.ip].filter(Boolean).join(" · ")).join("\n"))}</title>
@@ -2188,10 +2211,13 @@ function portStatus(info,nb) {
   return info?.route ? (nb ? "Aktiv rute" : "Active route") : "";
 }
 
+function poeNumber(watts,nb) {
+  return watts.toLocaleString(nb ? "nb-NO" : "en",{maximumFractionDigits:1});
+}
+
 function poeLabel(info,nb) {
   if (info?.poe !== true) return "";
-  const watts = info.poe_watts;
-  return Number.isFinite(watts) ? "PoE " + watts.toLocaleString(nb ? "nb-NO" : "en",{maximumFractionDigits:1}) + " W" : "PoE";
+  return Number.isFinite(info.poe_watts) ? "PoE " + poeNumber(info.poe_watts,nb) + " W" : "PoE";
 }
 
 function portMarkers(node,nb,portHints) {
@@ -2339,6 +2365,7 @@ function rackLegend(opts) {
     line(LAST_PORT_STYLE,t("Siste kjente port","Last known port")),
     line(INFERRED_STYLE,t("Antatt, ukjent port","Inferred, unknown port")),
     item('<circle cx="14" cy="7" r="5" fill="none" stroke="currentColor" stroke-width="1.6"/>',t("Manuell","Manual")),
+    ...(opts.layout === "rack" && opts.show_ports ? [item(`<rect x="2" y="1.5" width="11" height="11" rx="1.5" fill="#17202b" stroke="${POE_COLOR}" stroke-width="2.4"/><path transform="translate(22 7)" d="${POE_BOLT}" fill="${POE_COLOR}"/>`,t("Gir strøm (PoE)","Delivers power (PoE)"))] : []),
   );
   return `<div class="tg-key" role="group" aria-label="${t("Tegnforklaring","Legend")}">
     <div><strong>${t("Rammer","Borders")}</strong>${status.join("")}</div>
